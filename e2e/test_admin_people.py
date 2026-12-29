@@ -291,11 +291,15 @@ def section_signin():
               f"{r.status_code} {last_in(q['id'])}")
 
         import test_api as tapi
-        tok = tapi.latest_verify_token(q["email"])
-        r = c.get("/api/auth/verify-email", params={"email": q["email"], "token": tok})
+        r = c.get("/api/auth/verify-email", params={"email": q["email"], "token": tapi.make_old_link(q["email"])})
         check(r.status_code == 200 and db.sql("SELECT is_verified FROM users WHERE id = %s", q["id"])[0]["is_verified"]
-              and last_in(q["id"]) is None, "signin: verifying the email does not count as a sign-in",
+              and last_in(q["id"]) is None, "signin: verifying the email with an old link does not count as a sign-in",
               f"{r.status_code} {last_in(q['id'])}")
+        q2 = _person(c, made_users, "signin-code", verified=False)
+        r = tapi.verify_with_code(q2["email"], PW, tapi.current_verify_code(q2["email"]))
+        t = last_in(q2["id"])
+        check(r.status_code == 200 and t is not None and abs((datetime.now(UTC) - t).total_seconds()) < 60,
+              "signin: verifying the email with the code signs in, and records the time", f"{r.status_code} {t}")
         s = _person(c, made_users, "signin-susp")
         before = last_in(s["id"])
         r = c.post(f"/api/admin/users/{s['id']}/suspend", headers=ah, json={"reason": "test"})

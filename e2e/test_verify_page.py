@@ -1,4 +1,5 @@
 """The verification link in a browser, and the restyled account emails (docs: .superpowers/sdd/2026-12-17-verify-email-style).
+New people get a code; the links here are the ones mailed before that, which work until their end.
 One function per section, called from main(); name sections on the command line to run only those (all by default).
 
 Print-only suite: every check prints [PASS] or [BUG]; the exit code is non-zero if any check failed.
@@ -14,11 +15,11 @@ Sections:
     without the parameters still gets FastAPI's 422 with the same body.
   static -- GET /static/email/<file>.png answers 200 image/png for every image the emails and the page use; no
     listing, an unknown file is 404.
-  emails -- the verification email links the mascot under PUBLIC_BASE_URL, has the jade button and still the exact
-    link once as a link; no email has the old purple (#667eea / #764ba2) left; the reset, email-changed and admin
-    reset emails have the brand icon and no mascot.
+  emails -- the verification email links the mascot under PUBLIC_BASE_URL, has the code in the jade box, in the preview
+    line and in the plain part, and no link; no email has the old purple (#667eea / #764ba2) left; the reset,
+    email-changed and admin reset emails have the brand icon and no mascot.
 
-Nothing here prints a token: failure details carry status codes, content types and booleans only.
+Nothing here prints a code or a token: failure details carry status codes, content types and booleans only.
 """
 import html as htmllib
 import os
@@ -31,7 +32,7 @@ import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family as tf  # noqa: E402  (stubenv, db, BASE, _cleanup_people)
-import test_auth_codes as tac  # noqa: E402  (_register, _row, the answer texts)
+import test_auth_codes as tac  # noqa: E402  (_register_link, _row, the answer texts)
 
 db = tf.db
 failures = 0
@@ -84,8 +85,8 @@ def section_page():
     tag = uuid.uuid4().hex[:6]
     made = []
     try:
-        p, p_email, tok = tac._register(c, "vp", tag, made)
-        check(bool(p and tok), "page: P registers and the link is in the outbox", bool(p and tok))
+        p, p_email, tok = tac._register_link(c, "vp", tag, made)
+        check(bool(p and tok), "page: P registers and has an old link", bool(p and tok))
         if not (p and tok):
             return
         url = "/api/auth/verify-email"
@@ -106,7 +107,7 @@ def section_page():
         check(r.status_code == 200 and r.json() == {"message": tac.ALREADY}, "page: Accept application/json answers the JSON",
               r.status_code)
 
-        q, q_email, qtok = tac._register(c, "vq", tag, made)
+        q, q_email, qtok = tac._register_link(c, "vq", tag, made)
         r = c.get(url, params={"email": q_email, "token": "wrong-" + tag}, headers=BROWSER)
         _page_checks(r, "invalid", 400, "oops-sad", "verify_page_invalid", "verify_page_resend", q_email, "wrong-" + tag)
         T = _texts()
@@ -127,7 +128,7 @@ def section_page():
         _page_checks(r, "unknown address", 400, "oops-sad", "verify_page_invalid", "verify_page_resend", nobody, "x" + tag)
 
         # The app's JSON path is untouched for a fresh link too.
-        s, s_email, stok = tac._register(c, "vs", tag, made)
+        s, s_email, stok = tac._register_link(c, "vs", tag, made)
         r = c.get(url, params={"email": s_email, "token": stok})
         check(r.status_code == 200 and r.json() == {"message": tac.VERIFIED_OK}, "page: the JSON client still verifies",
               r.status_code)
@@ -149,8 +150,8 @@ def section_negotiation():
     made = []
     url = "/api/auth/verify-email"
     try:
-        n, n_email, tok = tac._register(c, "vn", tag, made)
-        check(bool(n and tok), "negotiation: N registers and the link is in the outbox", bool(n and tok))
+        n, n_email, tok = tac._register_link(c, "vn", tag, made)
+        check(bool(n and tok), "negotiation: N registers and has an old link", bool(n and tok))
         if not (n and tok):
             return
 
@@ -179,7 +180,7 @@ def section_negotiation():
               "negotiation: the JSON 400 carries Vary: Accept", (r.status_code, r.headers.get("vary")))
 
         # A cut-off link: a browser gets the 400 invalid page; an API client the same 422 as before.
-        m, m_email, mtok = tac._register(c, "vm", tag, made)
+        m, m_email, mtok = tac._register_link(c, "vm", tag, made)
         for params, what in (({"email": m_email}, "no token"), ({"token": mtok}, "no email"),
                              ({"email": m_email, "token": ""}, "a blank token")):
             r = c.get(url, params=params, headers={"Accept": CHROME})
@@ -223,28 +224,21 @@ def section_static():
 def section_emails():
     import email_service as es
     from config import settings
-    T = _texts()
 
     def parts(msg):
         return (msg.get_body(preferencelist=("plain",)).get_content(),
                 msg.get_body(preferencelist=("html",)).get_content())
 
-    plain, html = parts(es.build_verification_email("a+b@example.com", "tok en"))
+    plain, html = parts(es.build_verification_email("a+b@example.com", "123456"))
     mascot = f"{settings.PUBLIC_BASE_URL}/static/email/ko-toe-pwar-mail-happy.png"
     check(f'src="{htmllib.escape(mascot)}"' in html and 'alt="Ko Toe Pwar"' in html,
           "emails: the verification email shows the mascot from PUBLIC_BASE_URL/static/email/")
-    links = re.findall(r'href="([^"]*)"', html)
-    link = htmllib.unescape(links[0]) if len(links) == 1 else ""
-    check(link.startswith(f"{settings.PUBLIC_BASE_URL}/api/auth/verify-email?") and "token=tok%20en" in link
-          and "email=a%2Bb%40example.com" in link and link in plain,
-          "emails: the one link is still the exact verification link (also in the plain part)", len(links))
-    a_tag = html.split("<a ", 1)[1].split(">", 1)[0] if "<a " in html else ""
-    check("background-color:#0B6B54" in a_tag and "color:#FFFFFF" in a_tag and 'bgcolor="#0B6B54"' in html,
-          "emails: the button is jade with white text, on a jade cell (bulletproof)")
-    check(T["en"]["email_verify_button"] + " / " + T["my"]["email_verify_button"] in htmllib.unescape(html),
-          "emails: the button is still labelled EN / MY")
-    check(es.VERIFY_PREHEADER in html and html.index(es.VERIFY_PREHEADER) < html.index("<table"),
-          "emails: the verification email has its hidden preview line first")
+    check("href=" not in html and "verify-email" not in html + plain, "emails: the verification email has no link")
+    check(es._code_box("123456") in html and "color:#0B6B54" in es._code_box("123456"),
+          "emails: the code is in the box of the reset email, in jade")
+    check(re.search(r"\n[ \t]+123456[ \t]*\n", plain) is not None, "emails: the plain part has the code on its own line")
+    check("Your code: 123456" in html and html.index("Your code: 123456") < html.index("<table"),
+          "emails: the verification email has its hidden preview line, with the code, first")
 
     built = {
         "verification": html,

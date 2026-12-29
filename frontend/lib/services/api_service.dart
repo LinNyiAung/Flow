@@ -558,6 +558,7 @@ class ApiService {
     '/api/auth/login',
     '/api/auth/register',
     '/api/auth/resend-verification',
+    '/api/auth/verify-email-code',
     '/api/auth/forgot-password',
     '/api/auth/change-password',
     '/api/auth/delete-account',
@@ -945,16 +946,35 @@ class ApiService {
   }
 
   /// Always succeeds server-side (no account enumeration).
-  static Future<void> resendVerificationEmail({required String email}) async {
+  static Future<void> resendVerificationCode({required String email, bool onlyIfNeeded = false}) async {
     final response = await _client.post(
       Uri.parse('$baseUrl/api/auth/resend-verification'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email}),
+      body: jsonEncode({'email': email, 'only_if_needed': onlyIfNeeded}),
     );
 
     if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to resend verification email');
+      throw apiError(response, 'Failed to send a new code');
     }
+  }
+
+  /// Verifies a new person's address with the [code] from the e-mail, and
+  /// signs them in. A refused code has [ApiException.code] `wrong_code`,
+  /// `code_expired` or `code_locked`.
+  static Future<AuthResponse> verifyEmailCode({
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/auth/verify-email-code'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email, 'password': password, 'code': code}),
+    );
+    if (response.statusCode != 200) throw apiError(response, 'Could not check the code');
+    final authResponse = AuthResponse.fromJson(jsonDecode(response.body));
+    await saveToken(authResponse.accessToken);
+    return authResponse;
   }
 
   // Auth methods (keeping existing ones)

@@ -5,7 +5,7 @@ import '../../providers/app_control_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/localization_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/error_snack_bar.dart';
+import 'verify_email_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
   @override
@@ -21,12 +21,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
 
-  // After a successful registration we show an in-flow "verify your email"
-  // step instead of the form — mirrors the old confirmation dialog, but as
-  // a screen state (there's no dedicated route/API for this step).
-  bool _showVerify = false;
-  bool _isResending = false;
-  String _registeredEmail = '';
+  /// The account made here, when the person came back from the code screen without a code.
+  ({String email, String password})? _made;
 
   /// AuthProvider.error is shared with the login screen: only show it once
   /// this screen has made its own register attempt, so a login error (e.g.
@@ -46,25 +42,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // System back from the verify step behaves like "I've verified — sign
-    // in" so the login screen still gets the registered address.
-    return PopScope<Object?>(
-      canPop: !_showVerify,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _showVerify) _backToSignIn();
-      },
-      child: Scaffold(
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 62, 24, 40),
-            child: _showVerify ? _buildVerifyStep(context) : _buildFormStep(context),
-          ),
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 62, 24, 40),
+          child: _buildForm(context),
         ),
       ),
     );
   }
 
-  Widget _buildFormStep(BuildContext context) {
+  Widget _buildForm(BuildContext context) {
     final localizations = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -340,133 +328,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _buildVerifyStep(BuildContext context) {
-    final localizations = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: localizations.goBack,
-          onPressed: () => setState(() => _showVerify = false),
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        Center(
-          child: Column(
-            children: [
-              const SizedBox(height: 6),
-              Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(color: scheme.primaryContainer, shape: BoxShape.circle),
-                child: Icon(Icons.mark_email_unread_rounded, size: 42, color: scheme.onPrimaryContainer),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                localizations.oneTapLeft,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.2,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 8),
-              RichText(
-                textAlign: TextAlign.center,
-                text: TextSpan(
-                  style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
-                  children: [
-                    TextSpan(text: localizations.verificationLinkSentPrefix),
-                    TextSpan(
-                      text: _registeredEmail,
-                      style: TextStyle(fontWeight: FontWeight.w700, color: scheme.onSurface),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: theme.cardTheme.color,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: theme.cardTheme.shadowColor ?? Colors.black12, blurRadius: 3, offset: const Offset(0, 1))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(localizations.whyExtraStepTitle, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurface)),
-              const SizedBox(height: 6),
-              Text(
-                localizations.emailVerificationExplanation,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.6),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 22),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            // Back to the login screen this flow was opened from (the root
-            // AuthWrapper) instead of stacking another LoginScreen; it
-            // prefills the registered address.
-            onPressed: _backToSignIn,
-            child: Text(localizations.verifiedSignInButton),
-          ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: _isResending ? null : _resendVerification,
-            icon: _isResending
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.send_rounded, size: 18),
-            label: Text(localizations.resendVerificationEmail),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Center(
-          child: Text.rich(
-            TextSpan(
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.6),
-              children: [
-                TextSpan(text: localizations.nothingArrivedPrefix),
-                TextSpan(
-                  text: localizations.useDifferentAddressLink,
-                  style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
-                  recognizer: _tapGesture(() => setState(() => _showVerify = false)),
-                ),
-                const TextSpan(text: '.'),
-              ],
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ),
-      ],
-    );
-  }
-
   void _register() async {
     if (_formKey.currentState!.validate()) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final email = _emailController.text.trim();
+      final password = _passwordController.text;
+      if (_made == (email: email, password: password)) return _askForCode();
       setState(() => _showProviderError = true);
       final success = await authProvider.register(
         name: _nameController.text.trim(),
         email: email,
-        password: _passwordController.text,
+        password: password,
       );
 
       if (!mounted) return;
@@ -476,37 +348,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
         return;
       }
       if (success) {
-        setState(() {
-          _registeredEmail = email;
-          _showVerify = true;
-        });
+        _made = (email: email, password: password);
+        _askForCode();
       }
     }
   }
 
-  /// Leaves the verify step for the login screen, handing it the registered
-  /// address. Clears any stale "not verified" notice there.
-  void _backToSignIn() {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    authProvider.clearPendingVerification();
-    authProvider.clearError();
-    Navigator.pop(context, _registeredEmail);
-  }
-
-  Future<void> _resendVerification() async {
-    setState(() => _isResending = true);
-    final error = await Provider.of<AuthProvider>(context, listen: false)
-        .resendVerificationEmail(_registeredEmail);
-    if (!mounted) return;
-    setState(() => _isResending = false);
-    final localizations = AppLocalizations.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      error == null
-          ? SnackBar(content: Text(localizations.verificationEmailResent))
-          : errorSnackBar(
-              Theme.of(context).colorScheme, error.isEmpty ? localizations.genericErrorOccurred : error),
-    );
-  }
+  void _askForCode() => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VerifyEmailScreen(email: _made!.email, password: _made!.password, isNew: true),
+        ),
+      );
 
   GestureRecognizer _tapGesture(VoidCallback onTap) {
     final recognizer = TapGestureRecognizer()..onTap = onTap;

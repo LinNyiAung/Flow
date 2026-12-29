@@ -34,6 +34,7 @@ from models import (
     PasswordChange,
     ProfileUpdate,
     ResendVerificationRequest,
+    VerifyEmailCodeRequest,
     ResetPasswordRequest,
     SubscriptionType,
     UserCreate,
@@ -61,7 +62,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # ==================== CONSTANTS ====================
 
-VERIFICATION_TOKEN_TTL = timedelta(hours=48)
+VERIFICATION_CODE_TTL = timedelta(minutes=30)
+CODE_NEARLY_OVER = timedelta(minutes=5)  # too little left to count as a code that still works
 OTP_TTL = timedelta(minutes=10)
 OTP_MAX_ATTEMPTS = 5
 OTP_LOCKOUT = timedelta(minutes=30)
@@ -70,6 +72,12 @@ RESET_TOKEN_TTL = timedelta(minutes=10)
 GENERIC_OTP_ERROR = "Invalid or expired OTP. Please request a new one."
 GENERIC_RESET_ERROR = "Invalid or expired reset session. Please start over."
 GENERIC_VERIFY_ERROR = "Invalid or expired verification link. Please request a new one."
+# What the code check answers: {"code", "message"}. The app shows its own text for each code.
+VERIFY_CODE_ERRORS = {
+    "wrong_code": (status.HTTP_400_BAD_REQUEST, "That code is not right."),
+    "code_expired": (status.HTTP_400_BAD_REQUEST, "That code no longer works. Please ask for a new one."),
+    "code_locked": (status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Please try again in 30 minutes."),
+}
 VERIFIED_MESSAGE = "Email verified successfully! Your account is now active."
 ALREADY_VERIFIED_MESSAGE = "Email is already verified. You can log in."
 
@@ -178,6 +186,15 @@ def _hash_otp(user_id: str, otp: str) -> str:
     return hmac.new(key, f"{user_id}:{otp}".encode(), hashlib.sha256).hexdigest()
 
 
+def _hash_verification_code(user: dict, code: str) -> str:
+    """Bound to the address it was sent to: after a change of the address it proves nothing."""
+    return _hash_otp(f"{user['_id']}:verify:{_normalize_email(user['email'])}", code)
+
+
+def _new_code() -> str:
+    return str(secrets.randbelow(900000) + 100000)
+
+
 def _hash_token(token: str) -> str:
     """sha256 (lowercase hex) of a link or reset token: what the database keeps instead of the token."""
     return hashlib.sha256(token.encode()).hexdigest()
@@ -208,7 +225,7 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
 
     now = datetime.now(UTC)
     user_id = str(uuid.uuid4())
-    verification_token = secrets.token_urlsafe(32)
+    code = _new_code()
 
     new_user = {
         "_id": user_id,
@@ -222,10 +239,11 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
     }
 
     try:
-        async with transaction():  # the person, their personal book and their link, or none
+        async with transaction():  # the person, their personal book and their code, or none
             await users_db.insert_user(new_user)
             await books_db.create_personal_book(user_id)
-            await auth_codes_db.set_verification(user_id, _hash_token(verification_token), now + VERIFICATION_TOKEN_TTL)
+            await auth_codes_db.store_verification_code(
+                user_id, _hash_verification_code(new_user, code), now + VERIFICATION_CODE_TTL, now)
     except IntegrityError:
         # Lost a race with a concurrent registration of the same address (unique
         # case-insensitive index email_unique_ci).
@@ -233,7 +251,7 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
 
     # The registration e-mail does NOT count against the resend limiter, so the user can
     # press "Resend" right away (explicit resends stay limited to 1/min and 5/hour).
-    background_tasks.add_task(send_verification_email, email, verification_token)
+    background_tasks.add_task(send_verification_email, email, code)
 
     return Token(
         access_token=_issue_token(new_user),
@@ -244,7 +262,8 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
 
 @router.get("/verify-email")
 async def verify_email(email: str, token: str, request: Request = None, response: Response = None):
-    """Verify user's email address using the token from the e-mail link.
+    """Verify user's email address using the token from the e-mail link. Emails now hold a code instead (see
+    verify_email_code): this answers the links that were sent before, which end 48 hours after they were sent.
 
     A browser (verify_page.wants_html) gets a styled page (verify_page) with the same status code: 200 verified or
     already verified, 400 for a link that cannot be used (also for a blank email or token, and, through
@@ -303,8 +322,8 @@ async def _verify_email(email: str, token: str) -> dict:
     if datetime.now(UTC) > ensure_utc_datetime(row["expires_at"]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    if not await auth_codes_db.use_verification(user["_id"], token_hash, datetime.now(UTC)):
-        # The link was replaced (a resend) or used between the check and the use: nothing was verified by this request.
+    if not await auth_codes_db.use_verification(user["_id"], datetime.now(UTC), token_hash=token_hash):
+        # The person was verified between the check and the use: nothing was verified by this request.
         again = await users_db.get_user(user["_id"])
         if again and again.get("is_verified") is True:
             return {"message": ALREADY_VERIFIED_MESSAGE}
@@ -313,29 +332,84 @@ async def _verify_email(email: str, token: str) -> dict:
     return {"message": VERIFIED_MESSAGE}
 
 
+def _verify_code_error(code: str) -> HTTPException:
+    status_code, message = VERIFY_CODE_ERRORS[code]
+    return HTTPException(status_code, {"code": code, "message": message})
+
+
+@router.post("/verify-email-code", response_model=Token)
+async def verify_email_code(request: VerifyEmailCodeRequest):
+    """
+    Verify the address with the code from the e-mail, and sign in. The password is asked for as well, so nobody but
+    the person can try codes or use up their tries. After 5 wrong codes there is a lockout of 30 minutes (also
+    across new codes). Someone verified already is simply signed in: their first answer may have been lost.
+    """
+    user = await _user_with_password(request.email, request.password)
+    if user.get("is_verified") is True:
+        return await _signed_in(user)
+
+    now = datetime.now(UTC)
+    row = await auth_codes_db.consume_verification_attempt(user["_id"], now, OTP_MAX_ATTEMPTS)
+    if row is None:
+        row = await auth_codes_db.get_verification(user["_id"])
+        locked_until = ensure_utc_datetime(row["locked_until"]) if row else None
+        if locked_until is not None and locked_until > now:
+            raise _verify_code_error("code_locked")
+    elif not _safe_equals(row["code_hash"], _hash_verification_code(user, request.code.strip())):
+        if row["attempts"] >= OTP_MAX_ATTEMPTS:
+            await auth_codes_db.lock_verification(user["_id"], now + OTP_LOCKOUT)
+            raise _verify_code_error("code_locked")
+        raise _verify_code_error("wrong_code")
+    else:
+        await auth_codes_db.use_verification(user["_id"], now, code_hash=row["code_hash"])
+
+    # Also when this request verified nothing: the same code sent twice at once may have.
+    again = await users_db.get_user(user["_id"])
+    if not again or again.get("is_verified") is not True:
+        raise _verify_code_error("code_expired")
+    # Verified by a password reset meanwhile: the password checked above may be that of a stranger who signed up with
+    # this address.
+    if again.get("password_version") != user.get("password_version"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    return await _signed_in(again)
+
+
 @router.post("/resend-verification")
 async def resend_verification_email(request: ResendVerificationRequest, background_tasks: BackgroundTasks):
     """
-    Re-send the verification e-mail with a fresh 48h token.
+    E-mail a fresh verification code (30 minutes).
     Always returns 200 with the same message (no account enumeration); silently
-    rate-limited to 1/minute and 5/hour per address.
+    rate-limited to 1/minute and 5/hour per address, and suppressed during a lockout.
     """
     email = _normalize_email(request.email)
-    generic = {"message": "If that email is registered and not yet verified, a new verification link has been sent."}
+    generic = {"message": "If that email is registered and not yet verified, a new code has been sent."}
 
-    if not _verification_email_limiter.allow(email):
+    now = datetime.now(UTC)
+    user = await find_user_by_email(email)
+    waiting = user and user.get("is_verified") is not True and not account_guard.is_suspended(user)
+    row = await auth_codes_db.get_verification(user["_id"]) if waiting else None
+    if row:
+        locked_until, code_until = (ensure_utc_datetime(row[k]) for k in ("locked_until", "code_expires_at"))
+        if locked_until and locked_until > now:
+            return generic  # before the limiter: asking during a lockout must not use up the codes for after it
+        if request.only_if_needed and code_until and code_until > now + CODE_NEARLY_OVER:
+            return generic
+
+    if not _verification_email_limiter.allow(email) or not waiting:
         return generic
 
-    user = await find_user_by_email(email)
-    if user and user.get("is_verified") is not True and not account_guard.is_suspended(user):
-        verification_token = secrets.token_urlsafe(32)
-        try:
-            await auth_codes_db.set_verification(
-                user["_id"], _hash_token(verification_token), datetime.now(UTC) + VERIFICATION_TOKEN_TTL)
-        except IntegrityError as e:
-            auth_codes_db.ignore_vanished_owner(e, user["_id"])  # deleted meanwhile: the answer stays the generic one
-        background_tasks.add_task(send_verification_email, user["email"], verification_token)
-
+    # The wrong tries are counted across new codes: a fresh window only once the last one has passed.
+    since = ensure_utc_datetime(row["attempts_since"]) if row else None
+    fresh = since is None or now - since > OTP_LOCKOUT
+    code = _new_code()
+    try:
+        written = await auth_codes_db.store_verification_code(
+            user["_id"], _hash_verification_code(user, code), now + VERIFICATION_CODE_TTL, now if fresh else None)
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, user["_id"])  # deleted meanwhile: the answer stays the generic one
+        written = False
+    if written:
+        background_tasks.add_task(send_verification_email, user["email"], code)
     return generic
 
 
@@ -349,27 +423,21 @@ async def update_language(
     return build_user_response(updated_user)
 
 
-@router.post("/login", response_model=Token)
-async def login(user_credentials: UserLogin):
-    """Login user"""
-    user = await find_user_by_email(user_credentials.email)
-
+async def _user_with_password(email: str, password: str) -> dict:
+    """The person with this address and password. 401 for anyone else, 423 while they are suspended."""
+    user = await find_user_by_email(email)
     if (
         not user
         or not user.get("password")
-        or not await run_in_threadpool(verify_password, user_credentials.password, user["password"])
+        or not await run_in_threadpool(verify_password, password, user["password"])
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
-
     if account_guard.is_suspended(user):
         raise account_guard.suspended_error(user)
+    return user
 
-    if not user.get("is_verified", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Please verify your email address before logging in. Check your inbox."
-        )
 
+async def _signed_in(user: dict) -> Token:
     try:
         await users_db.update_user(user["_id"], last_sign_in_at=datetime.now(UTC))
     except Exception:  # a bookkeeping field: never block a correct sign-in
@@ -379,6 +447,20 @@ async def login(user_credentials: UserLogin):
         token_type="bearer",
         user=build_user_response(user),
     )
+
+
+@router.post("/login", response_model=Token)
+async def login(user_credentials: UserLogin):
+    """Login user"""
+    user = await _user_with_password(user_credentials.email, user_credentials.password)
+
+    if not user.get("is_verified", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before logging in. Check your inbox."
+        )
+
+    return await _signed_in(user)
 
 
 # ── 1. Request OTP ────────────────────────────────────────────────────────────
@@ -433,7 +515,7 @@ async def issue_reset_code(user: dict, background_tasks: BackgroundTasks) -> Res
         reason = "hourly_limit" if any(w > RECENT_WINDOW_S for w in full) else "recent"
         return ResetCodeResult(False, reason, now + timedelta(seconds=wait))
 
-    otp = str(secrets.randbelow(900000) + 100000)
+    otp = _new_code()
 
     # Start a fresh attempt window only if the previous one has elapsed (or a lock expired)
     window_start = ensure_utc_datetime(row.get("attempts_since")) if row else None

@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from html import escape
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote, urlencode
 
 from config import settings
 from notification_service import translate
@@ -267,8 +266,6 @@ MONO = "'SF Mono', Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace"
 ICON_FILE = "toepwar-icon.png"
 MAIL_MASCOT_FILE = "ko-toe-pwar-mail-happy.png"
 MASCOT_ALT = "Ko Toe Pwar"
-# The inbox preview line of the verification email (hidden in the body). Not one of the editable texts.
-VERIFY_PREHEADER = "One tap to confirm your email and start using Toe Pwar."
 TAGLINE = "Toe Pwar – Personal Finance AI"
 
 
@@ -413,7 +410,7 @@ def _divider() -> str:
 
 
 def _code_box(code: str) -> str:
-    """A reset code: jade digits on the soft jade container (the extra left padding balances the letter spacing)."""
+    """A code: jade digits on the soft jade container (the extra left padding balances the letter spacing)."""
     return f"""\
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 4px;">
 <tr>
@@ -424,52 +421,32 @@ def _code_box(code: str) -> str:
 </table>"""
 
 
-def _button(href_html: str, label: str) -> str:
-    """A bulletproof button: the jade cell is the button where a client ignores the link's padding (Outlook)."""
-    return f"""\
-<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 0;">
-<tr>
-<td align="center" bgcolor="{JADE}" style="background-color:{JADE}; border-radius:14px;">
-<a href="{href_html}" target="_blank" style="display:inline-block; padding:15px 30px; border:1px solid {JADE}; border-radius:14px; background-color:{JADE}; font-family:{FONT}; font-size:16px; font-weight:700; line-height:1.5; color:#FFFFFF; text-decoration:none;">{escape(label)}</a>
-</td>
-</tr>
-</table>"""
-
-
-def build_verification_email(receiver_email: str, verification_token: str) -> EmailMessage:
-    """The verification email: English then Myanmar texts, one button labelled "EN / MY", the link also printed as text."""
+def build_verification_email(receiver_email: str, code: str) -> EmailMessage:
+    """The verification email: English then Myanmar texts (a new person's language isn't known yet), one code."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(" / ".join(translate("email_verify_subject", lang) for lang in LANGS))
     _set_from(msg)
     msg['To'] = receiver_email
 
-    query = urlencode({"email": receiver_email, "token": verification_token}, quote_via=quote)
-    link = f"{settings.PUBLIC_BASE_URL}/api/auth/verify-email?{query}"
-    link_html = escape(link, quote=True)
-    button = " / ".join(translate("email_verify_button", lang) for lang in LANGS)
-
     def texts(key):
         return [translate(f"email_verify_{key}", lang) for lang in LANGS]
 
-    headings, intros, footers = texts("heading"), texts("intro"), texts("footer")
+    headings, intros, footers = texts("heading"), texts("code_intro"), texts("footer")
 
     msg.set_content("\n\n".join([
-        "\n\n".join([headings[0], intros[0]]),
-        "\n\n".join([headings[1], intros[1]]),
-        f"{button}:\n{link}",
-        "\n\n".join(footers),
+        headings[0], intros[0], headings[1], intros[1],
+        f"    {code}",
+        *footers,
     ]) + "\n")
 
     content = "\n".join([
         _heading(headings[0], "en", "h1"), _intro(intros[0], "en"),
         _divider(),
         _heading(headings[1], "my", "h2"), _intro(intros[1], "my"),
-        _button(link_html, button),
-        f'<p style="margin:22px 0 0; font-family:{FONT}; font-size:12px; line-height:1.6; color:{HINT}; '
-        f'text-align:center; word-break:break-all;">{link_html}</p>',
+        _code_box(code),
     ])
     footer = "\n".join(_footer(f, lang) for f, lang in zip(footers, LANGS))
-    msg.add_alternative(_card(content, footer, hero=_mascot_hero(MAIL_MASCOT_FILE), preheader=VERIFY_PREHEADER),
+    msg.add_alternative(_card(content, footer, hero=_mascot_hero(MAIL_MASCOT_FILE), preheader=f"Your code: {code}"),
                         subtype='html')
     return msg
 
@@ -521,10 +498,10 @@ def send_email_changed_email(old_email: str, lang: str = "en") -> None:
         print(f"❌ Failed to send the email-changed notice: {_redacted(e)}")
 
 
-def send_verification_email(receiver_email: str, verification_token: str):
+def send_verification_email(receiver_email: str, code: str):
     """Sends a verification email through the configured mail server; a failure is logged, never raised."""
     try:
-        msg = build_verification_email(receiver_email, verification_token)
+        msg = build_verification_email(receiver_email, code)
         _deliver(msg, "verify")
         print(f"✅ Verification email sent to {receiver_email}")
     except Exception as e:

@@ -1,4 +1,4 @@
-"""The in-flight sign-in secrets: verification links, password-reset codes, reset tokens and lockouts (people and admins).
+"""The in-flight sign-in secrets: verification codes and links, password-reset codes, reset tokens and lockouts (people and admins).
 
 Only hashes are stored, never a token or code. Using one is a single-use DELETE ... RETURNING plus the account update,
 in one transaction(): a second request with the same secret waits on the row lock, finds nothing, and changes nothing.
@@ -21,26 +21,58 @@ from sql.tables import admins, email_verifications, password_resets, users
 logger = logging.getLogger(__name__)
 
 
-async def set_verification(user_id: str, token_hash: str, expires_at: datetime) -> None:
-    """Make the person's verification link (a new one replaces the old: one link out per person)."""
-    stmt = pg_insert(email_verifications).values(user_id=user_id, token_hash=token_hash, expires_at=expires_at)
-    await execute(stmt.on_conflict_do_update(
-        index_elements=[email_verifications.c.user_id],
-        set_={"token_hash": stmt.excluded.token_hash, "expires_at": stmt.excluded.expires_at,
-              "created_at": func.now()}))
+async def store_verification_code(user_id: str, code_hash: str, expires_at: datetime,
+                                  new_window_at: Optional[datetime]) -> bool:
+    """Make the person's verification code (a new one replaces the old; a link that is out stays). The attempt window,
+    the lockout, the answer and the IntegrityError are those of store_code."""
+    stmt = pg_insert(email_verifications).values(
+        user_id=user_id, code_hash=code_hash, code_expires_at=expires_at, attempts=0, attempts_since=new_window_at)
+    set_: Dict[str, Any] = {"code_hash": stmt.excluded.code_hash, "code_expires_at": stmt.excluded.code_expires_at}
+    if new_window_at is not None:
+        set_.update(attempts=0, attempts_since=new_window_at, locked_until=None)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[email_verifications.c.user_id], set_=set_,
+        where=email_verifications.c.locked_until.is_(None) | (email_verifications.c.locked_until <= func.now()))
+    return await write_returning(stmt.returning(email_verifications.c.user_id)) is not None
+
+
+async def consume_verification_attempt(user_id: str, now: datetime, max_attempts: int) -> Optional[Dict[str, Any]]:
+    """Count one try of the verification code (see consume_attempt)."""
+    return await write_returning(
+        update(email_verifications).where(
+            email_verifications.c.user_id == user_id,
+            email_verifications.c.code_hash.is_not(None),
+            email_verifications.c.code_expires_at > now,
+            email_verifications.c.attempts < max_attempts,
+            email_verifications.c.locked_until.is_(None) | (email_verifications.c.locked_until <= now),
+        )
+        .values(attempts=email_verifications.c.attempts + 1)
+        .returning(*email_verifications.c))
+
+
+async def lock_verification(user_id: str, until: datetime) -> None:
+    """Start the lockout: no code works until `until`, and the code that was out is gone."""
+    await execute(update(email_verifications).where(email_verifications.c.user_id == user_id)
+                  .values(locked_until=until, code_hash=None, code_expires_at=None))
 
 
 async def get_verification(user_id: str) -> Optional[Dict[str, Any]]:
-    """The person's verification row (user_id, token_hash, expires_at, created_at), or None."""
+    """The person's verification row, or None."""
     return await fetch_one(select(email_verifications).where(email_verifications.c.user_id == user_id))
 
 
-async def use_verification(user_id: str, token_hash: str, now: datetime) -> bool:
-    """Single use: delete the link if it is still this one, and only then verify the person. True when it verified."""
+async def use_verification(user_id: str, now: datetime, *, code_hash: Optional[str] = None,
+                           token_hash: Optional[str] = None) -> bool:
+    """Single use: delete the code or link if it is still this one, and only then verify the person. True when it
+    verified."""
+    if (code_hash is None) == (token_hash is None):
+        raise ValueError("a code or a link")
+    held = (email_verifications.c.code_hash == code_hash if code_hash is not None
+            else email_verifications.c.token_hash == token_hash)
     async with transaction():
         gone = await write_returning(
             delete(email_verifications)
-            .where(email_verifications.c.user_id == user_id, email_verifications.c.token_hash == token_hash)
+            .where(email_verifications.c.user_id == user_id, held)
             .returning(email_verifications.c.user_id))
         if gone is None:
             return False
@@ -69,7 +101,7 @@ def ignore_vanished_owner(e: IntegrityError, owner_id: str) -> None:
     the owner id; re-raise anything else."""
     if getattr(e.orig, "sqlstate", None) != FOREIGN_KEY_VIOLATION:
         raise e
-    logger.warning("Reset code or link for %s not stored: the owner no longer exists", owner_id)
+    logger.warning("Code for %s not stored: the owner no longer exists", owner_id)
 
 
 async def store_code(who: Who, owner_id: str, otp_hash: str, otp_expires_at: datetime,
@@ -139,7 +171,7 @@ async def store_reset_token(user_id: str, token_hash: str, expires_at: datetime)
 async def set_password_with_token(user_id: str, token_hash: str, password_hash: str, changed_at: datetime) -> bool:
     """Single use: delete the reset row if it still holds this token, and only then set the password (bumping
     password_version, which signs every device out). Completing a reset proves the person reads the inbox, so an
-    unverified account is verified too (verified_at is kept when already verified), and its verification link is
+    unverified account is verified too (verified_at is kept when already verified), and its verification code is
     dropped. True when the password was set."""
     async with transaction():
         gone = await write_returning(
@@ -174,6 +206,9 @@ async def set_admin_password_with_code(admin_id: str, otp_hash: str, password_ha
 
 
 async def forget_codes(user_id: str) -> None:
-    """Drop the person's pending code, reset token, attempt count and window; a running lockout stays."""
+    """For a change of the address, in one transaction with it: drop the person's pending reset code and token with
+    their attempt count and window, and the verification code and link. A running lockout stays."""
     await execute(update(password_resets).where(password_resets.c.user_id == user_id).values(
         otp_hash=None, otp_expires_at=None, token_hash=None, token_expires_at=None, attempts=0, attempts_since=None))
+    await execute(update(email_verifications).where(email_verifications.c.user_id == user_id).values(
+        code_hash=None, code_expires_at=None, token_hash=None, expires_at=None))

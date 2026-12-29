@@ -830,14 +830,22 @@ user_tags = Table(
     Column("added_at", TS, nullable=False, server_default=func.now()),
 )
 
-# A verification link out (sign-up or "resend"): the sha256 of the token the e-mail carries, never the token itself.
-# Deleted when the link is used; working state, not a log.
+# A verification code out (sign-up or "resend"), or a lockout after wrong ones: an HMAC, never the code itself. Links
+# that were sent before there were codes: the sha256 of the token (token_hash, expires_at). Deleted when the code or
+# link is used; working state, not a log.
 email_verifications = Table(
     "email_verifications", metadata,
     Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
-    Column("token_hash", Text, nullable=False),
-    Column("expires_at", TS, nullable=False),
-    Column("created_at", TS, nullable=False, server_default=func.now()),  # when this link was made
+    Column("token_hash", Text),
+    Column("expires_at", TS),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("code_hash", Text),
+    Column("code_expires_at", TS),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("attempts_since", TS),
+    Column("locked_until", TS),
+    CheckConstraint("(token_hash IS NULL) = (expires_at IS NULL)", name="link"),
+    CheckConstraint("(code_hash IS NULL) = (code_expires_at IS NULL)", name="code"),
 )
 
 # A password reset in flight, or a lockout still running, for one person OR one admin. The code is an HMAC and the

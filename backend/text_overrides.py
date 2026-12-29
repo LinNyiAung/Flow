@@ -38,7 +38,7 @@ _invalid: Dict[Tuple[str, str], dict] = {}
 _warned: Set[Tuple[str, str, str]] = set()  # (key, lang, text) already logged, so the 60 s reload does not repeat it
 
 # Texts that sit on one line (a header or a button label): a line break would break the email.
-_SINGLE_LINE = frozenset({"email_verify_subject", "email_reset_subject", "email_verify_button",
+_SINGLE_LINE = frozenset({"email_verify_subject", "email_reset_subject",
                           "email_verify_heading", "email_reset_heading",
                           "email_changed_subject", "email_changed_heading"})
 # Bumped by every write (before the database call and after the cache changes): a load whose read overlapped a write

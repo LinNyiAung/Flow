@@ -5,7 +5,7 @@ Android emulator against a local copy of the backend in which every external
 service is stubbed. Nothing touches production: `.env` is never read, PostgreSQL
 is a throwaway local cluster (`e2e/.data/pg`, database `flow_e2e`), and OpenAI, Gemini, SMTP and
 Firebase are replaced with in-process fakes (`stubenv.py`). Outgoing e-mails
-are written to `outbox.jsonl`; the tests read verification links and reset
+are written to `outbox.jsonl`; the tests read verification and reset
 codes from it through `outbox_server.py`.
 
 ## Run

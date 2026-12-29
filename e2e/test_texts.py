@@ -71,9 +71,11 @@ def _store_body():
     from notification_service import translate, NOTIFICATION_TRANSLATIONS as T
 
     check(set(T["en"]) == set(T["my"]) and all(k in T["en"] for k in (
-        "email_verify_subject", "email_verify_heading", "email_verify_intro", "email_verify_button",
+        "email_verify_subject", "email_verify_heading", "email_verify_code_intro",
         "email_verify_footer", "email_reset_subject", "email_reset_heading", "email_reset_intro",
         "email_reset_footer")), "store: email keys in en and my")
+    check(not {"email_verify_intro", "email_verify_button"} & (set(T["en"]) | set(T["my"])),
+          "store: the texts of the verification link's email are gone")
     check(to.placeholders(KEY) == {"feature", "date"}, "store: placeholders from the English default")
     for bad in ("{feature} only", "{feature} {date} {plan}", "{feature} {date} {", "{} {feature} {date}",
                 "{feature:>5} {date}", "   ", "x" * 1001, "{feature} {date} {0}", "{feature!r} {date}",
@@ -89,8 +91,7 @@ def _store_body():
             check(False, f"store: unknown {key}/{lang}")
         except ValueError as e:
             check(str(e).startswith("Unknown text"), f"store: unknown {key}/{lang} is 'Unknown text...'", str(e))
-    for key in ("email_reset_subject", "email_verify_subject", "email_verify_button", "email_verify_heading",
-                "email_reset_heading"):
+    for key in ("email_reset_subject", "email_verify_subject", "email_verify_heading", "email_reset_heading"):
         for bad in ("Line one\nLine two", "Line one\r\nLine two"):
             try:
                 to.validate(key, "en", bad)
@@ -382,7 +383,7 @@ def section_admin_api():
         c.delete(f"/api/admin/texts/{PAID_KEY}/en?version=1", headers=ah)
 
         # a line break in an email subject and doubled braces are refused
-        for key, bad in (("email_reset_subject", "Line one\nLine two"), ("email_verify_button", "A\r\nB"),
+        for key, bad in (("email_reset_subject", "Line one\nLine two"), ("email_verify_heading", "A\r\nB"),
                          (PAID_KEY, "Braces {{like}} this")):
             r = c.put(f"/api/admin/texts/{key}/en", headers=ah, json={"text": bad, "version": None})
             check(r.status_code == 422 and isinstance(r.json().get("detail"), str),
@@ -463,7 +464,6 @@ def _parts(msg):
 
 
 def section_emails():
-    import re
     import html as htmllib
     import text_overrides as to
     from notification_service import NOTIFICATION_TRANSLATIONS as T
@@ -486,33 +486,25 @@ def section_emails():
     check(unknown["Subject"] == T["en"]["email_reset_subject"], "emails: unknown language falls back to English")
 
     # verification email: both languages
-    m = es.build_verification_email("a+b@example.com", "tok en")
+    m = es.build_verification_email("a+b@example.com", "123456")
     plain, html = _parts(m)
     check(m["Subject"] == T["en"]["email_verify_subject"] + " / " + T["my"]["email_verify_subject"],
           "emails: verification subject is EN / MY", m["Subject"])
-    links = re.findall(r'href="([^"]*)"', html)
-    check(len(links) == 1 and "/api/auth/verify-email?" in links[0] and "token=tok%20en" in links[0]
-          and "email=a%2Bb%40example.com" in links[0].replace("&amp;", "&"),
-          "emails: html has one link, to verify-email with the token", links)
-    check("<a " in html and "background" in html.split("<a ", 1)[1].split(">", 1)[0],
-          "emails: the link is styled as a button")
-    link = htmllib.unescape(links[0]) if links else "?"
-    check(link in plain, "emails: plain text contains the link")
-    check(html.count(htmllib.escape(link)) >= 2, "emails: the link is also printed as text in the html")
-    check(T["en"]["email_verify_button"] + " / " + T["my"]["email_verify_button"] in htmllib.unescape(html),
-          "emails: the button is labelled EN / MY")
+    check("123456" in html and "123456" in plain, "emails: verification code in html and plain")
+    check("<a " not in html and "verify-email" not in html + plain, "emails: the verification email has no link")
+    check(m["To"] == "a+b@example.com", "emails: verification recipient")
     for lang in ("en", "my"):
-        for k in ("heading", "intro", "footer"):
+        for k in ("heading", "code_intro", "footer"):
             t = T[lang][f"email_verify_{k}"]
             check(htmllib.escape(t) in html and t in plain, f"emails: verify {k} ({lang}) in html and plain")
     h_en, h_my = (htmllib.escape(T[l]["email_verify_heading"]) for l in ("en", "my"))
     check(html.count(h_en) == 1 and html.count(h_my) == 1, "emails: each verification heading appears once in the html",
           (html.count(h_en), html.count(h_my)))
-    check(html.index(h_en) < html.index(htmllib.escape(T["en"]["email_verify_intro"])) < html.index(h_my)
-          < html.index(htmllib.escape(T["my"]["email_verify_intro"])) < html.index(htmllib.escape(link)),
-          "emails: html order is EN heading+intro, MY heading+intro, then the button and link")
-    check(plain.index(T["en"]["email_verify_intro"]) < plain.index(T["my"]["email_verify_intro"]),
-          "emails: English texts come before Myanmar")
+    check(html.index(h_en) < html.index(htmllib.escape(T["en"]["email_verify_code_intro"])) < html.index(h_my)
+          < html.index(htmllib.escape(T["my"]["email_verify_code_intro"])) < html.rindex("123456"),
+          "emails: html order is EN heading+intro, MY heading+intro, then the code")
+    check(plain.index(T["en"]["email_verify_code_intro"]) < plain.index(T["my"]["email_verify_code_intro"])
+          < plain.index("123456"), "emails: English texts come before Myanmar, then the code")
 
     # an override shows up in the next email: patch the in-process lookup only, nothing is written to the table
     real_get = to.get
@@ -535,7 +527,7 @@ def section_emails():
     to.get = lambda key, lang: odd.get((key, lang), real_get(key, lang))
     try:
         rm = es.build_reset_email("a@example.com", "123456", "en")
-        vm = es.build_verification_email("a@example.com", "tok")
+        vm = es.build_verification_email("a@example.com", "123456")
         plain, html = _parts(rm)
     finally:
         to.get = real_get

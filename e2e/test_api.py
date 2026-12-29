@@ -58,42 +58,76 @@ def iso(d):
     return d.isoformat().replace("+00:00", "Z")
 
 
-def latest_otp(email):
-    """Read the most recent OTP mailed to `email` from the stubbed SMTP outbox."""
+VERIFY_SUBJECT = "Verify your Toe Pwar account"
+
+
+def mailed_codes(email, verify=False):
+    """The 6-digit codes mailed to `email`, oldest first, from the stubbed SMTP outbox: the password-reset codes, or
+    with verify=True the email verification codes."""
     import re as _re
     path = os.path.join(HERE, "outbox.jsonl")
-    code = None
-    for line in open(path, encoding="utf-8"):
+    codes = []
+    for line in open(path, encoding="utf-8") if os.path.exists(path) else ():  # a fresh database removes the file
         rec_ = json.loads(line)
         if rec_.get("kind") != "smtp":
             continue
         body = " ".join(rec_.get("args", []))
-        if f"To: {email} " in body:  # the reset email's language follows the person: no fixed English words to match
+        # the reset email's language follows the person: no fixed English words to match
+        if f"To: {email} " in body and (f"Subject: {VERIFY_SUBJECT}" in body) == verify:
             m = _re.search(r"\n[ \t]+(\d{6})[ \t]*(?:\n|$)", body.replace("\\n", "\n"))
             if m:
-                code = m.group(1)
-    return code
+                codes.append(m.group(1))
+    return codes
 
 
-def current_verify_token(email):
-    """The token of the person's current verification link: the outbox's latest mail whose sha256 is the stored hash
-    (the mail is sent after the response, and an earlier account with this address may have left an older mail)."""
+def latest_otp(email):
+    """The most recent password-reset code mailed to `email`."""
+    return (mailed_codes(email) or [None])[-1]
+
+
+def verify_code_hash(user_id, email, code):
+    """The stored form of a verification code (auth_routes._hash_verification_code): bound to the person and the address."""
     import hashlib
-    stored = (db.sql("SELECT token_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)",
-                     email) or [{}])[0].get("token_hash")
-    tok = None
-    for _ in range(40):
-        tok = latest_verify_token(email)
-        if tok and hashlib.sha256(tok.encode()).hexdigest() == stored:
-            return tok
+    import hmac
+    import stubenv  # noqa: F401  (sets the stub server's SECRET_KEY)
+    return hmac.new(os.environ["SECRET_KEY"].encode(), f"{user_id}:verify:{email}:{code}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def current_verify_code(email):
+    """The verification code that is out for `email`: the mailed one whose HMAC is stored (the mail is sent after the
+    response, and an earlier account with this address may have left an older mail). None when it does not come."""
+    row = (db.sql("SELECT user_id, code_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)",
+                  email) or [{}])[0]
+    for _ in range(40 if row.get("code_hash") else 0):
+        for code in reversed(mailed_codes(email, verify=True)):
+            if verify_code_hash(row["user_id"], email, code) == row["code_hash"]:
+                return code
         time.sleep(0.25)
+    return None
+
+
+def make_old_link(email, hours=48):
+    """Write the row of a verification link as they were mailed before there were codes (nothing makes links any more)
+    -> its token. A code that is out stays."""
+    import hashlib
+    import secrets
+    tok = secrets.token_urlsafe(32)
+    db.sql("INSERT INTO email_verifications (user_id, token_hash, expires_at) "
+           "SELECT id, %s, now() + %s * interval '1 hour' FROM users WHERE email = %s ON CONFLICT (user_id) "
+           "DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at",
+           hashlib.sha256(tok.encode()).hexdigest(), hours, email)
     return tok
+
+
+def verify_with_code(email, pw, code):
+    return c.post("/api/auth/verify-email-code", json={"email": email, "password": pw, "code": code or ""})
 
 
 def register_verified(name, email, pw):
     r = c.post("/api/auth/register", json={"name": name, "email": email, "password": pw})
     assert r.status_code == 200, r.text
-    r2 = c.get("/api/auth/verify-email", params={"email": email, "token": current_verify_token(email)})
+    r2 = verify_with_code(email, pw, current_verify_code(email))
     r3 = c.post("/api/auth/login", json={"email": email, "password": pw})
     assert r3.status_code == 200, r3.text
     return r3.json()["access_token"], r3.json()["user"]["id"], r.json()["access_token"], r2
@@ -124,38 +158,21 @@ def t_auth():
     r = c.get("/api/auth/me", headers=H(reg_token))
     bug("register token works before email verification (verification bypass)", r.status_code == 200, r.status_code)
 
-    # The e-mail is a background task that runs after the register response is sent; on a cold server the first
-    # send can land after the requests above, so wait briefly for it instead of racing it.
-    out_path = os.path.join(HERE, "outbox.jsonl")
-    out = ""
-    for _ in range(50):
-        out = open(out_path, encoding="utf-8").read() if os.path.exists(out_path) else ""
-        if "verify-email" in out:
-            break
-        time.sleep(0.1)
-    ok("verification email produced (stubbed SMTP)", "verify-email" in out, "no smtp record")
+    code = current_verify_code(email)
+    ok("verification email with the code produced (stubbed SMTP)", code is not None, "no smtp record")
 
     r = c.get("/api/auth/verify-email", params={"email": email, "token": "wrong"})
     ok("verify with wrong token rejected", r.status_code >= 400, r.status_code)
-    r = c.get("/api/auth/verify-email", params={"email": email, "token": latest_verify_token(email)})
-    ok("verify-email", r.status_code == 200, r.text[:200])
+    r = verify_with_code(email, "secret123", "000000")
+    ok("verify with wrong code rejected", r.status_code == 400, r.status_code)
+    r = verify_with_code(email, "secret123", code)
+    ok("verify-email-code verifies and signs in", r.status_code == 200 and r.json()["user"].get("is_verified") is True
+       and c.get("/api/auth/me", headers=H(r.json()["access_token"])).status_code == 200, r.status_code)
 
     plus = "bob+flow@example.com"
     c.post("/api/auth/register", json={"name": "Plus", "email": plus, "password": "secret123"})
-    import re as _re
-    link = None
-    for _ in range(20):  # the email is sent from a background task after the response
-        links = [m for line in open(out_path, encoding="utf-8") for m in _re.findall(r"https?://\S*verify-email\?\S+", line.replace("\\n", " "))]
-        link = next((l for l in reversed(links) if "bob%2Bflow" in l or "bob+flow" in l), None)
-        if link:
-            break
-        time.sleep(0.25)
-    if link:
-        path = "/api/auth/verify-email?" + link.split("?", 1)[1].rstrip('",')
-        r = c.get(path)
-        bug("verification link from the email fails for addresses containing '+'", r.status_code != 200, f"{r.status_code} {r.text[:120]} link={link[:120]}")
-    else:
-        rec("verification link for '+' address", "FAIL", "no link captured in outbox")
+    r = verify_with_code(plus, "secret123", current_verify_code(plus))
+    bug("verification code from the email fails for addresses containing '+'", r.status_code != 200, r.status_code)
     r = c.post("/api/auth/resend-verification", json={"email": "nobody-here@example.com"})
     ok("resend-verification for unknown email gives generic 200", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
 
@@ -889,23 +906,6 @@ def t_delete_account():
     bug("deleted account's old JWT authenticates as the NEW account with same email", r.status_code == 200, r.json().get("id") if r.status_code == 200 else r.status_code)
 
 
-def latest_verify_token(email):
-    """Pull the token from the most recent verification email sent to `email`."""
-    from urllib.parse import urlparse, parse_qs
-    import re as _re
-    tok = None
-    for _ in range(20):
-        for line in open(os.path.join(HERE, "outbox.jsonl"), encoding="utf-8"):
-            for link in _re.findall(r"https?://\S*verify-email\?[^\s\"\\]+", line):
-                q = parse_qs(urlparse(link).query)
-                if q.get("email", [""])[0] == email:
-                    tok = q.get("token", [None])[0]
-        if tok:
-            return tok
-        time.sleep(0.25)
-    return tok
-
-
 def t_regression():
     section("Regression checks for the fixes")
     # --- change password rotates the session token
@@ -920,26 +920,21 @@ def t_regression():
     r = c.post("/api/auth/login", json={"email": "rotate@example.com", "password": "secret999"})
     ok("login right after password change works", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
 
-    # --- unverified account: login blocked, resend delivers a working link
+    # --- unverified account: login blocked, resend delivers a working code
     em = "late-verify@example.com"
     r = c.post("/api/auth/register", json={"name": "Late", "email": em, "password": "secret123"})
     reg_tok = r.json().get("access_token")
     ok("unverified register token gets 403 on /me", c.get("/api/auth/me", headers=H(reg_tok)).status_code == 403, "")
     r = c.post("/api/auth/login", json={"email": em, "password": "secret123"})
     ok("unverified login returns 403 'Email not verified'-style error", r.status_code == 403, f"{r.status_code} {r.text[:120]}")
-    first = latest_verify_token(em)
+    first = current_verify_code(em)
     time.sleep(61) if os.environ.get("E2E_SLOW") else None
     r = c.post("/api/auth/resend-verification", json={"email": em})
     ok("resend-verification returns 200", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
-    tok_now = latest_verify_token(em)
-    for _ in range(20):  # resend mails from a background task; wait for the new token
-        if tok_now != first:
-            break
-        time.sleep(0.25)
-        tok_now = latest_verify_token(em)
-    rec("resend within 1 minute of register", "INFO", "new token issued" if tok_now != first else "rate-limited (same token) — expected within 60s")
-    r = c.get("/api/auth/verify-email", params={"email": em, "token": tok_now})
-    ok("verification link (latest) verifies the account", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
+    code_now = current_verify_code(em)
+    rec("resend within 1 minute of register", "INFO", "new code issued" if code_now != first else "rate-limited (same code) — expected within 60s")
+    r = verify_with_code(em, "secret123", code_now)
+    ok("verification code (latest) verifies the account", r.status_code == 200, r.status_code)
     r = c.post("/api/auth/login", json={"email": em.upper(), "password": "secret123"})
     ok("login works with different email casing", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
     if r.status_code == 200:

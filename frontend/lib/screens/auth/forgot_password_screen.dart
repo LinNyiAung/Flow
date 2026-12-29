@@ -1,9 +1,8 @@
 import 'dart:async'; // Required for Timer
 import 'package:flutter/material.dart';
-import 'package:pinput/pinput.dart';
 import '../../services/api_service.dart';
 import '../../services/localization_service.dart';
-import '../../theme/app_theme.dart';
+import 'auth_parts.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({Key? key}) : super(key: key);
@@ -57,15 +56,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
     return Scaffold(
-      body: _AuthShell(
+      body: AuthShell(
         child: Form(
           key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _BackArrow(onTap: () => Navigator.pop(context)),
-              _StepHeader(
+              AuthBackArrow(onTap: () => Navigator.pop(context)),
+              AuthStepHeader(
                 icon: Icons.lock_reset_rounded,
                 title: localizations.resetPasswordTitle,
                 subtitle: localizations.resetPasswordSubtitle,
@@ -90,18 +89,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               ),
               const SizedBox(height: 16),
 
-              if (_error != null) _ErrorBanner(message: _error!),
+              if (_error != null) AuthErrorBanner(message: _error!),
 
               const SizedBox(height: 4),
 
-              _PrimaryButton(
+              AuthPrimaryButton(
                 label: localizations.sendCodeButton,
                 isLoading: _isLoading,
                 onPressed: _requestOtp,
               ),
               const SizedBox(height: 16),
 
-              const _BackToLoginButton(),
+              const BackToLoginButton(),
             ],
           ),
         ),
@@ -232,79 +231,37 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final defaultPinTheme = PinTheme(
-      width: 48,
-      height: 56,
-      textStyle: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-            color: scheme.onSurface,
-          ),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-    );
-    // A box with a digit already committed reads with a jade-tinted border;
-    // focused gets the full jade ring; a failed verification turns every
-    // box's border error-red until the next edit clears it.
-    final submittedPinTheme = defaultPinTheme.copyWith(
-      decoration: defaultPinTheme.decoration!.copyWith(
-        border: Border.all(color: AppTheme.accentFor(context).withValues(alpha: 0.45)),
-      ),
-    );
-    final errorPinTheme = defaultPinTheme.copyWith(
-      decoration: defaultPinTheme.decoration!.copyWith(
-        border: Border.all(color: scheme.error, width: 1.5),
-      ),
-    );
-
     return Scaffold(
-      body: _AuthShell(
+      body: AuthShell(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _BackArrow(onTap: () => Navigator.pop(context)),
-            _StepHeader(
+            AuthBackArrow(onTap: () => Navigator.pop(context)),
+            AuthStepHeader(
               icon: Icons.mark_email_read_rounded,
               title: localizations.enterTheCodeTitle,
               subtitle: '${localizations.sentCodeToPrefix} ${widget.email}. ${localizations.expiresInTenMinutes}',
             ),
             const SizedBox(height: 24),
 
-            Pinput(
-              length: 6,
+            CodeBoxes(
               controller: pinController,
               focusNode: focusNode,
-              defaultPinTheme: defaultPinTheme,
-              focusedPinTheme: defaultPinTheme.copyWith(
-                decoration: defaultPinTheme.decoration!.copyWith(
-                  border: Border.all(color: AppTheme.accentFor(context), width: 1.5),
-                ),
-              ),
-              submittedPinTheme: submittedPinTheme,
-              followingPinTheme: defaultPinTheme,
-              errorPinTheme: errorPinTheme,
-              forceErrorState: _error != null,
-              // Clear the error only when the user types: the code is wiped
-              // programmatically after a failed attempt, and that change must
-              // not hide the error it just showed.
-              onChanged: (value) {
-                if (value.isNotEmpty && _error != null) setState(() => _error = null);
+              hasError: _error != null,
+              onTyping: () {
+                if (_error != null) setState(() => _error = null);
               },
-              onCompleted: (pin) => _verify(),
+              onCompleted: _verify,
             ),
 
             const SizedBox(height: 16),
 
-            if (_error != null) _ErrorBanner(message: _error!),
+            if (_error != null) AuthErrorBanner(message: _error!),
 
             const SizedBox(height: 4),
 
-            _PrimaryButton(
+            AuthPrimaryButton(
               label: localizations.verifyCodeButton,
               isLoading: _isLoading,
               onPressed: _verify,
@@ -312,37 +269,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
             const SizedBox(height: 18),
 
-            // Resend row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  localizations.didntGetItPrefix,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                ),
-                _secondsLeft > 0
-                    ? Text(
-                        '${localizations.resendInPrefix} ${_secondsLeft}s',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                      )
-                    : _isResending
-                        ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accentFor(context)),
-                          )
-                        : GestureDetector(
-                            onTap: _resend,
-                            child: Text(
-                              localizations.sendNewCodeButton,
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
-                            ),
-                          ),
-              ],
-            ),
+            ResendCodeRow(secondsLeft: _secondsLeft, isResending: _isResending, onResend: _resend),
 
             const SizedBox(height: 8),
-            const _BackToLoginButton(),
+            const BackToLoginButton(),
           ],
         ),
       ),
@@ -465,14 +395,14 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
     return Scaffold(
-      body: _AuthShell(
+      body: AuthShell(
         child: Form(
           key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _StepHeader(
+              AuthStepHeader(
                 icon: Icons.lock_outline_rounded,
                 title: localizations.chooseNewPasswordTitle,
                 subtitle: localizations.codeAcceptedSubtitle,
@@ -525,11 +455,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               ),
               const SizedBox(height: 16),
 
-              if (_error != null) _ErrorBanner(message: _error!),
+              if (_error != null) AuthErrorBanner(message: _error!),
 
               const SizedBox(height: 4),
 
-              _PrimaryButton(
+              AuthPrimaryButton(
                 label: localizations.saveAndSignInButton,
                 isLoading: _isLoading,
                 onPressed: _resetPassword,
@@ -537,162 +467,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Shared private widgets
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Full-bleed auth screen layout — no card, no gradient. The theme's
-/// scaffold background (surface) shows straight through, matching the
-/// register / login screens.
-class _AuthShell extends StatelessWidget {
-  final Widget child;
-  const _AuthShell({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
-        child: child,
-      ),
-    );
-  }
-}
-
-class _BackArrow extends StatelessWidget {
-  final VoidCallback onTap;
-  const _BackArrow({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: IconButton(
-        tooltip: AppLocalizations.of(context).goBack,
-        onPressed: onTap,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-        icon: const Icon(Icons.arrow_back_rounded),
-      ),
-    );
-  }
-}
-
-class _StepHeader extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  const _StepHeader({required this.icon, required this.title, required this.subtitle});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 8),
-        Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(20)),
-          child: Icon(icon, size: 30, color: scheme.onPrimaryContainer),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          title,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
-            color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          subtitle,
-          style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.4),
-        ),
-      ],
-    );
-  }
-}
-
-class _PrimaryButton extends StatelessWidget {
-  final String label;
-  final bool isLoading;
-  final VoidCallback onPressed;
-
-  const _PrimaryButton({
-    required this.label,
-    required this.isLoading,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButton(
-      onPressed: isLoading ? null : onPressed,
-      child: isLoading
-          ? const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
-            )
-          : Text(label),
-    );
-  }
-}
-
-class _ErrorBanner extends StatelessWidget {
-  final String message;
-  const _ErrorBanner({required this.message});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: scheme.errorContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline_rounded, color: scheme.error, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(color: scheme.onErrorContainer, fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BackToLoginButton extends StatelessWidget {
-  const _BackToLoginButton();
-
-  @override
-  Widget build(BuildContext context) {
-    final localizations = AppLocalizations.of(context);
-    return Center(
-      child: TextButton.icon(
-        onPressed: () {
-          // Back to the root AuthWrapper (shows login) — no stray screens.
-          Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
-        },
-        icon: const Icon(Icons.arrow_back_rounded, size: 16),
-        label: Text(localizations.backToLogin),
       ),
     );
   }

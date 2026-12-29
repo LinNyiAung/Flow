@@ -561,7 +561,8 @@ def _latest_otp(email):
             if rec.get("kind") != "smtp":
                 continue
             body = " ".join(rec.get("args", []))
-            if f"To: {email} " in body:  # the reset email's language follows the person: no fixed English words to match
+            # the reset email's language follows the person: no fixed English words to match, only the sign-up code left out
+            if f"To: {email} " in body and "Subject: Verify your" not in body:
                 m = __import__("re").search(r"\n[ \t]+(\d{6})[ \t]*(?:\n|$)", body.replace("\\n", "\n"))
                 if m:
                     code = m.group(1)

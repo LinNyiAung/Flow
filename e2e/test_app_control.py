@@ -797,6 +797,8 @@ def section_maintenance():
         check(c.get("/").status_code != 503, "maintenance: the root health check stays open")
         for name, resp in (
                 ("verify-email", c.get("/api/auth/verify-email", params={"email": user["email"], "token": "bad"})),
+                ("verify-email-code", c.post("/api/auth/verify-email-code",
+                                             json={"email": user["email"], "password": "secret123", "code": "000000"})),
                 ("resend-verification", c.post("/api/auth/resend-verification", json={"email": user["email"]})),
                 ("forgot-password/request-otp",
                  c.post("/api/auth/forgot-password/request-otp", json={"email": user["email"]})),

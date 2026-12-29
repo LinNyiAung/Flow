@@ -103,7 +103,7 @@ def _latest_otp(email):
         if rec.get("kind") != "smtp":
             continue
         body = " ".join(rec.get("args", []))
-        if f"To: {email} " in body:
+        if f"To: {email} " in body and "Subject: Verify your" not in body:  # that one is the sign-up code
             m = re.search(r"\n[ \t]+(\d{6})[ \t]*(?:\n|$)", body.replace("\\n", "\n"))
             if m:
                 code = m.group(1)
