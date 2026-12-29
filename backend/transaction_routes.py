@@ -169,7 +169,8 @@ async def _build_extraction(
         category = index.resolve(tx_type, main, sub)  # the snapped names are visible ones: they resolve to those
         if adjusted:
             logger.info(f"AI extraction: category '{raw_main} / {raw_sub}' snapped to '{main} / {sub}' ({tx_type})")
-            notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
+            if raw_main or raw_sub:  # none was given: nothing the person has to know
+                notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
 
     confidence = _safe_confidence(data.get("confidence"))
     amount, flipped = parse_positive_amount(data.get("amount"))
