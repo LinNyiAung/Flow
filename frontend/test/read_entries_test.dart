@@ -135,7 +135,7 @@ Finder _edit(int index) => find.byKey(ReadEntryCard.editKey(index));
 Finder _on(int index, Finder what) => find.descendant(of: _card(index), matching: what);
 bool _isOn(WidgetTester tester, int index) => tester.widget<IconButton>(_tick(index)).isSelected!;
 
-final _saveButton = find.widgetWithText(FilledButton, en.saveTransactionButton);
+final _saveButton = find.byKey(saveTickedKey);
 Future<void> _save(WidgetTester tester) => tapOn(tester, _saveButton);
 bool _canSave(WidgetTester tester) => tester.widget<FilledButton>(_saveButton).onPressed != null;
 
@@ -932,9 +932,9 @@ void main() {
         expect(find.text('it is down'), findsOneWidget);
         expect(tester.takeException(), isNull);
         losesAnswers = 1;
-        await tapOn(tester, find.widgetWithText(FilledButton, l.saveTransactionButton));
+        await tapOn(tester, find.byKey(saveTickedKey));
         await tapOn(tester, _tick(1));
-        await tapOn(tester, find.widgetWithText(FilledButton, l.saveTransactionButton));
+        await tapOn(tester, find.byKey(saveTickedKey));
         await tapOn(tester, find.descendant(of: _dialog, matching: find.byType(TextButton)));
         expect(find.byType(SentBeforeNote), findsNWidgets(2));
         expect(tester.takeException(), isNull);
@@ -985,6 +985,41 @@ void main() {
       expect(inForm(en.addToReadEntries), findsOneWidget);
       expect(inForm(en.save), findsNothing);
     });
+  }
+
+  for (final (language, l, three) in [('en', en, 'Save 3 entries'), ('my', my, 'စာရင်း 3 ခု သိမ်းဆည်းရန်')]) {
+    for (final (name, page) in [('voice', () => _voice([_item(100), _item(200)])), ('photo', () => _scan(_item(100)))]) {
+      testWidgets('$name: Save says how many are ticked ($language)', (tester) async {
+        Finder saveSays(String text) => find.descendant(of: _saveButton, matching: find.text(text));
+        await openScreen(tester, page(), locale: Locale(language));
+        if (name == 'photo') {
+          expect(saveSays(l.saveTransactionButton), findsOneWidget, reason: 'only one');
+          _willRead(() => jsonAnswer(_heard([_item(200)])));
+          await tapOn(tester, _addButton);
+          await tapOn(tester, find.text(l.galleryListTileTitle));
+          await _load(tester);
+        }
+        expect(saveSays(l.saveTickedButton(2)), findsOneWidget);
+        await tapOn(tester, _tick(0));
+        expect(saveSays(l.saveTransactionButton), findsOneWidget);
+        await tapOn(tester, _tick(1));
+        expect(saveSays(l.saveTransactionButton), findsOneWidget);
+        expect(_canSave(tester), isFalse, reason: 'none');
+        await tapOn(tester, _tick(0));
+        await tapOn(tester, _tick(1));
+        await tapOn(tester, _addButton);
+        await tapOn(tester, find.text(l.manualEntry));
+        await press(tester, '700');
+        await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
+        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
+        await tapOn(tester,
+            find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+        await tapSave(tester);
+        expect(saveSays(three), findsOneWidget);
+        await _save(tester);
+        expect(_amounts(), [100.0, 200.0, 700.0]);
+      });
+    }
   }
 
   testWidgets('a move shows that its amount and date can be corrected', (tester) async {

@@ -880,6 +880,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         SizedBox(
           width: double.infinity,
           child: FilledButton(
+            key: saveTickedKey,
             onPressed: (isSaving || _isBusy || ticked.isEmpty || missingAmount || isOverfull || moveProblem != null)
                 ? null
                 : () => guardSave(_saveAllTransactions),
@@ -896,7 +897,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                         ),
                         const SizedBox(width: 8),
                       ],
-                      Flexible(child: Text(localizations.saveTransactionButton)),
+                      Flexible(child: Text(localizations.saveTickedButton(ticked.length))),
                     ],
                   ),
           ),
