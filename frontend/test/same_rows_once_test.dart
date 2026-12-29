@@ -7,6 +7,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
+import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
 import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
@@ -76,6 +77,17 @@ Future<void> _typeEntry(WidgetTester tester, String amount) async {
     await _tap(tester, find.byKey(ValueKey('keypad-$d')));
   }
   await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
+}
+
+/// The Split page of a stored entry of 250, with 150 and 100 (Groceries) in it.
+/// The stub server's answers to its saves are [saveAnswers].
+Future<void> _openSplit(WidgetTester tester) async {
+  startServer();
+  final entry = Transaction.fromJson(entryJson('t1', with_: {'amount': 250}));
+  await openScreen(tester, EditTransactionScreen(transaction: entry));
+  await _tap(tester, find.byKey(EditTransactionScreen.splitKey));
+  await fill(tester, 0, amount: '150');
+  await fill(tester, 1, amount: '100', sub: 'Groceries');
 }
 
 List<http.Request> get _posts => [
@@ -150,17 +162,6 @@ void main() {
       },
       [4500, 200],
       (tester) => _tap(tester, find.text(en.saveTransactionButton)),
-    ),
-    'Split of a new entry': (
-      (tester) async {
-        await openScreen(tester, const AddTransactionScreen());
-        await _typeEntry(tester, '250');
-        await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-        await fill(tester, 0, amount: '150');
-        await fill(tester, 1, amount: '100', sub: 'Groceries');
-      },
-      [150, 100],
-      tapSave,
     ),
     'the new entry form': (
       (tester) async {
@@ -405,17 +406,14 @@ void main() {
     });
 
     testWidgets('Split, the same', (tester) async {
-      startServer();
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '250');
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
+      await _openSplit(tester);
       saveAnswers.addAll([lost, refused]);
       await tapSave(tester);
       await _wait(tester);
       await tapSave(tester);
+      _sentTheSame();
       expect(_dialog, findsNothing);
+      expect(find.text(en.saveAlreadyStored), findsOneWidget);
       expect(closedWith, isTrue);
       expect(saves, hasLength(2));
     });
@@ -455,26 +453,6 @@ void main() {
 
   group('what is said when another try was stored', () {
     Finder said(String text) => find.descendant(of: _dialog, matching: find.text(text));
-
-    testWidgets('several, after parts that were sent from Split and are not marked here: to look in the list',
-        (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '250');
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
-      losesAnswers = 1;
-      await tapSave(tester);
-      await _wait(tester);
-      await tester.tap(find.byTooltip(en.close).last);
-      await tester.pumpAndSettle();
-      await _tap(tester, find.text(en.discard));
-      await addToList(tester);
-      await typeEntry(tester, '300');
-      await tapSave(tester);
-      expect(said(en.severalLookFirst), findsOneWidget);
-      expect(stored, [150, 100]);
-    });
 
     testWidgets('several, after one that was sent was removed and typed again: the same', (tester) async {
       await _openTwo(tester);
@@ -523,33 +501,17 @@ void main() {
       expect(said(en.severalStillUnsaved), findsOneWidget);
     });
 
-    testWidgets('Split, after a try of its own: the saved parts are in the list, not one entry to divide',
-        (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '250');
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
-      losesAnswers = 1;
+    testWidgets('Split, after a try of its own: the entry is divided already, look in the list', (tester) async {
+      await _openSplit(tester);
+      saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
       await tapSave(tester);
       await _wait(tester);
       await typeIn(tester, noteOf(1), 'rice');
       await tapSave(tester);
-      expect(said(en.splitLookFirst), findsOneWidget);
-      expect(stored, [150, 100]);
-    });
-
-    testWidgets('Split, after a save of the form alone: how to divide what is stored', (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '250');
-      losesAnswers = 1;
-      await tapSave(tester);
-      await _wait(tester);
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
-      await tapSave(tester);
-      expect(said(en.splitStillUnsaved), findsOneWidget);
+      expect(keyOf(saves[1]), keyOf(saves[0]));
+      expect(said(en.splitAlreadyDone), findsOneWidget);
+      expect(closedWith, notClosed);
+      expect(textIn(tester, noteOf(1)), 'rice');
     });
 
     // An overflow fails the test by itself.
@@ -560,7 +522,7 @@ void main() {
         await openScreen(tester, const AddTransactionScreen(),
             locale: Locale(language), size: const Size(320, 568), text: text);
         final context = tester.element(find.byType(AddTransactionScreen));
-        for (final message in [l.severalLookFirst, l.oneStillUnsaved, l.splitLookFirst]) {
+        for (final message in [l.severalLookFirst, l.oneStillUnsaved, l.splitAlreadyDone]) {
           tester.state<SaveGuard>(find.byType(AddTransactionScreen)).stayUnsaved(message);
           await tester.pumpAndSettle();
           expect(said(message), findsOneWidget);

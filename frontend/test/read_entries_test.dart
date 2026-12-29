@@ -1030,7 +1030,6 @@ void main() {
     await tapOn(tester, find.text(en.manualEntry));
     expect(amountShown(tester), '0');
     expect(find.byTooltip(en.speakItTooltip), findsNothing);
-    expect(find.byKey(AddTransactionScreen.splitKey), findsNothing);
     expect(find.text(en.repeatLabel), findsNothing);
     expect(find.byKey(AccountPickerField.fieldKey), findsNothing, reason: 'its card has it');
     await press(tester, '5');

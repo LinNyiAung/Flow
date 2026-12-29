@@ -441,7 +441,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           transactionId: t.id,
           start: EntryStart(
             type: t.type,
-            date: t.date,
             currency: t.currency,
             // The parts are sent with their ids: one without is chosen again.
             category: category?.id == null ? null : category,

@@ -86,15 +86,10 @@ mixin EntriesSave<T extends StatefulWidget> on State<T>, SaveGuard<T> {
   /// In a try that got no answer: it may be stored.
   final Set<HeldEntry> _sent = {};
   bool _marksSent = false;
-  bool _sentElsewhere = false;
 
   /// Whether [entry] says that it may be saved already. Only once the server
   /// said that an earlier try was stored: until then trying again is safe.
   bool isMarked(HeldEntry entry) => _marksSent && _sent.contains(entry);
-
-  /// What the page held was sent from another page with this one's key (Split),
-  /// and may be stored: it can't be marked here.
-  void noteSentElsewhere() => _sentElsewhere = true;
 
   /// Another reading comes into the page. With nothing left in it of what was
   /// sent before, it is another thing to save. Else the key stays: with a new
@@ -219,7 +214,7 @@ mixin EntriesSave<T extends StatefulWidget> on State<T>, SaveGuard<T> {
       }
       setState(() => _marksSent = true);
       final held = heldEntries.toSet();
-      await stayUnsaved(_sentElsewhere || !_sent.every(held.contains)
+      await stayUnsaved(!_sent.every(held.contains)
           ? l.severalLookFirst
           : held.length == 1
               ? l.oneStillUnsaved
@@ -228,7 +223,7 @@ mixin EntriesSave<T extends StatefulWidget> on State<T>, SaveGuard<T> {
     }
     if (provider.writeOutcomeUnknown) {
       _sent.addAll(entries);
-      tries.unanswered(typed, rows: entries.length > 1);
+      tries.unanswered(typed);
       noteMaybeStored();
     }
     onError(provider.writeError ?? l.genericErrorOccurred);

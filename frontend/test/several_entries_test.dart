@@ -166,14 +166,12 @@ void main() {
 
       await openScreen(tester, const AddTransactionScreen(forReview: true));
       expect(_add, findsNothing);
-      expect(find.byKey(AddTransactionScreen.splitKey), findsNothing);
     });
 
-    testWidgets('with entries in the list: no repeat, no Split, no microphone and no photo', (tester) async {
+    testWidgets('with entries in the list: no repeat, no microphone and no photo', (tester) async {
       await openScreen(tester, _screen);
       final gone = [
         find.text(en.repeatLabel),
-        find.byKey(AddTransactionScreen.splitKey),
         find.byTooltip(en.speakItTooltip),
         find.byTooltip(en.scanReceipt),
       ];

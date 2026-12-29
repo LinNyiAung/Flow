@@ -1556,8 +1556,6 @@ class AppLocalizations {
       'severalStillUnsaved': 'An earlier try had already been saved, so these entries are not saved yet. The ones that may be saved already are marked. Leave out those that are, then save the rest.',
       'severalLookFirst': 'An earlier try had already been saved, so these entries are not saved yet. Some of them may be saved already, also ones that are not marked. If you are not sure, close this page and look in the list first.',
       'rowSentBefore': 'Sent before: it may be saved already.',
-      'splitStillUnsaved': 'An earlier try had already been saved, so these parts are not saved yet. If you save them now, they are added as well. To divide the saved entry instead, close this page and open that entry in the list.',
-      'splitLookFirst': 'An earlier try had already been saved, so these parts are not saved yet. If you save them now, they are added as well. Instead, close this page and correct what was saved in the list.',
       'splitAlreadyDone': 'An earlier try had already divided this entry, so these parts are not saved. Close this page and correct the saved parts in the list.',
       'splitNotYet': 'Splitting is not available yet. Nothing was changed. Please try again later.',
       'rowsToFix': 'Some rows are not complete. Fix what is marked in red.',
@@ -1574,7 +1572,6 @@ class AppLocalizations {
       'splitTakeRest': 'Make this part {amount}',
       'splitAddPart': 'Add a part',
       'splitNeedsTwo': 'A split needs at least two parts.',
-      'splitAmountFirst': 'Enter the amount first, then split it.',
       'splitSaveFirst': 'Save your changes first, then split the entry.',
       // Daily reminder
       'dailyReminder': 'Daily reminder',
@@ -3084,8 +3081,6 @@ class AppLocalizations {
       'severalStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤစာရင်းများကို မသိမ်းရသေးပါ။ သိမ်းပြီးသား ဖြစ်နိုင်သော စာရင်းများကို မှတ်သားပြထားပါသည်။ သိမ်းပြီးသားများကို ချန်ထားပြီး ကျန်သည်များကို သိမ်းပါ။', // needs native review
       'severalLookFirst': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤစာရင်းများကို မသိမ်းရသေးပါ။ အချို့မှာ မှတ်သားမပြထားသော်လည်း သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။ မသေချာပါက ဤစာမျက်နှာကို ပိတ်ပြီး စာရင်းများထဲတွင် အရင်ကြည့်ပါ။', // needs native review
       'rowSentBefore': 'အရင်က ပို့ထားပြီး သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။', // needs native review
-      'splitStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက ၎င်းတို့ကိုပါ ထပ်ထည့်ပါမည်။ သိမ်းပြီးသား စာရင်းကို ခွဲလိုပါက ဤစာမျက်နှာကို ပိတ်ပြီး ထိုစာရင်းကို စာရင်းများထဲတွင် ဖွင့်ပါ။', // needs native review
-      'splitLookFirst': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက ၎င်းတို့ကိုပါ ထပ်ထည့်ပါမည်။ ထိုသို့ မလုပ်ဘဲ ဤစာမျက်နှာကို ပိတ်ပြီး သိမ်းထားသည်များကို စာရင်းများထဲတွင် ပြင်ပါ။', // needs native review
       'splitAlreadyDone': 'အရင်တစ်ကြိမ်က ဤစာရင်းကို ခွဲပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းပါ။ ဤစာမျက်နှာကို ပိတ်ပြီး သိမ်းထားသော အပိုင်းများကို စာရင်းများထဲတွင် ပြင်ပါ။', // needs native review
       'splitNotYet': 'စာရင်းခွဲခြင်းကို မသုံးနိုင်သေးပါ။ မည်သည့်အရာမျှ မပြောင်းလဲပါ။ နောက်မှ ထပ်ကြိုးစားပါ။', // needs native review
       'rowsToFix': 'မပြည့်စုံသေးသော အတန်းများ ရှိပါသည်။ အနီရောင်ဖြင့် ပြထားသည်များကို ပြင်ပါ။', // needs native review
@@ -3102,7 +3097,6 @@ class AppLocalizations {
       'splitTakeRest': 'ဤအပိုင်းကို {amount} ထားရန်', // needs native review
       'splitAddPart': 'အပိုင်း ထပ်ထည့်ရန်', // needs native review
       'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
-      'splitAmountFirst': 'ပမာဏကို အရင်ထည့်ပြီးမှ ခွဲပါ။', // needs native review
       'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
       // Daily reminder
       'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
@@ -4786,8 +4780,6 @@ class AppLocalizations {
   String get severalStillUnsaved => translate('severalStillUnsaved');
   String get severalLookFirst => translate('severalLookFirst');
   String get rowSentBefore => translate('rowSentBefore');
-  String get splitStillUnsaved => translate('splitStillUnsaved');
-  String get splitLookFirst => translate('splitLookFirst');
   String get splitAlreadyDone => translate('splitAlreadyDone');
   String get splitNotYet => translate('splitNotYet');
   String get rowsToFix => translate('rowsToFix');
@@ -4805,7 +4797,6 @@ class AppLocalizations {
   String splitTakeRest(String amount) => translate('splitTakeRest').replaceAll('{amount}', amount);
   String get splitAddPart => translate('splitAddPart');
   String get splitNeedsTwo => translate('splitNeedsTwo');
-  String get splitAmountFirst => translate('splitAmountFirst');
   String get splitSaveFirst => translate('splitSaveFirst');
 
   // Daily reminder
