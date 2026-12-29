@@ -337,6 +337,14 @@ def section_family_rules():
     def notified(uid, kind):
         return db.sql("SELECT count(*) n FROM notifications WHERE user_id = %s AND type = %s", uid, kind)[0]["n"]
 
+    from notification_service import NOTIFICATION_TRANSLATIONS
+    MY = NOTIFICATION_TRANSLATIONS["my"]
+
+    def last_notice(uid, kind):
+        rows = db.sql("SELECT title, message, family_id::text family_id FROM notifications WHERE user_id = %s AND type = %s "
+                      "ORDER BY created_at DESC LIMIT 1", uid, kind)
+        return rows[0] if rows else {"title": None, "message": None, "family_id": None}
+
     try:
         A = register("Aye", "plus")
         B = register("Bo", "free")
@@ -409,6 +417,11 @@ def section_family_rules():
         r = c.patch(f"/api/family/members/{b_mid}", headers=A["h"], json={"role": "admin"})
         check(r.status_code == 200 and (member_of(fam(B).json(), user=B) or {}).get("role") == "admin",
               "family rules: the owner makes a member an admin", f"{r.status_code} {r.text[:200]}")
+        c.patch(f"/api/family/members/{b_mid}", headers=A["h"], json={"role": "admin"})  # already one: not told again
+        n = last_notice(B["id"], "family_admin")
+        check(notified(B["id"], "family_admin") == 1 and notified(A["id"], "family_admin") == 0 and n["family_id"] == fid
+              and n["title"] == MY["family_admin_title"] and n["message"] == MY["family_admin_msg"].format(family_name=FNAME),
+              "family rules: the new admin is told once, in their language (family_admin)", n)
         r = c.patch(f"/api/family/members/{a_mid}", headers=A["h"], json={"role": "member"})
         check(_code(r, 403, "not_allowed"), "family rules: the owner's own role can't be set this way", r.status_code)
         C = register("Chit")
@@ -577,22 +590,32 @@ def section_family_rules():
         r = c.post("/api/family/transfer-ownership", headers=X["h"], json={"member_id": g_mid})
         check(r.status_code == 200 and (fam(G).json().get("me") or {}).get("role") == "owner",
               "family rules: read-only family: handing over ownership still works", f"{r.status_code} {r.text[:200]}")
+        check(notified(G["id"], "family_owner") == 1 and notified(X["id"], "family_owner") == 0,
+              "family rules: the new owner is told (family_owner), the old one is not")
         r = c.delete(f"/api/family/invites/{inv_h.get('id')}", headers=X["h"])
         check(r.status_code == 200, "family rules: read-only family: an admin can still cancel an invite", f"{r.status_code} {r.text[:200]}")
         r = c.post("/api/family/leave", headers=X["h"])
         check(r.status_code == 200 and fam(X).json() == {"family": None}, "family rules: read-only family: leaving still works",
               r.status_code)
+        check(notified(G["id"], "family_member_left") == 1 and notified(X["id"], "family_member_left") == 0,
+              "family rules: the owner is told that someone left (family_member_left), the leaver is not")
 
         # ---- leaving and handing over ----
         r = c.post("/api/family/leave", headers=A["h"])
         check(_code(r, 409, "owner_must_hand_over"), "family rules: the owner can't leave (owner_must_hand_over)", r.status_code)
         r = c.post("/api/family/transfer-ownership", headers=B["h"], json={"member_id": b_mid})
         check(_code(r, 403, "not_allowed"), "family rules: only the owner hands over ownership", r.status_code)
+        check(notified(B["id"], "family_owner") == 0 and notified(B["id"], "family_member_left") == 0,
+              "family rules: a refused leave or handover tells nobody")
         r = c.post("/api/family/transfer-ownership", headers=A["h"], json={"member_id": b_mid})
         vb = fam(B).json()
         check(r.status_code == 200 and (vb.get("me") or {}).get("role") == "owner"
               and (member_of(vb, name="Aye") or {}).get("role") == "admin",
               "family rules: ownership is handed over; the old owner becomes admin", f"{r.status_code} {vb.get('me')}")
+        n = last_notice(B["id"], "family_owner")
+        check(notified(B["id"], "family_owner") == 1 and n["family_id"] == fid and n["title"] == MY["family_owner_title"]
+              and n["message"] == MY["family_owner_given_msg"].format(name="Aye", family_name=FNAME),
+              "family rules: the new owner is told who handed the family over", n)
         check((vb.get("family") or {}).get("read_only") is True and vb.get("limits") == {"max_members": 0, "max_placeholders": 0},
               "family rules: with a Free owner the family is read-only and has the Free limits", (vb.get("family"), vb.get("limits")))
         set_plan_sql(B["id"], "plus", in_days(30))
@@ -603,6 +626,13 @@ def section_family_rules():
         arow = member_of(fam(B).json(), name="Aye") or {}
         check(r.status_code == 200 and fam(A).json() == {"family": None} and arow.get("status") == "former",
               "family rules: the old owner leaves and is now former", f"{r.status_code} {arow}")
+        n = last_notice(B["id"], "family_member_left")
+        check(notified(B["id"], "family_member_left") == 1 and notified(A["id"], "family_member_left") == 0
+              and n["message"] == MY["family_member_left_msg"].format(name="Aye", family_name=FNAME)
+              and all(notified(m["user_id"], "family_member_left") == 0 for m in db.sql(
+                  "SELECT user_id FROM family_members WHERE family_id = %s AND status = 'active' AND role = 'member' "
+                  "AND user_id IS NOT NULL", fid)),
+              "family rules: the owner is told who left, plain members and the leaver are not", n)
 
         row = db.sql("SELECT count(*) n FROM family_members WHERE family_id = %s AND role = 'owner' AND status = 'former'", fid)
         check(row[0]["n"] == 0, "family rules: no former member holds the owner role", row)

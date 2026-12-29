@@ -53,9 +53,15 @@ enum NotificationType {
   // An admin removed you from the family.
   // ignore: constant_identifier_names
   family_removed,
-  // The owner deleted their account, so the family is yours now.
+  // The family is yours now: its owner handed it over, or deleted their account.
   // ignore: constant_identifier_names
   family_owner,
+  // The owner made you an admin of the family.
+  // ignore: constant_identifier_names
+  family_admin,
+  // Someone left your family (sent to its owner and admins).
+  // ignore: constant_identifier_names
+  family_member_left,
   // "Did you spend anything today?", at the time the person chose.
   // ignore: constant_identifier_names
   daily_reminder,
@@ -67,7 +73,9 @@ extension FamilyNotificationType on NotificationType {
       this == NotificationType.family_invite ||
       this == NotificationType.family_invite_accepted ||
       this == NotificationType.family_removed ||
-      this == NotificationType.family_owner;
+      this == NotificationType.family_owner ||
+      this == NotificationType.family_admin ||
+      this == NotificationType.family_member_left;
 }
 
 extension PlanNotificationType on NotificationType {
@@ -115,15 +123,21 @@ bool notificationBelongsToBook(String? typeName) {
 
 /// True when tapping a notice (or its push) of this type opens a screen
 /// through `NotificationOpener`: one book's money, the family itself (an
-/// invitation, a new member, the ownership), or a new entry (the daily
+/// invitation, who joined or left, your role), or a new entry (the daily
 /// reminder). Plan notices open the Upgrade screen from the notifications list
 /// only.
 bool notificationOpensSomething(String? typeName) =>
     notificationBelongsToBook(typeName) ||
     typeName == NotificationType.daily_reminder.name ||
     typeName == NotificationType.family_invite.name ||
+    notificationOpensFamily(typeName);
+
+/// True when a notice of this type (its wire name) opens the family screen.
+bool notificationOpensFamily(String? typeName) =>
     typeName == NotificationType.family_invite_accepted.name ||
-    typeName == NotificationType.family_owner.name;
+    typeName == NotificationType.family_owner.name ||
+    typeName == NotificationType.family_admin.name ||
+    typeName == NotificationType.family_member_left.name;
 
 class AppNotification {
   final String id;

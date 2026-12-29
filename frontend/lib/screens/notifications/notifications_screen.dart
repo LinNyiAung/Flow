@@ -98,6 +98,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.person_remove_rounded;
       case NotificationType.family_owner:
         return Icons.key_rounded;
+      case NotificationType.family_admin:
+        return Icons.admin_panel_settings_rounded;
+      case NotificationType.family_member_left:
+        return Icons.group_remove_rounded;
       case NotificationType.daily_reminder:
         return Icons.edit_note_rounded;
     }
@@ -165,8 +169,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return scheme.onSurfaceVariant;
       case NotificationType.family_invite:
       case NotificationType.family_invite_accepted:
+      case NotificationType.family_admin:
         return AppTheme.accentFor(context);
       case NotificationType.family_removed:
+      case NotificationType.family_member_left:
         return scheme.onSurfaceVariant;
       case NotificationType.family_owner:
         return scheme.tertiary;

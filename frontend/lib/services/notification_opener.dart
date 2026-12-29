@@ -79,7 +79,7 @@ class NotificationOpener {
     if (type == NotificationType.family_invite.name) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyInvitationsScreen()), onClosed);
     }
-    if (type == NotificationType.family_invite_accepted.name || type == NotificationType.family_owner.name) {
+    if (notificationOpensFamily(type)) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyScreen()), onClosed);
     }
     if (type == NotificationType.daily_reminder.name) {

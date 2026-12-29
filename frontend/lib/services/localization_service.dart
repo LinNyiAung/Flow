@@ -1356,6 +1356,7 @@ class AppLocalizations {
       'familyYou': 'You',
       'familyMembersSection': 'Members',
       'familyMembersCount': '{n} of {max} members',
+      'familyMembersOnly': '{n} members',
       'familyPlaceholdersSection': 'Name-only members',
       'familyPlaceholdersHint': 'People without the app, like young children or grandparents. Entries can be marked as for them.',
       'familyPendingInvitesSection': 'Waiting to join',
@@ -1373,6 +1374,7 @@ class AppLocalizations {
       'familyHandOver': 'Hand over ownership',
       'familyHandOverNone': 'Only another account member can become the owner. Invite someone first.',
       'familyHandOverConfirm': '{name} becomes the owner, and you become an admin.',
+      'familyHandOverPlanNote': "The family book runs on the owner's plan. If {name} is on Free, nobody can add or change anything in it until they get Plus or Pro.",
       'familyHandOverDone': '{name} is the owner now.',
       'familyLeave': 'Leave family',
       'familyLeaveConfirm': "The entries you added stay in the family book, and money you moved in stays in the family wallet. Your personal book isn't affected.",
@@ -2878,6 +2880,7 @@ class AppLocalizations {
       'familyYou': 'သင်',
       'familyMembersSection': 'အဖွဲ့ဝင်များ',
       'familyMembersCount': 'အဖွဲ့ဝင် {n}/{max}',
+      'familyMembersOnly': 'အဖွဲ့ဝင် {n} ဦး', // needs native review
       'familyPlaceholdersSection': 'အမည်သာ အဖွဲ့ဝင်များ',
       'familyPlaceholdersHint': 'ကလေးငယ်များ၊ အဘိုးအဘွားများကဲ့သို့ အက်ပ်မသုံးသူများပါ။ စာရင်းများကို သူတို့အတွက်ဟု မှတ်နိုင်ပါတယ်။',
       'familyPendingInvitesSection': 'ဝင်ရန် စောင့်နေသူများ',
@@ -2895,6 +2898,7 @@ class AppLocalizations {
       'familyHandOver': 'ပိုင်ရှင်အဖြစ် လွှဲပေးရန်',
       'familyHandOverNone': 'အကောင့်ရှိသော အခြားအဖွဲ့ဝင်သာ ပိုင်ရှင် ဖြစ်နိုင်ပါတယ်။ အရင်ဆုံး တစ်ယောက်ယောက်ကို ဖိတ်ပါ။',
       'familyHandOverConfirm': '{name} က ပိုင်ရှင် ဖြစ်လာပြီး သင်က စီမံသူ ဖြစ်သွားပါမယ်။',
+      'familyHandOverPlanNote': 'မိသားစုစာရင်းက ပိုင်ရှင်၏ အစီအစဉ်အပေါ် မူတည်ပါတယ်။ {name} က အခမဲ့ အစီအစဉ် သုံးနေရင် Plus သို့မဟုတ် Pro မယူမချင်း မိသားစုစာရင်းကို အားလုံး ကြည့်ရုံသာ ကြည့်နိုင်ပါမယ်။', // needs native review
       'familyHandOverDone': 'ယခု {name} က ပိုင်ရှင် ဖြစ်ပါပြီ။',
       'familyLeave': 'မိသားစုမှ ထွက်ရန်',
       'familyLeaveConfirm': 'သင်ထည့်ခဲ့သော စာရင်းများနှင့် မိသားစုပိုက်ဆံအိတ်ထဲ ထည့်ခဲ့သောငွေများ ကျန်ရှိနေပါမယ်။ ကိုယ်ပိုင်စာရင်းကို မထိခိုက်ပါ။',
@@ -4592,8 +4596,12 @@ class AppLocalizations {
   String get familyFormer => translate('familyFormer');
   String get familyYou => translate('familyYou');
   String get familyMembersSection => translate('familyMembersSection');
-  String familyMembersCount(int n, int max) =>
-      translate('familyMembersCount').replaceAll('{n}', '$n').replaceAll('{max}', '$max');
+  /// "2 of 6 members"; only "2 members" when the owner's plan has no family ([max] 0).
+  String familyMembersCount(int n, int max) => max > 0
+      ? translate('familyMembersCount').replaceAll('{n}', '$n').replaceAll('{max}', '$max')
+      : n == 1 && locale.languageCode == 'en'
+          ? '1 member'
+          : translate('familyMembersOnly').replaceAll('{n}', '$n');
   String get familyPlaceholdersSection => translate('familyPlaceholdersSection');
   String get familyPlaceholdersHint => translate('familyPlaceholdersHint');
   String get familyPendingInvitesSection => translate('familyPendingInvitesSection');
@@ -4611,6 +4619,7 @@ class AppLocalizations {
   String get familyHandOver => translate('familyHandOver');
   String get familyHandOverNone => translate('familyHandOverNone');
   String familyHandOverConfirm(String name) => translate('familyHandOverConfirm').replaceAll('{name}', name);
+  String familyHandOverPlanNote(String name) => translate('familyHandOverPlanNote').replaceAll('{name}', name);
   String familyHandOverDone(String name) => translate('familyHandOverDone').replaceAll('{name}', name);
   String get familyLeave => translate('familyLeave');
   String get familyLeaveConfirm => translate('familyLeaveConfirm');
