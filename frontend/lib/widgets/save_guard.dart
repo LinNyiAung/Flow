@@ -13,32 +13,15 @@ const String maybeStoredResult = 'maybe_stored';
 /// A save key, and what was sent with it without getting an answer. The server
 /// stores what the first try to arrive holds, and nothing else with this key.
 class SaveTries {
-  /// [before]: the tries that these follow, with another key.
-  SaveTries([this._before]);
-
-  final SaveTries? _before;
-
   /// Random, sent with every try, so that the server stores it once however
   /// often it is sent. Never written to a log or stored on the device.
   final String key = newSaveKey();
 
   final Set<String> _unanswered = {};
-  bool _hadRows = false;
 
   /// Remembers a try without an answer by what the person [typed] for it. An
-  /// account is not part of that: the app may have chosen it. [rows]: it was
-  /// several entries, or the parts of one.
-  void unanswered(String typed, {bool rows = false}) {
-    _unanswered.add(typed);
-    if (!rows) return;
-    for (SaveTries? tries = this; tries != null; tries = tries._before) {
-      tries._hadRows = true;
-    }
-  }
-
-  /// Whether several entries, or the parts of one, were sent without an
-  /// answer, with this key or one that followed it.
-  bool get hadRows => _hadRows;
+  /// account is not part of that: the app may have chosen it.
+  void unanswered(String typed) => _unanswered.add(typed);
 
   /// Whether every try with this key was answered (with a refusal).
   bool get isEmpty => _unanswered.isEmpty;
@@ -64,11 +47,7 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// What the form holds from here on is another thing to save: call it when
   /// new content comes in (another photo), or after a save that worked when the
   /// form stays open.
-  void renewSaveKey() => _tries = SaveTries(_tries);
-
-  /// Goes on with the key of the form that this one was opened from, with what
-  /// was in it: a try from there that may have been stored is not stored again.
-  void useTries(SaveTries tries) => _tries = tries;
+  void renewSaveKey() => _tries = SaveTries();
 
   /// A try may have been stored (or was), and the form goes on: from here on it
   /// answers [maybeStoredResult] when it is left. Give [leaveResult] to its

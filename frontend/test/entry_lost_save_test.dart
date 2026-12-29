@@ -9,7 +9,6 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/widgets/added_entries.dart';
@@ -183,37 +182,23 @@ void main() {
       expect(closedWith, isTrue);
     });
 
-    testWidgets('Split, after a save of the form itself', (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester);
-      await tapSave(tester);
-      await _wait(tester);
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150', note: 'mine');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
-      saveAnswers.add(_alreadySaved);
-      final before = requests.length;
-      await tapSave(tester);
-      expect(keyOf(saves.last), keyOf(_formSaves.single));
-      expect(_readSince(before), _figures);
-      await _readIt(tester, en.splitStillUnsaved);
-      expect(textIn(tester, noteOf(0)), 'mine');
-      expect(textIn(tester, amountOf(1)), '100');
-      await tapSave(tester);
-      expect(keyOf(saves.last), isNot(keyOf(_formSaves.single)));
-      expect(closedWith, isTrue);
-    });
-
     testWidgets('Split of a stored entry: the parts stay, and the edit form closes once they are left',
         (tester) async {
       await openScreen(tester, EditTransactionScreen(transaction: Transaction.fromJson(entryJson('t1'))));
       await _tap(tester, find.byKey(EditTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '6000');
+      await fill(tester, 0, amount: '6000', note: 'mine');
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
       saveAnswers.add(_alreadySaved);
+      final before = requests.length;
       await tapSave(tester);
+      expect(_readSince(before), _figures, reason: 'what was stored is read');
       await _readIt(tester, en.splitAlreadyDone);
+      expect(textIn(tester, noteOf(0)), 'mine');
       expect(textIn(tester, amountOf(1)), '4000');
+      // Another try is a save of its own.
+      saveAnswers.add(() => refusal(422, 'split_total'));
+      await tapSave(tester);
+      expect(keyOf(saves[1]), isNot(keyOf(saves[0])));
       await _leave(tester);
       expect(closedWith, EditTransactionScreen.changedResult);
     });
@@ -288,28 +273,6 @@ void main() {
         expect(times(path), 1, reason: path);
       }
       expect(asked, containsAll(['GET /api/dashboard/balance', 'GET /api/accounts']));
-    });
-
-    testWidgets('Split from the form: the form stays, keeps the key, and passes it on when it is left',
-        (tester) async {
-      await openFrom(tester, const TransactionsListScreen(), en.manualEntry);
-      await _typeEntry(tester);
-      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
-      await fill(tester, 0, amount: '150');
-      await fill(tester, 1, amount: '100', sub: 'Groceries');
-      saveAnswers.add(lost);
-      await tapSave(tester);
-      await _wait(tester);
-      await _leave(tester);
-      expect(find.byType(SplitEntryScreen), findsNothing);
-      expect(find.byType(AddTransactionScreen), findsOneWidget);
-
-      await tapSave(tester);
-      expect(keyOf(_formSaves.single), keyOf(saves.single), reason: 'so that it is not stored beside it');
-      await _wait(tester);
-      final before = requests.length;
-      await _leave(tester);
-      expect(_readSince(before), _figures);
     });
 
     // The review pages of what Ko Toe Pwar read. They have no question about

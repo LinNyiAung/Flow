@@ -234,12 +234,7 @@ ExtractedTransactionData _heard({String kind = 'entry'}) => ExtractedTransaction
       'kind': kind,
     });
 
-final _startOfSplit = EntryStart(
-  type: TransactionType.outflow,
-  date: DateTime(2026, 12, 1),
-  currency: Currency.mmk,
-  note: 'Mohinga',
-);
+const _startOfSplit = EntryStart(type: TransactionType.outflow, currency: Currency.mmk, note: 'Mohinga');
 
 Future<List<Category>> _categories(TransactionType _) async => [
       Category(mainCategory: 'Food', subCategories: ['Lunch']),
@@ -270,11 +265,11 @@ final Map<String, Widget Function()> screens = {
         ),
         bottomNavigationBar: AddedEntriesBar(count: 2, total: '-Ks2,400', marked: true, onAdd: () {}, onOpen: () {}),
       ),
-  'split': () => SplitEntryScreen(
+  'split': () => const SplitEntryScreen(
+        transactionId: 't1',
         start: _startOfSplit,
         total: 500000,
         book: BookMode.personal,
-        categoriesLoader: _categories,
       ),
   'move money': () => const MoveMoneyScreen(),
   'budgets': () => BudgetsScreen(),

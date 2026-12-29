@@ -12,36 +12,23 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
-import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/utils/text_limits.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
-/// What an entry form holds, handed on to Split, which makes several entries
-/// of it.
+/// What the edit form hands on to Split, which makes several entries of the
+/// stored one.
 class EntryStart {
   const EntryStart({
     required this.type,
-    required this.date,
     required this.currency,
-    this.accountId,
-    this.forWhom = const [],
     this.category,
     this.note = '',
-    this.tries,
   });
 
   final TransactionType type;
-  final DateTime date;
   final Currency currency;
-  final String? accountId;
-  final List<String> forWhom;
-
   final CategoryPick? category;
   final String note;
-
-  /// The form's own save key and tries: one that may have been stored counts
-  /// for the screen it is handed to as well.
-  final SaveTries? tries;
 }
 
 /// One amount with its category and note, in a form that has several.
@@ -150,9 +137,6 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
   /// Whether an amount may have hundredths in a currency that has none.
   bool get allowsHundredths => false;
 
-  /// [ApiService.getCategories] unless given (tests pass a fixed list).
-  Future<List<Category>> Function(TransactionType type)? get categoriesLoader;
-
   /// Something in a row changed, or a row came or went.
   void rowsChanged() => setState(() {});
 
@@ -180,10 +164,9 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
 
   Iterable<EntryRow> get usedRows => rows.where((row) => row.isUsed);
 
-  /// What the person typed and picked in the rows, for [SaveTries]; [shared]:
-  /// what the rows have in common, without the account.
-  String asTyped(List<Object?> shared) => jsonEncode([
-        ...shared,
+  /// What the person typed and picked in the rows, to know a try to save them
+  /// again.
+  String asTyped() => jsonEncode([
         for (final row in usedRows)
           [amountOf(row).hundredths, row.category?.id, row.category?.main, row.category?.sub, row.note.text.trim()],
       ]);
@@ -211,7 +194,7 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
     setState(() => _loadingCategories = true);
     List<Category>? read;
     try {
-      read = await (categoriesLoader ?? ApiService.getCategories)(rowsType);
+      read = await ApiService.getCategories(rowsType);
     } catch (e) {
       debugPrint('Error loading categories: $e');
     }

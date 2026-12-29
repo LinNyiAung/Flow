@@ -2,22 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
-import 'package:frontend/models/user.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/widgets/account_picker_field.dart';
 
 import 'support/entry_rows_support.dart';
 
-/// One entry divided over several categories, from the new entry form and
-/// from an entry that is there.
+/// An entry that is there, divided over several categories.
 
-List<Map<String, dynamic>> _parts(int save, String under) =>
-    [for (final p in bodyOf(saves[save])[under] as List) Map<String, dynamic>.from(p as Map)];
+List<Map<String, dynamic>> _parts(int save) =>
+    [for (final p in bodyOf(saves[save])['parts'] as List) Map<String, dynamic>.from(p as Map)];
 
-final _splitChip = find.byKey(AddTransactionScreen.splitKey);
 final _splitRow = find.byKey(EditTransactionScreen.splitKey);
 
 Future<void> _tap(WidgetTester tester, Finder what) async {
@@ -25,29 +21,6 @@ Future<void> _tap(WidgetTester tester, Finder what) async {
   await tester.pumpAndSettle();
   await tester.tap(what);
   await tester.pumpAndSettle();
-}
-
-Future<void> _press(WidgetTester tester, String keys) async {
-  for (final k in keys.split('')) {
-    await tester.ensureVisible(find.byKey(ValueKey('keypad-$k')));
-    await tester.tap(find.byKey(ValueKey('keypad-$k')));
-    await tester.pump();
-  }
-  await tester.pumpAndSettle();
-}
-
-/// The new entry form with [amount] and Lunch in it, then its Split page.
-Future<void> _splitNew(
-  WidgetTester tester, {
-  String amount = '10000',
-  Currency currency = Currency.mmk,
-  FakeFamily? family,
-  BookMode mode = BookMode.personal,
-}) async {
-  await openScreen(tester, const AddTransactionScreen(), currency: currency, family: family, mode: mode);
-  await _press(tester, amount);
-  await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
-  await _tap(tester, _splitChip);
 }
 
 Transaction _entry([Map<String, dynamic> with_ = const {}]) => Transaction.fromJson(entryJson('t1', with_: with_));
@@ -64,9 +37,26 @@ void main() {
   setUp(startServer);
   setUpAll(loadMyanmarFont);
 
+  testWidgets('the edit screen offers it, the new entry form does not', (tester) async {
+    final offers = [_splitRow, find.text(en.split), find.byIcon(Icons.call_split_rounded)];
+    await openScreen(tester, EditTransactionScreen(transaction: _entry()));
+    for (final one in offers) {
+      expect(one, findsOneWidget);
+    }
+
+    for (final (mode, family) in [(BookMode.personal, null), (BookMode.family, FakeFamily())]) {
+      await openScreen(tester, const AddTransactionScreen(), mode: mode, family: family);
+      await typeEntry(tester, '10000');
+      expect(find.widgetWithText(ActionChip, 'Lunch'), findsOneWidget, reason: 'where it was offered before');
+      for (final one in offers) {
+        expect(one, findsNothing);
+      }
+    }
+  });
+
   group('the parts', () {
     testWidgets('what is left shows live, Save is off until nothing is, the last part takes the rest', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       expect(find.text(en.splitTotal('Ks10,000')), findsOneWidget);
       expect(find.text(en.splitLeft('Ks10,000')), findsOneWidget);
       expect(find.descendant(of: categoryOf(0), matching: find.text('Lunch')), findsOneWidget);
@@ -88,16 +78,16 @@ void main() {
     });
 
     testWidgets('cents: 0.10 and 0.20 are 0.30', (tester) async {
-      await _splitNew(tester, amount: '0.30', currency: Currency.usd);
+      await _splitStored(tester, with_: {'amount': 0.3, 'currency': 'usd'});
       await fill(tester, 0, amount: '0.1');
       await fill(tester, 1, amount: '0.2', sub: 'Groceries');
       expect(find.text(en.splitDone), findsOneWidget);
       await tapSave(tester);
-      expect([for (final p in _parts(0, 'transactions')) p['amount']], [0.1, 0.2]);
+      expect([for (final p in _parts(0)) p['amount']], [0.1, 0.2]);
     });
 
     testWidgets('from 2 to 10, no fewer and no more', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       expect(removeOf(0), findsNothing);
       expect(removeOf(1), findsNothing);
       for (var i = 2; i < 10; i++) {
@@ -112,7 +102,7 @@ void main() {
     });
 
     testWidgets('one part with all of it is no split; an empty part is ignored', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       await fill(tester, 0, amount: '10000');
       await tapSave(tester);
       expect(find.text(en.splitNeedsTwo), findsOneWidget);
@@ -122,11 +112,12 @@ void main() {
       await fill(tester, 0, amount: '4000');
       await fill(tester, 2, amount: '6000', sub: 'Groceries');
       await tapSave(tester);
-      expect(_parts(0, 'transactions'), hasLength(2));
+      expect([for (final p in _parts(0)) p['amount']], [4000.0, 6000.0]);
+      expect([for (final p in _parts(0)) p['description']], [null, null]);
     });
 
     testWidgets('a part without a category is pointed out, nothing is saved', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       await fill(tester, 0, amount: '6000');
       await fill(tester, 1, amount: '4000');
       await tapSave(tester);
@@ -136,7 +127,7 @@ void main() {
     });
 
     testWidgets('an amount that is wrong says why Save stays off', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       await fill(tester, 0, amount: '5000.50');
       await fill(tester, 1, amount: '4999.50', sub: 'Groceries');
       expect(find.text(en.amountTooManyDecimals('MMK')), findsNWidgets(2));
@@ -155,7 +146,7 @@ void main() {
       ('1 500', en.validationAmountInvalid),
     ]) {
       testWidgets('an amount that is not one, or that kyat does not have, is pointed out: $typed', (tester) async {
-        await _splitNew(tester);
+        await _splitStored(tester);
         await fill(tester, 0, amount: typed);
         // Leaves the field.
         await fill(tester, 1, amount: '100', sub: 'Groceries');
@@ -167,17 +158,17 @@ void main() {
     }
 
     testWidgets('Myanmar digits are digits', (tester) async {
-      await _splitNew(tester, amount: '2750');
+      await _splitStored(tester, with_: {'amount': 2750});
       await fill(tester, 0, amount: '1၅၀0');
       expect(textIn(tester, amountOf(0)), '1500');
       await fill(tester, 1, amount: '၁,၂၅၀', sub: 'Groceries');
       expect(find.text(en.splitDone), findsOneWidget);
       await tapSave(tester);
-      expect([for (final p in _parts(0, 'transactions')) p['amount']], [1500.0, 1250.0]);
+      expect([for (final p in _parts(0)) p['amount']], [1500.0, 1250.0]);
     });
 
     testWidgets('Next on the keyboard goes from the amount to the note', (tester) async {
-      await _splitNew(tester);
+      await _splitStored(tester);
       await tester.showKeyboard(amountOf(0));
       await tester.enterText(amountOf(0), '100');
       await tester.testTextInput.receiveAction(TextInputAction.next);
@@ -191,133 +182,12 @@ void main() {
   });
 
   testWidgets('what is left to divide can be read on the dark page', (tester) async {
-    await openScreen(tester, const AddTransactionScreen(), theme: ThemeData(colorScheme: AppTheme.darkScheme));
-    await _press(tester, '10000');
-    await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
-    await _tap(tester, _splitChip);
+    await openScreen(tester, EditTransactionScreen(transaction: _entry()),
+        theme: ThemeData(colorScheme: AppTheme.darkScheme));
+    await _tap(tester, _splitRow);
     final ink = tester.widget<Text>(find.text(en.splitLeft('Ks10,000'))).style!.color!.computeLuminance();
     final paper = AppTheme.darkScheme.surface.computeLuminance();
     expect((ink + 0.05) / (paper + 0.05), greaterThanOrEqualTo(4.5));
-  });
-
-  group('a new entry', () {
-    testWidgets('the parts go in one batch with what the form holds; both pages close', (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _press(tester, '10000');
-      await tester.tap(find.byKey(AccountPickerField.fieldKey));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(AccountPickerField.choiceKey('a2')));
-      await tester.pumpAndSettle();
-      await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
-      await _tap(tester, _splitChip);
-      await fill(tester, 0, amount: '6000', note: 'for me');
-      await pick(tester, 1, 'Food', 'Groceries');
-      await _tap(tester, _takeRest);
-      await tapSave(tester);
-
-      expect(saves.single.url.path, '/api/transactions/batch-create');
-      final parts = _parts(0, 'transactions');
-      expect([for (final p in parts) p['amount']], [6000.0, 4000.0]);
-      expect([for (final p in parts) p['category_id']], ['c-lunch', 'c-groc']);
-      expect([for (final p in parts) p['description']], ['for me', null]);
-      expect({for (final p in parts) '${p['date']} ${p['account_id']} ${p['type']} ${p['currency']}'}, hasLength(1));
-      expect(parts.first['account_id'], 'a2');
-      expect(closedWith, isTrue);
-      expect(requests.where((r) => r.method == 'POST' && r.url.path == '/api/transactions'), isEmpty,
-          reason: 'the whole is not saved as well');
-      // Whoever opened the form says that it was added: two messages would follow each other.
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
-    testWidgets('needs an amount first', (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _tap(tester, _splitChip);
-      expect(find.byType(SplitEntryScreen), findsNothing);
-      expect(find.text(en.splitAmountFirst), findsOneWidget);
-    });
-
-    testWidgets('a lost answer and another try send the same key, also from the form it came from', (tester) async {
-      saveAnswers.addAll([lost, lost]);
-      await _splitNew(tester);
-      await fill(tester, 0, amount: '6000');
-      await fill(tester, 1, amount: '4000', sub: 'Groceries');
-      await tapSave(tester);
-      expect(find.text(en.saveMaybeStored), findsOneWidget);
-      expect(textIn(tester, amountOf(0)), '6000');
-      await tapSave(tester);
-      expect(keyOf(saves[1]), isNotEmpty);
-      expect(keyOf(saves[1]), keyOf(saves[0]));
-
-      await tester.tap(find.byTooltip(en.close).last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(en.discard));
-      await tester.pump(const Duration(seconds: 6)); // what was said about it goes
-      await tester.pumpAndSettle();
-      expect(find.byType(AddTransactionScreen), findsOneWidget);
-      await tapSave(tester);
-      final form = requests.lastWhere((r) => r.method == 'POST' && r.url.path == '/api/transactions');
-      expect(keyOf(form), keyOf(saves[0]));
-    });
-
-    testWidgets('a refused save keeps everything that was typed', (tester) async {
-      saveAnswers.add(() => refusal(422, 'account_archived'));
-      await _splitNew(tester);
-      await fill(tester, 0, amount: '6000', note: 'mine');
-      await fill(tester, 1, amount: '4000', sub: 'Groceries');
-      await tapSave(tester);
-      expect(find.text('server says account_archived'), findsOneWidget);
-      expect(textIn(tester, amountOf(0)), '6000');
-      expect(textIn(tester, noteOf(0)), 'mine');
-      expect(textIn(tester, amountOf(1)), '4000');
-      expect(closedWith, notClosed);
-    });
-
-    testWidgets('leaving asks first when something was typed, and the form is as it was', (tester) async {
-      await _splitNew(tester);
-      await tester.tap(find.byTooltip(en.close).last);
-      await tester.pumpAndSettle();
-      expect(find.byType(SplitEntryScreen), findsNothing, reason: 'nothing typed');
-      expect(find.text('10,000'), findsOneWidget);
-      await _tap(tester, _splitChip);
-      await fill(tester, 1, amount: '1');
-      await tester.tap(find.byTooltip(en.close).last);
-      await tester.pumpAndSettle();
-      expect(find.text(en.discardChanges), findsOneWidget);
-    });
-
-    testWidgets('not offered while it repeats', (tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      expect(_splitChip, findsOneWidget);
-      await _tap(tester, find.byType(Switch));
-      final inSheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Switch));
-      if (inSheet.evaluate().isNotEmpty) await _tap(tester, inSheet.first);
-      await _tap(tester, find.text(en.doneLabel));
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
-      expect(_splitChip, findsNothing);
-    });
-
-    testWidgets('family book: from the wallet, for whom goes along; not when an own account pays', (tester) async {
-      await _splitNew(tester, family: FakeFamily(), mode: BookMode.family);
-      await fill(tester, 0, amount: '6000');
-      await fill(tester, 1, amount: '4000', sub: 'Groceries');
-      await tapSave(tester);
-      expect(saves.single.headers['X-Book'], 'family');
-      for (final p in _parts(0, 'transactions')) {
-        expect(p, containsPair('account_id', 'family_wallet'));
-        expect(p, containsPair('for_whom', <String>[]));
-      }
-
-      await openScreen(tester, const AddTransactionScreen(), family: FakeFamily(), mode: BookMode.family);
-      expect(_splitChip, findsOneWidget);
-      await tester.tap(find.byKey(AccountPickerField.fieldKey));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(AccountPickerField.choiceKey('a1')));
-      await tester.pumpAndSettle();
-      expect(_splitChip, findsNothing);
-
-      await openScreen(tester, const AddTransactionScreen(), family: FakeFamily(readOnly: true), mode: BookMode.family);
-      expect(_splitChip, findsNothing);
-    });
   });
 
   group('an entry that is there', () {
@@ -337,6 +207,34 @@ void main() {
       });
       expect(keyOf(saves.single), isNotEmpty);
       expect(closedWith, isTrue);
+    });
+
+    testWidgets('one of the family goes to the family book', (tester) async {
+      final entry = _entry({
+        'added_by': {'member_id': 'm1', 'display_name': 'Dad'}
+      });
+      await openScreen(tester, EditTransactionScreen(transaction: entry), family: FakeFamily(), mode: BookMode.family);
+      await _tap(tester, _splitRow);
+      await fill(tester, 0, amount: '6000');
+      await fill(tester, 1, amount: '4000', sub: 'Groceries');
+      await tapSave(tester);
+      expect(saves.single.url.path, '/api/transactions/t1/split');
+      expect(saves.single.headers['X-Book'], 'family');
+      expect(closedWith, isTrue);
+    });
+
+    testWidgets('a lost answer and another try send the same key', (tester) async {
+      saveAnswers.addAll([lost, lost]);
+      await _splitStored(tester);
+      await fill(tester, 0, amount: '6000');
+      await fill(tester, 1, amount: '4000', sub: 'Groceries');
+      await tapSave(tester);
+      expect(find.text(en.saveMaybeStored), findsOneWidget);
+      expect(textIn(tester, amountOf(0)), '6000');
+      await tapSave(tester);
+      expect(keyOf(saves[1]), isNotEmpty);
+      expect(keyOf(saves[1]), keyOf(saves[0]));
+      expect(saves[1].body, saves[0].body);
     });
 
     testWidgets('an older kyat entry with cents can still be divided', (tester) async {
@@ -397,11 +295,14 @@ void main() {
     testWidgets('refused by the server: its reason shows and everything stays', (tester) async {
       saveAnswers.add(() => refusal(422, 'split_total'));
       await _splitStored(tester);
-      await fill(tester, 0, amount: '6000');
+      await fill(tester, 0, amount: '6000', note: 'mine');
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
       await tapSave(tester);
       expect(find.text('server says split_total'), findsOneWidget);
+      expect(textIn(tester, amountOf(0)), '6000');
+      expect(textIn(tester, noteOf(0)), 'mine');
       expect(textIn(tester, amountOf(1)), '4000');
+      expect(closedWith, notClosed);
     });
 
     testWidgets('left after a try without an answer: the edit form closes too, as it may be split', (tester) async {
@@ -418,12 +319,22 @@ void main() {
       expect(closedWith, EditTransactionScreen.changedResult);
     });
 
-    testWidgets('left without a try, the edit form stays open', (tester) async {
+    testWidgets('left without a try, the edit form stays open; leaving asks first when something was typed',
+        (tester) async {
       await _splitStored(tester);
       await tester.tap(find.byTooltip(en.close).last);
       await tester.pumpAndSettle();
+      expect(find.byType(SplitEntryScreen), findsNothing, reason: 'nothing typed');
       expect(find.byType(EditTransactionScreen), findsOneWidget);
+      expect(find.text('10,000'), findsOneWidget);
       expect(closedWith, notClosed);
+
+      await _tap(tester, _splitRow);
+      await fill(tester, 1, amount: '1');
+      await tester.tap(find.byTooltip(en.close).last);
+      await tester.pumpAndSettle();
+      expect(find.text(en.discardChanges), findsOneWidget);
+      expect(find.byType(SplitEntryScreen), findsOneWidget);
     });
 
     testWidgets('hidden where the server would refuse it', (tester) async {

@@ -21,7 +21,6 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
-import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
@@ -33,7 +32,6 @@ import 'package:intl/intl.dart'; // Import for date formatting
 import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import '../../services/api_service.dart';
-import 'split_entry_screen.dart';
 import 'voice_input_screen.dart';
 import 'image_input_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
@@ -107,9 +105,6 @@ class AddTransactionScreen extends StatefulWidget {
 
   /// Empties the form when other entries were added.
   static const Key clearKey = ValueKey('add-clear');
-
-  /// "Split" among the quick categories.
-  static const Key splitKey = ValueKey('add-split');
 
   /// Loads the category list for a type; [ApiService.getCategories] unless
   /// given (tests pass a fixed list).
@@ -633,18 +628,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     );
   }
 
-  /// What is in the form beside the amount, for Split.
-  EntryStart _asStart() => EntryStart(
-        type: _selectedType,
-        date: _selectedDate,
-        currency: _selectedCurrency,
-        accountId: _accountId,
-        forWhom: _forWhom,
-        category: _chosenCategory(),
-        note: _descriptionController.text.trim(),
-        tries: tries,
-      );
-
   /// A page that was opened from here closed. One that was left after a try
   /// without an answer leaves this form open; it says so when it is left itself.
   void _goOnAfter(Object? result) {
@@ -653,44 +636,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     } else if (result == maybeStoredResult && mounted) {
       noteMaybeStored();
     }
-  }
-
-  /// Whether it can be split: not beside other entries, and not a family bill
-  /// paid from an own account (the parts would be paid from the family wallet).
-  bool _canSplit() {
-    if (!_canBecomeSeveral() || _added.isNotEmpty) return false;
-    final accounts = Provider.of<AccountProvider?>(context);
-    if (accounts == null || !_entryInFamilyBook()) return true;
-    return AccountPickerField.resolve(
-          accounts,
-          currency: _selectedCurrency,
-          isFamilyBook: true,
-          selectedId: _accountId,
-          isIncome: _selectedType == TransactionType.inflow,
-        ) ==
-        familyWalletId;
-  }
-
-  Future<void> _goSplit() async {
-    if (isSaving) return;
-    final total = ((_parsedAmount() ?? 0) * 100).round();
-    if (total <= 0) {
-      _showError(AppLocalizations.of(context).splitAmountFirst);
-      return;
-    }
-    final result = await Navigator.push<Object?>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => SplitEntryScreen(
-          start: _asStart(),
-          total: total,
-          book: _targetBook(listen: false),
-          categoriesLoader: widget.categoriesLoader,
-        ),
-      ),
-    );
-    if (result == maybeStoredResult) noteSentElsewhere();
-    _goOnAfter(result);
   }
 
   void _pressKey(String key) {
@@ -1275,20 +1220,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       children: [
-                        if (_canSplit())
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              key: AddTransactionScreen.splitKey,
-                              avatar: Icon(Icons.call_split_rounded, size: 16, color: AppTheme.accentFor(context)),
-                              label: Text(localizations.split),
-                              tooltip: localizations.splitHint,
-                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context)),
-                              backgroundColor: Theme.of(context).cardTheme.color,
-                              side: BorderSide(color: AppTheme.accentFor(context)),
-                              onPressed: _goSplit,
-                            ),
-                          ),
                         ..._quickPickSubCategories().map((pick) {
                           return Padding(
                             padding: const EdgeInsets.only(right: 8),
