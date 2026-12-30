@@ -99,7 +99,7 @@ On GitHub, open the repository and go to **Settings → Environments**. Open `pr
    | Name | Value |
    |---|---|
    | `DEPLOY_HOST` | `118.27.149.56` |
-   | `API_BASE_URL` | `https://api.118-27-149-56.sslip.io` |
+   | `API_BASE_URL` | `https://api.toepwar.app` |
 
 GitHub now holds the private key. You can delete the two `toepwar_github_deploy` files from `$HOME\.ssh`, or keep them for the Step 4 check.
 
@@ -120,12 +120,6 @@ The first deploy puts every change on `main` live at once, including all the dat
 - **Only `main` deploys.** Branches never do.
 - **Deploying by hand still works.** The server: `ssh toepwar sudo /usr/local/sbin/toepwar-deploy`. The sites: `deploy/frontends.ps1`.
 - **Run the tests before you push.** GitHub doesn't run them, because they need the local test database.
-
-## When the domain is bought
-
-1. In the `production` environment, change `API_BASE_URL` to `https://api.toepwar.com`.
-2. If `DEPLOY_HOST` becomes a name instead of the IP, set it.
-3. Also replace `DEPLOY_KNOWN_HOSTS` with the Step 3 `awk` line, using that name in place of `118.27.149.56`.
 
 ## Backups and going back
 

@@ -42,7 +42,7 @@ class Settings:
     MAX_CHAT_HISTORY = int(os.getenv("MAX_CHAT_HISTORY", "20"))
 
     # Public base URL of this API (used in e-mail verification links)
-    PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://toepwar-t9vc.onrender.com").rstrip("/")
+    PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://api.toepwar.app").rstrip("/")
 
     # API_DOCS=1 serves /docs, /redoc and /openapi.json (development only); without it they are 404
     API_DOCS = os.getenv("API_DOCS") == "1"

@@ -10,17 +10,17 @@ Everything moves to one VPS. Caddy is the web front door: it serves the three si
 
 | Part | Today (Render) | After the move (VPS) |
 |---|---|---|
-| Backend (FastAPI) | Web service, `toepwar-t9vc.onrender.com` | `api.toepwar.com`. uvicorn runs behind Caddy as a systemd service. |
+| Backend (FastAPI) | Web service, `toepwar-t9vc.onrender.com` | `api.toepwar.app`. uvicorn runs behind Caddy as a systemd service. |
 | Database | Render PostgreSQL | PostgreSQL 18 on the same VPS |
 | Background jobs (reminders, insights, plan expiry) | Inside the backend process | Same; nothing to set up separately |
-| Landing page | Static site | `toepwar.com`, with `www.toepwar.com` redirecting to it |
-| Web app (Flutter) | Static site, `toepwarapp.onrender.com` | `app.toepwar.com` |
-| Admin panel (React) | Static site | `admin.toepwar.com` |
+| Landing page | Static site | `toepwar.app`, with `www.toepwar.app` redirecting to it |
+| Web app (Flutter) | Static site, `toepwarapp.onrender.com` | `my.toepwar.app` |
+| Admin panel (React) | Static site | `admin.toepwar.app` |
 | Android app | Built with the onrender address | A new build with the new address |
 
 ## Decisions already made
 
-- **Use your own domain** for everything, not the server's IP. The API address is built into the Android app, so the domain is what lets a future server move happen without a new app build. The plan uses `toepwar.com`; swap in your own if it is different.
+- **Use your own domain** for everything, not the server's IP. The API address is built into the Android app, so the domain is what lets a future server move happen without a new app build. The plan uses `toepwar.app`; swap in your own if it is different.
 - **Build the frontends on your laptop and upload them.** The web app and admin panel are built there, and one script builds and uploads both (step 8). The server doesn't build them because:
   - a Flutter web build needs several GB of disk and more memory than a 2 GB box can spare next to the backend;
   - Vite 7 needs a newer Node than Ubuntu ships.
@@ -67,18 +67,18 @@ At your registrar, point all five names at the server's IP with **A records**:
 
 | Name | Type | Value |
 |---|---|---|
-| `@` (toepwar.com itself) | A | server IP |
+| `@` (toepwar.app itself) | A | server IP |
 | `www` | A | server IP |
-| `app` | A | server IP |
+| `my` | A | server IP |
 | `admin` | A | server IP |
 | `api` | A | server IP |
 
-If `toepwar.com` or `www` currently point at Render, change them, and remove any CNAME records for those names that point at Render. The landing page shows an error until step 8. That's fine with no users, and the onrender addresses keep working in the meantime.
+If `toepwar.app` or `www` currently point at Render, change them, and remove any CNAME records for those names that point at Render. The landing page shows an error until step 8. That's fine with no users, and the onrender addresses keep working in the meantime.
 
 Check from PowerShell; each should print the server's IP:
 
 ```powershell
-'toepwar.com','www.toepwar.com','app.toepwar.com','admin.toepwar.com','api.toepwar.com' | ForEach-Object { Resolve-DnsName $_ -Type A | Select-Object Name, IPAddress }
+'toepwar.app','www.toepwar.app','my.toepwar.app','admin.toepwar.app','api.toepwar.app' | ForEach-Object { Resolve-DnsName $_ -Type A | Select-Object Name, IPAddress }
 ```
 
 ## Step 3. Basic server setup
@@ -181,8 +181,8 @@ sudo -u toepwar /opt/toepwar/venv/bin/pip install -r /opt/toepwar/app/backend/re
 | Variable | Value on the VPS |
 |---|---|
 | `DATABASE_URL` | `postgresql://toepwar:<DB password>@127.0.0.1:5432/toepwar` |
-| `PUBLIC_BASE_URL` | `https://api.toepwar.com` (the pictures in emails come from it) |
-| `CORS_ALLOWED_ORIGINS` | `https://toepwar.com,https://www.toepwar.com,https://app.toepwar.com,https://admin.toepwar.com` |
+| `PUBLIC_BASE_URL` | `https://api.toepwar.app` (the pictures in emails come from it) |
+| `CORS_ALLOWED_ORIGINS` | `https://toepwar.app,https://www.toepwar.app,https://my.toepwar.app,https://admin.toepwar.app` |
 | `TRUST_FORWARDED_FOR` | **Delete this line.** It was for Render's proxy. See the note below. |
 | `TRUSTED_PROXY_IPS` | Leave unset. |
 | `FIREBASE_CREDENTIALS_JSON_STR` | Leave it out. Put the Firebase key in a file instead, as shown below the table. |
@@ -257,13 +257,13 @@ WantedBy=multi-user.target
 	}
 }
 
-api.toepwar.com {
+api.toepwar.app {
 	reverse_proxy 127.0.0.1:8000 {
 		flush_interval -1
 	}
 }
 
-toepwar.com {
+toepwar.app {
 	import security_headers
 	root * /srv/toepwar/landing
 	encode zstd gzip
@@ -271,11 +271,11 @@ toepwar.com {
 	file_server
 }
 
-www.toepwar.com {
-	redir https://toepwar.com{uri} permanent
+www.toepwar.app {
+	redir https://toepwar.app{uri} permanent
 }
 
-app.toepwar.com {
+my.toepwar.app {
 	import security_headers
 	root * /srv/toepwar/web
 	encode zstd gzip
@@ -284,7 +284,7 @@ app.toepwar.com {
 	file_server
 }
 
-admin.toepwar.com {
+admin.toepwar.app {
 	import security_headers
 	root * /srv/toepwar/admin
 	encode zstd gzip
@@ -344,7 +344,7 @@ From now on:
 
 **Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh`, installed by hand as `/usr/local/sbin/toepwar-deploy` (run it by hand with `ssh toepwar sudo /usr/local/sbin/toepwar-deploy`). `/opt/toepwar/deploy.sh` is retired. The upload script from step 8 still works.
 
-**Update 2026-12-26: security headers on the live server.** The live Caddyfile uses the `118-27-149-56.sslip.io` names instead of `toepwar.com`. A deploy never touches this file, so do this once by hand. Nothing goes offline: the site keeps running on the old settings until step 4 has checked the new file.
+**Update 2026-12-26: security headers on the live server.** At that time the live Caddyfile used the `118-27-149-56.sslip.io` names. Since 2026-12-30 each site answers to both its old name and its `toepwar.app` name. A deploy never touches this file, so do this once by hand. Nothing goes offline: the site keeps running on the old settings until step 4 has checked the new file.
 
 **Before you push these fixes**, look at two things in the admin panel. In **Currencies**, kyat (MMK) must be switched on, because new accounts now start in it. In **Texts**, if you ever changed the "budget has started" text, look at it again after the deploy: your words are now used only for budgets with their own dates (weekly, monthly and yearly budgets have a text each), and words that contain `{period}` are no longer used at all.
 
@@ -421,11 +421,11 @@ I'll do this in one commit, which you then push.
 **New script `deploy/frontends.ps1`**, which builds the web app and the admin panel and uploads them (shown in step 8).
 
 **Address changes:**
-- `admin/src/api.js` and `admin/README.md`: the panel's default API address becomes `https://api.toepwar.com`.
+- `admin/src/api.js` and `admin/README.md`: the panel's default API address becomes `https://api.toepwar.app`.
 - `backend/config.py` and `backend/email_service.py`: the `PUBLIC_BASE_URL` fallback becomes the new address. The server sets it anyway, but the fallback should not point at Render.
 - `landing/index.html`:
-  - the `tp-api-base` meta tag becomes `https://api.toepwar.com`;
-  - every "Go to app" and "Start free" link becomes `https://app.toepwar.com/`.
+  - the `tp-api-base` meta tag becomes `https://api.toepwar.app`;
+  - every "Go to app" and "Start free" link becomes `https://my.toepwar.app/`.
 - `landing/main.js`: the fallback API address.
 - `docs/web-version.md`, `frontend/README.md` and `landing/README.md`: the build and deploy steps for the VPS, replacing the Render ones.
 
@@ -438,8 +438,8 @@ On your laptop, from an up-to-date `main`, run:
 ```
 
 Add `-Web` or `-Admin` to build and upload just one of them. The script:
-1. builds the admin panel with `npm ci` and `npm run build`, using `VITE_API_BASE_URL=https://api.toepwar.com`;
-2. builds the web app with `flutter build web --release --dart-define=API_BASE_URL=https://api.toepwar.com`, using the same Flutter 3.32.1 as now;
+1. builds the admin panel with `npm ci` and `npm run build`, using `VITE_API_BASE_URL=https://api.toepwar.app`;
+2. builds the web app with `flutter build web --release --dart-define=API_BASE_URL=https://api.toepwar.app`, using the same Flutter 3.32.1 as now;
 3. uploads each into a fresh folder on the server, then swaps it in with one rename, so visitors never see a half-uploaded site;
 4. keeps the previous version as `/srv/toepwar/<site>.old`, so you can swap back by hand if a build is bad.
 
@@ -448,7 +448,7 @@ param(
     [Parameter(Mandatory)] [string] $Server,     # the ssh name from ~/.ssh/config, e.g. toepwar (logs in as ubuntu)
     [switch] $Web,
     [switch] $Admin,
-    [string] $Api = 'https://api.toepwar.com'
+    [string] $Api = 'https://api.toepwar.app'
 )
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -485,27 +485,27 @@ if ($Web) {
 }
 ```
 
-**The Android app:** build again with `--dart-define=API_BASE_URL=https://api.toepwar.com`, then upload it on the admin **App versions** page. Testers on the old build keep talking to Render until they update.
+**The Android app:** build again with `--dart-define=API_BASE_URL=https://api.toepwar.app`, then upload it on the admin **App versions** page. Testers on the old build keep talking to Render until they update.
 
 ## Step 9. Check it
 
 **On the server:**
 - `systemctl status toepwar caddy postgresql`: all three are "active (running)".
-- `curl https://api.toepwar.com/` returns `Toe Pwar API … is running`.
+- `curl https://api.toepwar.app/` returns `Toe Pwar API … is running`.
 - `free -h` after an hour of use: there should be room left. If swap use keeps growing, see "Is C1 enough?" below.
 - `journalctl -u toepwar --since "20 min ago" | grep -i tick`: the reminder and insight ticks run every 15 minutes.
 
 **Sites:** each one opens with a valid padlock.
-- `https://toepwar.com`:
+- `https://toepwar.app`:
   - prices, contact icons and the Android download link show;
-  - "Go to app" opens `app.toepwar.com`;
-  - `www.toepwar.com` redirects to it.
-- `https://app.toepwar.com`:
+  - "Go to app" opens `my.toepwar.app`;
+  - `www.toepwar.app` redirects to it.
+- `https://my.toepwar.app`:
   - register a new account, receive the email with the 6-digit code, and type the code. This also proves the VPS can send mail through Gmail on port 587.
   - Log in, add a transaction, and open the budgets, goals and insights.
   - Reload on an inner page and stay in the app.
   - AI chat: the reply streams in word by word, not all at once.
-- `https://admin.toepwar.com`:
+- `https://admin.toepwar.app`:
   - log in, open the Money tab, and grant a plan;
   - send a broadcast to your own account, and check the push notification arrives on the Android test build;
   - the sign-in lockout sees real addresses: in `journalctl -u toepwar -n 50`, your requests show **your** IP, not `127.0.0.1`.
@@ -528,7 +528,7 @@ After about a week with no problems:
 These are deliberately not part of the move. They must be done before launch.
 
 1. **Backups.** Built 2026-12-27: a nightly encrypted copy on Google Drive. Set it up once with `docs/backups.md`, including the test restore. A copy that sits only on the VPS doesn't count, because it is lost with the VPS.
-2. **Uptime alert.** Use a free external check (for example UptimeRobot) on `https://api.toepwar.com/` and `https://app.toepwar.com/` that emails you when they're down.
+2. **Uptime alert.** Use a free external check (for example UptimeRobot) on `https://api.toepwar.app/` and `https://my.toepwar.app/` that emails you when they're down.
 3. **Log size.** The system log trims itself, but check `journalctl --disk-usage` once; 25 GB of disk is small.
 4. ~~**Optional: automatic site builds again.**~~ Done 2026-12-16: see `docs/auto-deploy.md`.
 

@@ -100,8 +100,8 @@ This takes a few hours. You need what is in your password manager (the table at 
 
 **First, the address.** A new server has a new IP address.
 
-- **With your own domain** (strongly recommended before launch): change its A records to the new IP (hosting guide, step 2). The apps on people's phones then find the new server by themselves.
-- **Without it,** today's addresses (`118-27-149-56.sslip.io`) contain the old server's IP and stop working for good. The new IP must then replace the old one everywhere: in the code (`landing/index.html`, `landing/main.js`, `deploy/frontends.ps1`), in your saved `backend.env` (`PUBLIC_BASE_URL`, `CORS_ALLOWED_ORIGINS`) and Caddyfile, and on GitHub (step 6 below). Everyone also needs a new phone app. Ask Claude for the code part.
+- **The domain `toepwar.app`** (Z.com, in use since 2026-12-30): change its A records to the new IP (hosting guide, step 2). The apps on people's phones then find the new server by themselves.
+- **The old addresses** (`118-27-149-56.sslip.io`) contain the old server's IP and stop working for good. Nothing in the code uses them any more. Leave them out of the new Caddyfile and of `CORS_ALLOWED_ORIGINS` in your saved `backend.env`. On GitHub, `API_BASE_URL` stays as it is.
 
 1. **The new server.** Hosting guide, **steps 1 and 3**. Write down the new database password it prints. On your laptop, put the new IP into `~/.ssh/config`.
 2. **The code and the settings.** Hosting guide, **step 4**, but instead of copying from Render, paste your saved `backend.env` and `firebase.json`. In `DATABASE_URL`, replace the old password with the new one from step 1. Run the lines that lock both files down.
