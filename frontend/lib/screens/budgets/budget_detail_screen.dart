@@ -199,7 +199,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
 
     if (now.isBefore(startDate)) {
       final daysUntilStart = startDate.difference(now).inDays;
-      return '${localizations.startsInDaysPrefix} $daysUntilStart ${localizations.daysSuffix}';
+      return '${localizations.startsInDaysPrefix} ${localizations.daysCount(daysUntilStart)}';
     }
 
     if (_budget.hasEndedAt(now)) {
@@ -207,7 +207,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
       return '${localizations.endedDaysAgoPrefix} $daysEnded${localizations.daysAgoSuffix}';
     }
 
-    return '${_budget.daysLeftOn(now)} ${localizations.daysRemainingSuffix}';
+    return localizations.daysRemainingCount(_budget.daysLeftOn(now));
   }
 
   // Same three states as _calculateDaysRemaining(), but without repeating the

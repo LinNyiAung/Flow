@@ -149,6 +149,18 @@ void main() {
     expect(currency.right, lessThanOrEqualTo(360));
   });
 
+  test('one day is said in the singular, also in Myanmar', () {
+    final en = AppLocalizations(const Locale('en'));
+    expect([for (final n in [0, 1, 2]) en.daysCount(n)], ['0 days', '1 day', '2 days']);
+    expect([for (final n in [0, 1, 2]) en.daysAgoCount(n)], ['0 days ago', '1 day ago', '2 days ago']);
+    expect([for (final n in [0, 1, 2]) en.daysRemainingCount(n)],
+        ['0 days remaining', '1 day remaining', '2 days remaining']);
+    // Myanmar has no plural: only the number changes.
+    for (final text in [my.daysCount, my.daysAgoCount, my.daysRemainingCount]) {
+      expect(text(1), text(2).replaceAll('2', '1'));
+    }
+  });
+
   test('every new batch-B key has an English and a Myanmar text', () {
     final en = AppLocalizations(const Locale('en'));
     const keys = [

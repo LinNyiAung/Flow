@@ -68,7 +68,7 @@ async def get_plan(current_user: dict = Depends(get_current_user)):
 
 @router.get("/plan/public")
 async def get_public_plan_info():
-    """Public (no auth): every plan's prices and the owner's contact details, for the website (toepwar.com). The same
+    """Public (no auth): every plan's prices and the owner's contact details, for the website (toepwar.app). The same
     values as `prices` and `owner_contact` in GET /api/plan; nothing about any user, and no limits or costs."""
     return {"prices": {p: store.prices(p) for p in PLANS}, "owner_contact": store.owner_contact()}
 

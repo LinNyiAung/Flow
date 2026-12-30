@@ -917,7 +917,7 @@ class AppLocalizations {
       'privacyChangesTitle': '11. Changes to Privacy Policy',
       'privacyChangesBody': 'We may update this Privacy Policy periodically. We will notify you of significant changes through the app or email. Your continued use after changes indicates acceptance of the updated policy.',
       'privacyContactTitle': '12. Contact Us',
-      'privacyContactBody': 'If you have questions about this Privacy Policy or our data practices:\n\nEmail: toepwarai@gmail.com\nWebsite: www.toepwar.com\n\nWe will respond to your inquiry within 30 days.',
+      'privacyContactBody': 'If you have questions about this Privacy Policy or our data practices:\n\nEmail: toepwarai@gmail.com\nWebsite: toepwar.app\n\nWe will respond to your inquiry within 30 days.',
       'privacySecurityNotice': 'Your data is encrypted and protected with industry-standard security measures',
       'termsTitle': 'Terms and Conditions',
       'termsSubtitle': 'Last updated: January 2025',
@@ -944,7 +944,7 @@ class AppLocalizations {
       'termsChangesTitle': '11. Changes to Terms',
       'termsChangesBody': 'We may update these Terms and Conditions periodically. Continued use of the App after changes constitutes acceptance of the new terms. We will notify users of significant changes.',
       'termsContactInfoTitle': '12. Contact Information',
-      'termsContactInfoBody': 'For questions about these Terms and Conditions, please contact us at:\n\nEmail: toepwarai@gmail.com\nWebsite: www.toepwar.com',
+      'termsContactInfoBody': 'For questions about these Terms and Conditions, please contact us at:\n\nEmail: toepwarai@gmail.com\nWebsite: toepwar.app',
       'termsAcceptanceNotice': 'By using Toe Pwar, you agree to these Terms and Conditions',
       'noBrowserFoundMessage': 'No browser found. Please visit manually:',
       'copyLabel': 'Copy',
@@ -1056,8 +1056,8 @@ class AppLocalizations {
       // Localization sweep — budgets/goals batch
       'startsOnPrefix': 'Starts',
       'startsInDaysPrefix': 'Starts in',
-      'daysSuffix': 'days',
       'endedDaysAgoPrefix': 'Ended',
+      'oneDayRemaining': '1 day remaining',
       'daysRemainingSuffix': 'days remaining',
       'budgetWillStartOnPrefix': 'This budget will start on',
       'noSpendingTrackedYetSuffix': '. No spending is tracked yet.',
@@ -1299,7 +1299,9 @@ class AppLocalizations {
       'overShort': 'Over',
       'ofAmount': 'of {amount}',
       'amountOfTotal': '{amount} of {total}',
+      'oneDay': '1 day',
       'daysCount': '{n} days',
+      'oneDayAgo': '1 day ago',
       'daysAgoCount': '{n} days ago',
       'approachingBudgetBody': 'You\'ve used {percent}% of your budget. Track your spending carefully.',
       'againstCurrentCap': '{amount} against the current cap',
@@ -2440,7 +2442,7 @@ class AppLocalizations {
       'privacyChangesTitle': '၁၁။ ကိုယ်ရေးအချက်အလက်မူဝါဒ ပြောင်းလဲမှုများ',
       'privacyChangesBody': 'ကျွန်ုပ်တို့သည် ဤကိုယ်ရေးအချက်အလက်မူဝါဒကို အချိန်အခါအလိုက် မွမ်းမံနိုင်ပါသည်။ သိသာထင်ရှားသော ပြောင်းလဲမှုများကို အက်ပ် သို့မဟုတ် အီးမေးလ်မှတစ်ဆင့် အသိပေးပါမည်။ ပြောင်းလဲမှုများပြီးနောက် ဆက်လက်အသုံးပြုခြင်းသည် မွမ်းမံထားသော မူဝါဒကို လက်ခံကြောင်း ဆိုလိုပါသည်။',
       'privacyContactTitle': '၁၂။ ဆက်သွယ်ရန်',
-      'privacyContactBody': 'ဤကိုယ်ရေးအချက်အလက်မူဝါဒ သို့မဟုတ် ကျွန်ုပ်တို့၏ ဒေတာကိုင်တွယ်မှုများနှင့်ပတ်သက်၍ မေးခွန်းများရှိပါက−\n\nအီးမေးလ်− toepwarai@gmail.com\nဝက်ဘ်ဆိုက်− www.toepwar.com\n\nသင့်စုံစမ်းမေးမြန်းမှုကို ရက် ၃၀ အတွင်း ပြန်လည်ဖြေကြားပါမည်။',
+      'privacyContactBody': 'ဤကိုယ်ရေးအချက်အလက်မူဝါဒ သို့မဟုတ် ကျွန်ုပ်တို့၏ ဒေတာကိုင်တွယ်မှုများနှင့်ပတ်သက်၍ မေးခွန်းများရှိပါက−\n\nအီးမေးလ်− toepwarai@gmail.com\nဝက်ဘ်ဆိုက်− toepwar.app\n\nသင့်စုံစမ်းမေးမြန်းမှုကို ရက် ၃၀ အတွင်း ပြန်လည်ဖြေကြားပါမည်။',
       'privacySecurityNotice': 'သင့်ဒေတာကို ကုဒ်ဝှက်ထားပြီး စက်မှုလုပ်ငန်းစံနှုန်းနှင့်ညီသော လုံခြုံရေးအစီအမံများဖြင့် ကာကွယ်ထားပါသည်',
       'termsTitle': 'စည်းမျဉ်းစည်းကမ်းများနှင့် သတ်မှတ်ချက်များ',
       'termsSubtitle': 'နောက်ဆုံးမွမ်းမံသည့်ရက်− ဇန်နဝါရီ ၂၀၂၅',
@@ -2467,7 +2469,7 @@ class AppLocalizations {
       'termsChangesTitle': '၁၁။ စည်းကမ်းချက်များ ပြောင်းလဲမှု',
       'termsChangesBody': 'ကျွန်ုပ်တို့သည် ဤစည်းမျဉ်းစည်းကမ်းများကို အချိန်အခါအလိုက် မွမ်းမံနိုင်ပါသည်။ ပြောင်းလဲမှုများပြီးနောက် ဤအက်ပ်ကို ဆက်လက်အသုံးပြုခြင်းသည် စည်းကမ်းချက်အသစ်များကို လက်ခံကြောင်း ဆိုလိုပါသည်။ သိသာထင်ရှားသော ပြောင်းလဲမှုများကို အသုံးပြုသူများအား အသိပေးပါမည်။',
       'termsContactInfoTitle': '၁၂။ ဆက်သွယ်ရန် အချက်အလက်',
-      'termsContactInfoBody': 'ဤစည်းမျဉ်းစည်းကမ်းများနှင့်ပတ်သက်၍ မေးခွန်းများရှိပါက ကျေးဇူးပြု၍ အောက်ပါလိပ်စာများမှတစ်ဆင့် ကျွန်ုပ်တို့ထံ ဆက်သွယ်ပါ−\n\nအီးမေးလ်− toepwarai@gmail.com\nဝက်ဘ်ဆိုက်− www.toepwar.com',
+      'termsContactInfoBody': 'ဤစည်းမျဉ်းစည်းကမ်းများနှင့်ပတ်သက်၍ မေးခွန်းများရှိပါက ကျေးဇူးပြု၍ အောက်ပါလိပ်စာများမှတစ်ဆင့် ကျွန်ုပ်တို့ထံ ဆက်သွယ်ပါ−\n\nအီးမေးလ်− toepwarai@gmail.com\nဝက်ဘ်ဆိုက်− toepwar.app',
       'termsAcceptanceNotice': 'Toe Pwar ကို အသုံးပြုခြင်းဖြင့် သင်သည် ဤစည်းမျဉ်းစည်းကမ်းများကို လက်ခံသဘောတူပါသည်',
       'noBrowserFoundMessage': 'ဘရောင်ဇာ မတွေ့ပါ။ ကျေးဇူးပြု၍ ဤလိပ်စာကို ကိုယ်တိုင်သွားရောက်ကြည့်ရှုပါ−',
       'copyLabel': 'ကူးယူရန်',
@@ -2579,8 +2581,8 @@ class AppLocalizations {
       // Localization sweep — budgets/goals batch
       'startsOnPrefix': 'စတင်မည်',
       'startsInDaysPrefix': 'စတင်ရန် ကျန်',
-      'daysSuffix': 'ရက်',
       'endedDaysAgoPrefix': 'ပြီးဆုံးခဲ့သည်',
+      'oneDayRemaining': '1 ရက် ကျန်ရှိသည်',
       'daysRemainingSuffix': 'ရက် ကျန်ရှိသည်',
       'budgetWillStartOnPrefix': 'ဤဘတ်ဂျက်သည်',
       'noSpendingTrackedYetSuffix': ' တွင် စတင်မည်ဖြစ်ပြီး ယခုအထိ သုံးစွဲမှု ခြေရာခံမထားသေးပါ။',
@@ -2822,7 +2824,9 @@ class AppLocalizations {
       'overShort': 'ကျော်လွန်',
       'ofAmount': '{amount} အနက်',
       'amountOfTotal': '{total} အနက် {amount}',
+      'oneDay': '1 ရက်',
       'daysCount': '{n} ရက်',
+      'oneDayAgo': '1 ရက်က',
       'daysAgoCount': '{n} ရက်က',
       'approachingBudgetBody': 'ဘတ်ဂျက်၏ {percent}% ကို သုံးပြီးပါပြီ။ သုံးစွဲမှုကို ဂရုတစိုက် စောင့်ကြည့်ပါ။',
       'againstCurrentCap': 'လက်ရှိ ကန့်သတ်ပမာဏနှင့် ယှဉ်လျှင် {amount}',
@@ -4245,9 +4249,7 @@ class AppLocalizations {
   // Localization sweep — budgets/goals batch
   String get startsOnPrefix => translate('startsOnPrefix');
   String get startsInDaysPrefix => translate('startsInDaysPrefix');
-  String get daysSuffix => translate('daysSuffix');
   String get endedDaysAgoPrefix => translate('endedDaysAgoPrefix');
-  String get daysRemainingSuffix => translate('daysRemainingSuffix');
   String get budgetWillStartOnPrefix => translate('budgetWillStartOnPrefix');
   String get noSpendingTrackedYetSuffix => translate('noSpendingTrackedYetSuffix');
   String get budgetEndedOnPrefix => translate('budgetEndedOnPrefix');
@@ -4487,10 +4489,12 @@ class AppLocalizations {
   /// "$188.50 of $1,500.00".
   String amountOfTotal(String amount, String total) =>
       translate('amountOfTotal').replaceAll('{amount}', amount).replaceAll('{total}', total);
-  String daysCount(int n) => translate('daysCount').replaceAll('{n}', '$n');
-  String daysAgoCount(int n) => translate('daysAgoCount').replaceAll('{n}', '$n');
-  /// "19 days remaining".
-  String daysRemainingCount(int n) => '$n ${translate('daysRemainingSuffix')}';
+  String daysCount(int n) => n == 1 ? translate('oneDay') : translate('daysCount').replaceAll('{n}', '$n');
+  String daysAgoCount(int n) =>
+      n == 1 ? translate('oneDayAgo') : translate('daysAgoCount').replaceAll('{n}', '$n');
+  /// "19 days remaining", "1 day remaining".
+  String daysRemainingCount(int n) =>
+      n == 1 ? translate('oneDayRemaining') : '$n ${translate('daysRemainingSuffix')}';
   String approachingBudgetBody(String percent) =>
       translate('approachingBudgetBody').replaceAll('{percent}', percent);
   /// [amount] is signed, e.g. "+$50.00".

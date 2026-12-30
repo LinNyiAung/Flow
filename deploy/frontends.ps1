@@ -12,8 +12,7 @@ param(
     [Parameter(Mandatory)] [string] $Server,
     [switch] $Web,
     [switch] $Admin,
-    # Temporary address until the domain is bought; then https://api.toepwar.com
-    [string] $Api = 'https://api.118-27-149-56.sslip.io'
+    [string] $Api = 'https://api.toepwar.app'
 )
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot

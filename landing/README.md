@@ -1,8 +1,8 @@
-# Toe Pwar landing page (toepwar.com)
+# Toe Pwar landing page (toepwar.app)
 
 A single static page: plain HTML, CSS and a little JavaScript, with no build step. Its job is to send people to the web app.
 
-The web app's address is in every "Go to app" and "Start free" link: the `<a … data-app-link>` tags in `index.html`. It is currently the temporary VPS address `https://app.118-27-149-56.sslip.io/`. When the domain is set up, replace it in that one file with `https://app.toepwar.com`, along with the `tp-api-base` meta tag (and the fallback in `main.js`).
+The web app's address is in every "Go to app" and "Start free" link: the `<a … data-app-link>` tags in `index.html`. It is `https://my.toepwar.app/`. The backend's address is the `tp-api-base` meta tag (and the fallback in `main.js`).
 
 The design is `docs/landing/toepwar-landing.design.html`; `docs/landing/HANDOFF.md` describes it. This folder is a plain-HTML version of that design, with the same markup and styles.
 
@@ -43,14 +43,8 @@ If you add a new element:
 
 Keep the English text in `index.html` too, for visitors without JavaScript.
 
-## Deploying (Render static site)
+## Deploying
 
-1. In Render, create a **Static Site** from this repository:
-   - Root directory: `landing`
-   - Build command: leave it empty
-   - Publish directory: `.`
-2. Under **Custom Domains**, add `toepwar.com` and `www.toepwar.com`, then follow Render's DNS instructions.
-3. **CORS:** the backend must allow the browser to call it from `https://toepwar.com`. `CORS_ALLOWED_ORIGINS` allows every site when it is unset. If it is set on the backend service, add `https://toepwar.com` and `https://www.toepwar.com` to it.
-4. Deploy the backend change that adds `GET /api/plan/public` first. Until it is live, prices and contact icons stay hidden.
+Every push to `main` copies this folder to the server (`docs/auto-deploy.md`), where Caddy serves it at `https://toepwar.app`. The backend must allow the browser to call it from there: `https://toepwar.app` stands in `CORS_ALLOWED_ORIGINS` in the server's settings file.
 
 To try it locally, run `python -m http.server 8080` in this folder and open http://localhost:8080.

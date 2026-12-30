@@ -292,6 +292,22 @@ void main() {
       });
     }
 
+    for (final (daysLeft, words) in [(0, '0 days remaining'), (1, '1 day remaining'), (2, '2 days remaining')]) {
+      testWidgets('$daysLeft day(s) left: Home and the budget itself say "$words"', (tester) async {
+        _stored = [_budget('Food', 'mmk', daysLeft: daysLeft)];
+        await _pump(tester);
+        expect(find.textContaining(words), findsOneWidget);
+
+        await _open(tester, '/budgets');
+        await tester.tap(find.text('Food'));
+        await tester.pumpAndSettle();
+        final budget = find.byType(BudgetDetailScreen);
+        expect(find.descendant(of: budget, matching: find.textContaining(words)), findsOneWidget);
+        expect(find.descendant(of: budget, matching: find.text(words.replaceAll(' remaining', '')), skipOffstage: false),
+            findsOneWidget);
+      });
+    }
+
     testWidgets('a budget with one category over its limit is still shown', (tester) async {
       _stored = [_budget('Food', 'mmk', spent: 40, status: BudgetStatus.exceeded)];
       await _pump(tester);
