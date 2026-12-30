@@ -358,73 +358,31 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
   }
 }
 
-/// A read-only "Paid from: Family wallet" line, for another member's entry
-/// whose account the person may not change.
-class WalletLine extends StatelessWidget {
-  const WalletLine({super.key, required this.label});
+/// "Paid from: Family wallet" of another member's entry, whose account the
+/// person may not change: a cell of an entry form without a tap. [locked]: nothing
+/// of the entry can be changed, so it needs no sign of its own.
+class WalletLine extends EntryCell {
+  WalletLine(AppLocalizations l, {super.key = lineKey, required super.label, bool locked = false})
+      : super(icon: _fixedIcon(locked), value: l.accountFamilyWallet, wraps: true, onTap: null);
 
   static const Key lineKey = ValueKey('wallet-line');
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l = AppLocalizations.of(context);
-    return Container(
-      key: lineKey,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              '$label: ${l.accountFamilyWallet}',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-/// A read-only line for an entry a family member paid from their own account:
-/// "Paid by Aye". The account itself is theirs alone and never shown.
-class PaidByLine extends StatelessWidget {
-  const PaidByLine({super.key, required this.name});
+/// The same for an entry a family member paid from their own account: who paid,
+/// also when the form is switched to an inflow. The account itself is theirs
+/// alone and never shown. Read aloud as "Paid by Aye".
+class PaidByLine extends EntryCell {
+  PaidByLine(AppLocalizations l, {super.key = lineKey, required String name, bool locked = false})
+      : _spoken = l.accountPaidBy(name),
+        super(icon: _fixedIcon(locked), label: l.accountPaidFrom, value: name, wraps: true, onTap: null);
 
   static const Key lineKey = ValueKey('paid-by-line');
 
-  final String name;
+  final String _spoken;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      key: lineKey,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              AppLocalizations.of(context).accountPaidBy(name),
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      Semantics(label: _spoken, excludeSemantics: true, child: super.build(context));
 }
+
+IconData _fixedIcon(bool locked) => locked ? Icons.account_balance_wallet_rounded : Icons.lock_outline_rounded;

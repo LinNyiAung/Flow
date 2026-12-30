@@ -157,7 +157,7 @@ void budgetFlows() {
       step('generate AI budget');
       await tap(find.text(L.generateAiBudget));
       await waitFor(find.byType(AIBudgetSuggestionScreen));
-      final r = await waitAny([find.text(L.failedToGenerateSuggestion), find.text(L.suggestedBudgetPlan)],
+      final r = await waitAny([find.text(L.mascotBudgetFailed), find.text(L.suggestedBudgetPlan)],
           timeout: const Duration(seconds: 100));
       // The fake budget_suggestion provider always answers (a plan with "Food & Daily Living" at 450).
       check(r == 1, 'AI budget suggestion did not show the fake plan within 100 s (${visibleTexts().take(20).join(' | ')})');
@@ -189,7 +189,7 @@ void budgetFlows() {
       check(find.byType(SubscriptionScreen).evaluate().isEmpty, 'Free user was sent to the paywall before using the one suggestion');
       await tap(find.text(L.generateAiBudget));
       await waitFor(find.byType(AIBudgetSuggestionScreen));
-      final fr = await waitAny([find.text(L.failedToGenerateSuggestion), find.text(L.suggestedBudgetPlan)],
+      final fr = await waitAny([find.text(L.mascotBudgetFailed), find.text(L.suggestedBudgetPlan)],
           timeout: const Duration(seconds: 100));
       check(fr == 1, 'Free user: the one AI budget suggestion did not show the fake plan (${visibleTexts().take(20).join(' | ')})');
       if (fr == 1) {

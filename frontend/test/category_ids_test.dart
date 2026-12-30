@@ -459,7 +459,6 @@ void main() {
       );
     }
 
-    final en = AppLocalizations(const Locale('en'));
     final visibleList = [
       {
         'id': 'main-bus',
@@ -474,7 +473,7 @@ void main() {
     Future<void> changeAmountAndSave(WidgetTester tester) async {
       await tester.tap(find.text('5').first);
       await tester.pump();
-      await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
     }
 
@@ -490,7 +489,7 @@ void main() {
       expect(provider.sub, 'Old Sub');
     });
 
-    testWidgets('a hidden sub under a listed main shows its Myanmar name in the category card', (tester) async {
+    testWidgets('a hidden sub under a listed main shows its Myanmar name on its tile', (tester) async {
       await openEdit(
           tester,
           entry(id: 'sub-gone', mainId: 'main-bus', main: 'Transport', sub: 'Gone', mainMy: 'ခရီးသွား', subMy: 'ပျောက်သွား'),
@@ -498,7 +497,6 @@ void main() {
           locale: const Locale('my'));
 
       expect(find.text('ပျောက်သွား'), findsOneWidget);
-      expect(find.text('ခရီးသွား'), findsOneWidget);
       expect(find.text('Gone'), findsNothing);
     });
 

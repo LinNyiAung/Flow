@@ -385,7 +385,7 @@ void main() {
     }
 
     Future<void> save(WidgetTester tester) async {
-      await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
     }
 
@@ -444,7 +444,7 @@ void main() {
           family: true,
           familyMode: true,
         );
-        await _tap(tester, find.text(_en.convertCurrency));
+        await _tap(tester, find.byKey(EntryFormPage.currencyKey));
         await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
         await _tap(tester, find.textContaining('${currency.name} (${currency.displayCode})').last);
         await tester.enterText(find.byType(TextField).last, '2');
@@ -467,7 +467,9 @@ void main() {
         familyMode: true,
       );
       expect(find.byKey(PaidByLine.lineKey), findsOneWidget);
-      expect(find.text(_en.accountPaidBy('Mum')), findsOneWidget);
+      final paid = tester.widget<PaidByLine>(find.byKey(PaidByLine.lineKey));
+      expect((paid.label, paid.value), (_en.accountPaidFrom, 'Mum'));
+      expect(find.bySemanticsLabel(_en.accountPaidBy('Mum')), findsOneWidget, reason: 'read aloud in one');
       expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
     });
 
@@ -480,11 +482,12 @@ void main() {
         family: true,
         familyMode: true,
       );
-      expect(find.byKey(WalletLine.lineKey), findsOneWidget);
-      expect(find.text('${_en.accountPaidFrom}: ${_en.accountFamilyWallet}'), findsOneWidget);
+      final wallet = find.byKey(WalletLine.lineKey);
+      expect(find.descendant(of: wallet, matching: find.text(_en.accountPaidFrom)), findsOneWidget);
+      expect(find.descendant(of: wallet, matching: find.text(_en.accountFamilyWallet)), findsOneWidget);
       expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
-      // Nothing was changed, so nothing is saved: no account can be sent either.
-      await save(tester);
+      // Nothing can be saved: no account can be sent either.
+      expect(find.byKey(EntryFormPage.saveKey), findsNothing);
       expect(_sent('PUT', '/api/transactions/t1'), isEmpty);
     });
   });

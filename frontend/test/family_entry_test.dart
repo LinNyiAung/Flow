@@ -36,7 +36,6 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/money.dart';
-import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
@@ -332,10 +331,17 @@ Future<void> _tapSome(WidgetTester tester, Finder finder) async {
   await _settleSome(tester);
 }
 
-AppBarSaveButton _saveButton(WidgetTester tester) => tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton));
-
-IconButton _deleteButton(WidgetTester tester) => tester.widget<IconButton>(
-    find.ancestor(of: _inBar(find.byIcon(Icons.delete_outline_rounded)), matching: find.byType(IconButton)));
+/// Whether the entry can be changed: a form with its keypad, Save and delete. Or
+/// it can only be looked at, with none of them.
+void _expectForm(WidgetTester tester, {required bool allowed}) {
+  final delete = _inBar(find.byIcon(Icons.delete_outline_rounded));
+  for (final what in [find.byKey(EntryFormPage.saveKey), delete, find.byType(AmountKeypad), find.text(_en.inflow)]) {
+    expect(what, allowed ? findsOneWidget : findsNothing, reason: '$what');
+  }
+  for (final cell in tester.widgetList<EntryCell>(find.byWidgetPredicate((w) => w is EntryCell))) {
+    if (!allowed) expect(cell.onTap, isNull, reason: cell.label);
+  }
+}
 
 /// Nothing overflowed, and every element [finder] finds lies on screen.
 void _expectFits(WidgetTester tester, Finder finder, double width) {
@@ -1093,17 +1099,20 @@ void main() {
       ('a member, an entry with no adder', FamilyMember.roleMember, null, false),
       ('the owner, an entry with no adder', FamilyMember.roleOwner, null, true),
     ]) {
-      testWidgets('$label: Save and Delete ${allowed ? 'enabled' : 'disabled'}', (tester) async {
+      testWidgets('$label: Save and Delete ${allowed ? 'there' : 'not there'}', (tester) async {
         final books = await _books(BookMode.family);
         await _pump(tester, (_) => EditTransactionScreen(transaction: _entry(addedBy: addedBy)),
             family: _Family(_overview(role: role)), books: books);
 
-        expect(_saveButton(tester).onPressed != null, allowed);
-        expect(_deleteButton(tester).onPressed != null, allowed);
+        _expectForm(tester, allowed: allowed);
         expect(find.text(_en.entryNotYoursReason), allowed ? findsNothing : findsOneWidget);
         if (addedBy != null) {
           final name = addedBy == _byUncle ? _en.familyFormerName(addedBy.displayName) : addedBy.displayName;
-          expect(find.text(_en.addedByName(name)), findsOneWidget);
+          if (allowed) {
+            expect(tester.widget<EntryCell>(find.widgetWithText(EntryCell, _en.addedByLabel)).value, name);
+          } else {
+            expect(find.text(_en.addedByName(name)), findsOneWidget);
+          }
         }
       });
     }
@@ -1118,18 +1127,16 @@ void main() {
     testWidgets('a personal entry: enabled, no "Added by", no For whom', (tester) async {
       await _pump(tester, (_) => EditTransactionScreen(transaction: _entry()),
           family: _Family(_overview()), books: BookModeProvider());
-      expect(_saveButton(tester).onPressed, isNotNull);
-      expect(_deleteButton(tester).onPressed, isNotNull);
+      _expectForm(tester, allowed: true);
       expect(find.textContaining('Added by'), findsNothing);
       expect(find.byKey(ForWhomPicker.rowKey), findsNothing);
     });
 
-    testWidgets('a read-only family: disabled with the read-only reason', (tester) async {
+    testWidgets('a read-only family: locked, with the read-only reason', (tester) async {
       final books = await _books(BookMode.family);
       await _pump(tester, (_) => EditTransactionScreen(transaction: _entry(addedBy: _byMe)),
           family: _Family(_overview(readOnly: true)), books: books);
-      expect(_saveButton(tester).onPressed, isNull);
-      expect(_deleteButton(tester).onPressed, isNull);
+      _expectForm(tester, allowed: false);
       expect(find.text(_en.familyReadOnlyBanner), findsOneWidget);
     });
   });
@@ -1165,7 +1172,7 @@ void main() {
           family: _Family(_overview()), books: books, onResult: (r) => result = r);
 
       expect(find.descendant(of: find.byKey(ForWhomPicker.rowKey), matching: find.text('Ma Ma')), findsOneWidget);
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       final put = _sent('PUT', '/api/transactions/').single;
       expect(_bodyOf(put).containsKey('for_whom'), isFalse);
@@ -1181,7 +1188,7 @@ void main() {
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.rowKey));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.memberKey('m3')));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.doneKey));
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(_bodyOf(_sent('PUT', '/api/transactions/').single)['for_whom'], ['m3', 'p1']);
     });
@@ -1198,7 +1205,7 @@ void main() {
       Object? result = 'open';
       await openEdit(tester, (r) => result = r);
 
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(find.text('server says entry_changed'), findsOneWidget);
       expect(result, EditTransactionScreen.changedResult);
@@ -1223,11 +1230,11 @@ void main() {
       Object? result = 'open';
       await openEdit(tester, (r) => result = r);
 
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(find.text('server says not_allowed'), findsWidgets);
       expect(result, 'open');
-      expect(_inBar(find.text(_en.save)), findsOneWidget);
+      expect(find.byKey(EntryFormPage.saveKey), findsOneWidget);
     });
   });
 
@@ -1243,7 +1250,7 @@ void main() {
 
       expect(find.byType(MoveDetailView), findsOneWidget);
       expect(find.text(_en.transferToFamily), findsWidgets);
-      expect(find.byType(AppBarSaveButton), findsNothing);
+      expect(find.byKey(EntryFormPage.saveKey), findsNothing);
       // The category ("Transfer" / "Family wallet") is never shown as such.
       final body = find.byType(SingleChildScrollView);
       expect(find.descendant(of: body, matching: find.text('Transfer')), findsNothing);
@@ -1457,7 +1464,7 @@ void main() {
           _expectFits(tester, find.text(l.entryNotYoursReason), 360);
           _expectFits(tester, find.text(l.addedByName(l.familyFormerName('Uncle'))), 360);
           _expectFits(tester, find.byKey(ForWhomPicker.rowKey), 360);
-          _expectFits(tester, _inBar(find.byType(AppBarSaveButton)), 360);
+          expect(find.byKey(EntryFormPage.saveKey), findsNothing);
         });
 
         testWidgets('$tag: a move and its Undo', (tester) async {

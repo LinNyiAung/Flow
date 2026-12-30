@@ -240,6 +240,24 @@ class FakeFamily extends FamilyProvider {
   Future<void> refresh() async {}
 }
 
+/// A family where the person is an admin, and [former] has left it.
+class AdminFamily extends FamilyProvider {
+  AdminFamily([String former = 'Su Su']) {
+    debugApply(FamilyOverview(
+      family: const Family(id: 'f', name: 'Aung family'),
+      myMemberId: 'm1',
+      myRole: 'admin',
+      members: [
+        const FamilyMember(id: 'm1', displayName: 'Dad', kind: 'account', role: 'admin', isMe: true),
+        const FamilyMember(id: 'm2', displayName: 'Mum', kind: 'account', role: 'owner'),
+        FamilyMember(id: 'm3', displayName: former, kind: 'account', role: 'member', status: 'former'),
+      ],
+    ));
+  }
+  @override
+  Future<void> refresh() async {}
+}
+
 /// What the screen answered when it closed; [notClosed] while it is open.
 Object? closedWith = notClosed;
 const notClosed = 'not closed';

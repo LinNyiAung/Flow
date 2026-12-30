@@ -64,11 +64,10 @@ Future<String> pickTile() async {
   return label;
 }
 
-/// Picks the first category of the category sheet, which [from] opens (the add
-/// screen's More).
-Future<(String, String)> pickCategory({Finder? from}) async {
+/// Picks the first category of the category sheet, which More opens.
+Future<(String, String)> pickCategory() async {
   step('pick category');
-  await tap(from ?? find.byKey(EntryFormPage.moreKey));
+  await tap(find.byKey(EntryFormPage.moreKey));
   await waitFor(find.text(L.pickCategoryTitle));
   final chips = find.byType(SheetChip);
   await waitFor(chips);
@@ -323,18 +322,15 @@ void transactionFlows() {
       await waitFor(find.byType(EditTransactionScreen));
       await settle(1500);
       step('change amount to 42');
-      final keyFinder = (String k) => find.descendant(
-          of: find.byType(EditTransactionScreen),
-          matching: k == '⌫' ? find.byIcon(Icons.backspace_rounded) : find.text(k));
       for (var i = 0; i < 6; i++) {
-        await tap(keyFinder('⌫'), settleMs: 100);
+        await tapKey('keypad-⌫', settleMs: 100);
       }
-      await tap(keyFinder('4'), settleMs: 100);
-      await tap(keyFinder('2'), settleMs: 100);
+      await typeAmount('42');
       step('change category');
-      final cat = await pickCategory(from: find.byIcon(Icons.category_rounded).first);
+      final cat = await pickCategory();
       step('change date (pick the 1st of this month)');
       await tap(find.byIcon(Icons.event_rounded));
+      await tap(find.text(L.pickDateLabel));
       await settle(800);
       final dayOne = find.descendant(of: find.byType(Dialog), matching: find.text('1'));
       if (await waitFor(dayOne, timeout: const Duration(seconds: 5), orNull: true)) {
@@ -342,7 +338,7 @@ void transactionFlows() {
       }
       await tap(find.text('OK'));
       step('update');
-      await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
+      await tap(find.byKey(EntryFormPage.saveKey));
       await expectSoon(find.byType(TransactionsListScreen), 'Update did not return to the list');
       await settle(2500);
       final api = (await apiTransactions(plus)).where((x) => x['description'] == note).toList();
@@ -377,7 +373,7 @@ void transactionFlows() {
       await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), '');
       await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
       check(!hasText(note), 'Note still shown after clearing it in the panel');
-      await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
+      await tap(find.byKey(EntryFormPage.saveKey));
       await waitFor(find.byType(TransactionsListScreen));
       await settle(2000);
       step('verify cleared note');

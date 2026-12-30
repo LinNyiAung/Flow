@@ -91,13 +91,15 @@ class EntrySizes {
   double tileHeight(BuildContext context) =>
       math.max(tile, _Tile.lowIcon + _Tile.lowGap + 2 * _tileLineHeight(context, tileFont) + _Tile.edges);
 
-  double cellHeight(BuildContext context) => math.max(
-      cell, _scaled(context, 11) * (_inMyanmar(context) ? 1.6 : 1.36) + _scaled(context, 14) * 1.43 + 6);
+  double cellHeight(BuildContext context) =>
+      math.max(cell, _cellLabelHeight(context) + _scaled(context, 14) * 1.43 + 6);
 
   double dockHeight(BuildContext context, double width, EntryNotice? notice) =>
       dock.vertical + (notice == null ? 0 : notice.height(context, width - dock.horizontal) + dockGap) +
       keypad + dockGap + save;
 }
+
+double _cellLabelHeight(BuildContext context) => _scaled(context, 11) * (_inMyanmar(context) ? 1.6 : 1.36);
 
 double _tileLine(BuildContext context) => _inMyanmar(context) ? 1.5 : 1.25;
 
@@ -254,7 +256,7 @@ class EntryFormPage extends StatelessWidget {
           final width = constraints.maxWidth - insets.horizontal;
           final (sizes, rows, fits) = _locked ? (EntrySizes.full, 0, true) : _sizesFor(context, width, height);
           final (body, dock) =
-              _locked ? (_lockedBody(context, sizes), null) : _body(context, width, height, sizes, rows, fits, taps);
+              _locked ? (_lockedBody(context, sizes, width), null) : _body(context, width, height, sizes, rows, fits, taps);
           final page = Scaffold(
             appBar: AppBar(
               toolbarHeight: sizes.bar,
@@ -293,12 +295,47 @@ class EntryFormPage extends StatelessWidget {
 
   double _chipHeight(BuildContext context) => bookChip == null ? 0 : 8 + math.max(44, _scaled(context, 13) * 1.6 + 12);
 
-  List<List<Widget>> _lines(BuildContext context) => _hasLargeText(context)
-      ? [
-          for (final line in details)
-            for (final cell in line) [cell],
-        ]
-      : details;
+  double _cardWidth(double width) => width - 32;
+
+  /// The lines of the details card on a page of [width], and their heights. A
+  /// cell that shows its whole value ([EntryCell.wraps]) takes a line of its
+  /// own where it has no room in half of one; the others close up.
+  List<(List<Widget>, double)> _lines(BuildContext context, EntrySizes sizes, double width) {
+    final half = _cardWidth(width) / 2;
+    final large = _hasLargeText(context);
+    bool alone(Widget cell) => large || cell is EntryCell && cell.wraps && !cell._fitsIn(context, half);
+    var lines = details;
+    if (details.any((line) => line.length > 1 && line.any(alone))) {
+      lines = [];
+      List<Widget>? open;
+      for (final line in details) {
+        for (final cell in line) {
+          if (alone(cell)) {
+            lines.add([cell]);
+          } else if (open != null) {
+            open.add(cell);
+            open = null;
+          } else {
+            final started = [cell];
+            lines.add(started);
+            if (line.length > 1) open = started;
+          }
+        }
+      }
+    }
+    final least = sizes.cellHeight(context);
+    return [
+      for (final line in lines)
+        (
+          line,
+          [
+            least,
+            for (final cell in line)
+              if (cell is EntryCell && cell.wraps) cell._height(context, _cardWidth(width) / line.length),
+          ].reduce(math.max),
+        ),
+    ];
+  }
 
   /// What the amount needs at least. A message under it takes from its height,
   /// unless large text makes that one tall ([_messageExtra]).
@@ -315,11 +352,11 @@ class EntryFormPage extends StatelessWidget {
 
   double _topHeight(BuildContext context, EntrySizes sizes) => sizes.toggle + sizes.toggleGap + _chipHeight(context);
 
-  double _middleHeight(BuildContext context, EntrySizes sizes, int rows) =>
+  double _middleHeight(BuildContext context, EntrySizes sizes, int rows, double width) =>
       sizes.labelHeight(context) +
       _tilesHeight(context, sizes, rows) +
       2 * sizes.cardGap +
-      _lines(context).length * sizes.cellHeight(context);
+      _lines(context, sizes, width).fold(0, (sum, line) => sum + line.$2);
 
   (EntrySizes, int, bool) _sizesFor(BuildContext context, double width, double height) {
     // Large text: two beside each other, so always two rows of them.
@@ -330,7 +367,7 @@ class EntryFormPage extends StatelessWidget {
         final needed = sizes.bar +
             _topHeight(context, sizes) +
             _amountHeight(context, sizes) +
-            _middleHeight(context, sizes, rows) +
+            _middleHeight(context, sizes, rows, width) +
             sizes.dockHeight(context, width, notice);
         if (needed <= height) return (sizes, rows, true);
       }
@@ -369,7 +406,7 @@ class EntryFormPage extends StatelessWidget {
       ),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: 16, vertical: sizes.cardGap),
-        child: _card(context, sizes),
+        child: _card(context, sizes, width),
       ),
     ];
     EntryDock dock({ScrolledNotice? scrolled}) => EntryDock(
@@ -461,14 +498,14 @@ class EntryFormPage extends StatelessWidget {
     return (body, dockStays ? dock() : null);
   }
 
-  Widget _lockedBody(BuildContext context, EntrySizes sizes) => SafeArea(
+  Widget _lockedBody(BuildContext context, EntrySizes sizes, double width) => SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             SizedBox(height: math.max(120, _amountHeight(context, sizes) + 24), child: _amount(context, sizes)),
             Padding(
               padding: EdgeInsets.symmetric(horizontal: 16, vertical: sizes.cardGap),
-              child: _card(context, sizes),
+              child: _card(context, sizes, width),
             ),
             if (notice case final shown?)
               Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: _NoticeLine(shown)),
@@ -616,7 +653,7 @@ class EntryFormPage extends StatelessWidget {
     );
   }
 
-  Widget _card(BuildContext context, EntrySizes sizes) {
+  Widget _card(BuildContext context, EntrySizes sizes, double width) {
     final line = BorderSide(color: Theme.of(context).colorScheme.outlineVariant);
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), boxShadow: _cardShadow),
@@ -626,9 +663,9 @@ class EntryFormPage extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
-            for (final (i, cells) in _lines(context).indexed)
+            for (final (i, (cells, height)) in _lines(context, sizes, width).indexed)
               Container(
-                height: sizes.cellHeight(context),
+                height: height,
                 foregroundDecoration: i == 0 ? null : BoxDecoration(border: Border(top: line)),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1029,7 +1066,8 @@ class _TileName {
 }
 
 /// One detail of an entry: what it is, and its value. [onTap] null: it can't
-/// be changed.
+/// be changed. [wraps]: the value takes the lines it needs, as there is nothing
+/// to open where all of it could be read.
 class EntryCell extends StatelessWidget {
   const EntryCell({
     super.key,
@@ -1038,6 +1076,7 @@ class EntryCell extends StatelessWidget {
     required this.value,
     this.valueColor,
     this.trailing,
+    this.wraps = false,
     required this.onTap,
   });
 
@@ -1048,7 +1087,69 @@ class EntryCell extends StatelessWidget {
   /// The usual ink unless given.
   final Color? valueColor;
   final Widget? trailing;
+  final bool wraps;
   final VoidCallback? onTap;
+
+  static const _padding = 12.0;
+  static const _icon = 20.0;
+  static const _iconGap = 10.0;
+
+  static double _room(double width) => width - 2 * _padding - _icon - _iconGap;
+
+  TextStyle _valueStyle(BuildContext context) => Theme.of(context).textTheme.bodyMedium!.copyWith(
+        fontSize: 14,
+        height: 1.43,
+        fontWeight: FontWeight.w600,
+        color: valueColor ?? Theme.of(context).colorScheme.onSurface,
+      );
+
+  TextPainter _painter(BuildContext context, String text, [double room = double.infinity]) => TextPainter(
+        text: TextSpan(text: text, style: _valueStyle(context)),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: room);
+
+  double _widthOf(BuildContext context, String text) {
+    final painter = _painter(context, text);
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  /// [value] with its lines for [room]. The text engine would break Myanmar in
+  /// the middle of a word although there is a blank, so that is done here.
+  String _broken(BuildContext context, double room) {
+    if (!value.codeUnits.any((unit) => unit >= 0x1000 && unit <= 0x109F)) return value;
+    final lines = <String>[];
+    for (final word in value.split(' ')) {
+      final longer = lines.isEmpty ? word : '${lines.last} $word';
+      if (lines.isNotEmpty && _widthOf(context, longer) <= room) {
+        lines.last = longer;
+      } else {
+        lines.add(word);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  (int, double) _linesIn(BuildContext context, double room) {
+    final painter = _painter(context, _broken(context, room), room);
+    final result = (painter.computeLineMetrics().length, painter.height);
+    painter.dispose();
+    return result;
+  }
+
+  /// Whether the value has room in a cell of [width]: two lines at most, and no
+  /// word broken.
+  bool _fitsIn(BuildContext context, double width) {
+    final room = _room(width);
+    return value.split(' ').every((word) => _widthOf(context, word) <= room) && _linesIn(context, room).$1 <= 2;
+  }
+
+  double _height(BuildContext context, double width) {
+    final (lines, height) = _linesIn(context, _room(width));
+    return _cellLabelHeight(context) + height + (lines > 1 ? 14 : 6);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1059,11 +1160,11 @@ class EntryCell extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: _padding),
             child: Row(
               children: [
-                Icon(icon, size: 20, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 10),
+                Icon(icon, size: _icon, color: scheme.onSurfaceVariant),
+                const SizedBox(width: _iconGap),
                 Expanded(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -1081,17 +1182,21 @@ class EntryCell extends StatelessWidget {
                         ),
                       ),
                       if (value.isNotEmpty)
-                        Text(
-                          value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 1.43,
-                            fontWeight: FontWeight.w600,
-                            color: valueColor ?? scheme.onSurface,
+                        if (wraps)
+                          LayoutBuilder(
+                            builder: (context, constraints) => Text(
+                              _broken(context, constraints.maxWidth),
+                              semanticsLabel: value,
+                              style: _valueStyle(context),
+                            ),
+                          )
+                        else
+                          Text(
+                            value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _valueStyle(context),
                           ),
-                        ),
                     ],
                   ),
                 ),

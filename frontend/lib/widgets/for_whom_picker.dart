@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
-import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_sheet.dart';
@@ -79,53 +78,6 @@ class ForWhomCell extends StatelessWidget {
         final picked = await showForWhomSheet(context, selected: selected);
         if (picked != null) onChanged(picked);
       },
-    );
-  }
-}
-
-/// The "For whom" row of a form's details card: the label and who it is
-/// for now ("Whole family", or the names). Tapping it opens the picker.
-class ForWhomRow extends StatelessWidget {
-  const ForWhomRow({super.key = ForWhomPicker.rowKey, required this.selected, required this.onChanged});
-
-  final List<String> selected;
-  final ValueChanged<List<String>> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final family = Provider.of<FamilyProvider?>(context);
-    return InkWell(
-      onTap: () async {
-        final picked = await showForWhomSheet(context, selected: selected);
-        if (picked != null) onChanged(picked);
-      },
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Icon(Icons.groups_rounded, color: scheme.onSurface),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l.forWhomLabel, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 2),
-                  Text(
-                    forWhomSummary(l, selected, family),
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-          ],
-        ),
-      ),
     );
   }
 }

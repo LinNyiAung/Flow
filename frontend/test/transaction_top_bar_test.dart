@@ -14,7 +14,6 @@ import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
-import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -208,7 +207,7 @@ void main() {
   final en = AppLocalizations(const Locale('en'));
 
   group('Edit transaction', () {
-    testWidgets('Save is in the top bar; no Update/Cancel buttons below', (tester) async {
+    testWidgets('delete is in the top bar, Save under the keypad; no Cancel button', (tester) async {
       final transactions = _FakeTransactions();
       Object? result;
       await _pump(
@@ -220,11 +219,11 @@ void main() {
         onResult: (r) => result = r,
       );
 
-      expect(find.text(en.updateTransactionButton), findsNothing);
       expect(find.text(en.dialogCancel), findsNothing);
       expect(_inBar(find.byIcon(Icons.delete_outline_rounded)), findsOneWidget);
-      final save = _inBar(find.text(en.save));
-      expect(save, findsOneWidget);
+      final save = find.byKey(EntryFormPage.saveKey);
+      expect(save.hitTestable(), findsOneWidget);
+      expect(_inBar(save), findsNothing);
 
       await tester.tap(save);
       await tester.pumpAndSettle();
@@ -259,7 +258,7 @@ void main() {
         transactions: transactions,
       );
       expect(find.text('42,153.7'), findsWidgets);
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(transactions.updates, [-1]);
     });
@@ -274,7 +273,7 @@ void main() {
         transactions: transactions,
       );
       expect(find.text('0.4'), findsWidgets);
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(transactions.updates, [-1]);
     });
@@ -304,7 +303,7 @@ void main() {
       await tester.pump();
       expect(find.text('42,153'), findsWidgets);
       expect(find.text('42,153.'), findsNothing);
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(transactions.updates, [42153]);
     });
@@ -324,12 +323,12 @@ void main() {
       await tester.ensureVisible(find.text('7'));
       await tester.tap(find.text('7'));
       await tester.pump();
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
       expect(transactions.updates, [12.57]);
     });
 
-    testWidgets('a rejected save says so in a snackbar, not only in the box at the bottom', (tester) async {
+    testWidgets('a rejected save says so above the keypad, and offers to try again', (tester) async {
       Object? result = 'not popped';
       await _pump(
         tester,
@@ -340,19 +339,20 @@ void main() {
         onResult: (r) => result = r,
       );
 
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      final snack = find.descendant(of: find.byType(SnackBar), matching: find.text(_RejectingTransactions.message));
-      expect(snack, findsOneWidget);
       // On screen, where the user is looking.
-      final r = tester.getRect(snack);
-      expect(r.top, greaterThanOrEqualTo(0));
-      expect(r.bottom, lessThanOrEqualTo(600));
+      final says = find.text(_RejectingTransactions.message);
+      expect(says.hitTestable(), findsOneWidget);
+      expect(tester.getRect(says).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byKey(const ValueKey('keypad-1'))).top));
+      expect(find.text(en.tryAgain).hitTestable(), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
       // Still on the edit screen; Save works again.
       expect(result, 'not popped');
-      expect(_inBar(find.text(en.save)), findsOneWidget);
+      expect(find.byKey(EntryFormPage.saveKey).hitTestable(), findsOneWidget);
     });
 
     testWidgets('while saving, delete is disabled and Save does not send twice', (tester) async {
@@ -368,7 +368,7 @@ void main() {
           of: _inBar(find.byIcon(Icons.delete_outline_rounded)), matching: find.byType(IconButton));
       expect(tester.widget<IconButton>(delete).onPressed, isNotNull);
 
-      await tester.tap(_inBar(find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pump();
       expect(transactions.calls, 1);
       expect(tester.widget<IconButton>(delete).onPressed, isNull);
@@ -376,10 +376,10 @@ void main() {
       // Tapping delete does nothing: no delete sheet.
       await tester.tap(delete, warnIfMissed: false);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byIcon(Icons.delete_rounded), findsNothing);
+      expect(find.text(en.deleteConfirmMessage), findsNothing);
 
       // Nor does tapping Save again.
-      await tester.tap(_inBar(find.byType(AppBarSaveButton)), warnIfMissed: false);
+      await tester.tap(find.byKey(EntryFormPage.saveKey), warnIfMissed: false);
       await tester.pump();
       expect(transactions.calls, 1);
 
@@ -387,7 +387,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Myanmar 360: title, delete and Save fit the bar', (tester) async {
+    testWidgets('Myanmar 360: title and delete fit the bar, Save the page', (tester) async {
       await _pump(
         tester,
         (_) => EditTransactionScreen(transaction: _lunch()),
@@ -395,7 +395,7 @@ void main() {
         size: const Size(360, 780),
       );
       _expectBarFits(tester, my.editTransactionTitle, _inBar(find.byIcon(Icons.delete_outline_rounded)), 360);
-      final save = tester.getRect(_inBar(find.text(my.save)));
+      final save = tester.getRect(find.byKey(EntryFormPage.saveKey));
       expect(save.right, lessThanOrEqualTo(360));
     });
   });
