@@ -74,6 +74,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:http/http.dart' as http;
@@ -265,7 +266,6 @@ final Map<String, Widget Function()> screens = {
           onCorrect: (_) => null,
           onRemove: (_) {},
         ),
-        bottomNavigationBar: AddedEntriesBar(count: 2, total: '-Ks2,400', marked: true, onAdd: () {}, onOpen: () {}),
       ),
   'split': () => const SplitEntryScreen(
         transactionId: 't1',
@@ -439,7 +439,7 @@ void main() {
       });
     }
 
-    testWidgets('the side menu, and the category picker\'s second step ($lang)', (tester) async {
+    testWidgets('the side menu, and the panels of a new entry ($lang)', (tester) async {
       final l = AppLocalizations(Locale(lang));
       final handle = tester.ensureSemantics();
       Future<void> settle() async {
@@ -456,11 +456,20 @@ void main() {
 
       await pumpScreen(tester, const AddTransactionScreen(categoriesLoader: _categories), lang);
       expect(find.bySemanticsLabel(l.deleteLastDigit), findsOneWidget);
-      expect(find.byTooltip(l.convertCurrency), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.category_rounded).first);
-      await settle();
-      expect(find.text(l.searchCategories), findsOneWidget);
-      expect(_unnamed(tester), isEmpty);
+      for (final opens in [
+        find.byKey(EntryFormPage.moreKey),
+        find.byKey(EntryFormPage.currencyKey),
+        find.text(l.dateLabel),
+        find.text(l.repeatLabel),
+        find.text(l.noteLabel),
+      ]) {
+        await tester.tap(opens);
+        await settle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(_unnamed(tester), isEmpty, reason: '$opens');
+        await tester.binding.handlePopRoute();
+        await settle();
+      }
       handle.dispose();
     });
 

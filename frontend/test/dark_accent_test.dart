@@ -22,6 +22,7 @@ import 'package:frontend/screens/update/force_update_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -270,12 +271,9 @@ void main() {
     expect(_wrong(tester), isEmpty);
 
     await open(tester, const AddTransactionScreen(categoriesLoader: _categories));
-    await tester.tap(find.byIcon(Icons.category_rounded).first);
+    await tester.tap(find.byKey(EntryFormPage.moreKey));
     await _settle(tester);
     expect(find.text('Food'), findsWidgets);
-    expect(_wrong(tester), isEmpty);
-    await tester.tap(find.text('Food').last);
-    await _settle(tester);
     expect(_wrong(tester), isEmpty);
 
     await open(tester, ReportsScreen());

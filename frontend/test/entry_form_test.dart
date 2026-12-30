@@ -262,6 +262,85 @@ void main() {
       expect(_tiles(tester), 7);
     });
 
+    testWidgets('a long message on a small phone: the amount, the keypad and Save stay', (tester) async {
+      await _pump(
+        tester,
+        _Form(
+          family: true,
+          start: '4500',
+          notice: EntryNotice(
+            kind: EntryNoticeKind.error,
+            icon: Icons.error_outline_rounded,
+            text: 'The server could not be reached, and this is quite a long message about it.',
+            actionLabel: 'Try Again',
+          ),
+        ),
+        size: const Size(360, 640),
+      );
+      await tester.pump();
+      for (final what in [
+        find.byKey(const ValueKey('amount-display')),
+        find.text('Try Again'),
+        find.byKey(const ValueKey('keypad-1')),
+        find.byKey(EntryFormPage.saveKey),
+      ]) {
+        expect(what.hitTestable(), findsOneWidget);
+      }
+      await tester.drag(find.byKey(const ValueKey('category-tile-g')), const Offset(0, -400));
+      await tester.pump();
+      expect(find.text('Note').hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('amount-display')).hitTestable(), findsOneWidget);
+    });
+
+    for (final size in const [Size(320, 568), Size(360, 640), Size(390, 844), Size(800, 360)]) {
+      for (final language in ['en', 'my']) {
+        testWidgets('a save without an answer: the message and Try Again are in sight, $size $language', (tester) async {
+          final l = AppLocalizations(Locale(language));
+          for (final scale in [1.0, 1.3, 2.0]) {
+            for (final family in [false, true]) {
+              final where = '$size x$scale $language, family: $family';
+              var tries = 0;
+              await _pump(
+                tester,
+                _Form(
+                  family: family,
+                  start: '4500',
+                  notice: EntryNotice(
+                    kind: EntryNoticeKind.error,
+                    icon: Icons.error_outline_rounded,
+                    text: l.saveMaybeStored,
+                    actionLabel: l.tryAgain,
+                    onAction: () => tries++,
+                  ),
+                ),
+                size: size,
+                scale: scale,
+                language: language,
+              );
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull, reason: where);
+              // Its beginning; it may be longer than the page in the wide font
+              // of the tests, and scrolls inside its box then.
+              final message = tester.getRect(find.text(l.saveMaybeStored));
+              expect(message.top, greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom), reason: where);
+              await tester.tapAt(message.topLeft + const Offset(4, 4));
+              expect(find.text(l.tryAgain).hitTestable(), findsOneWidget, reason: where);
+              expect(find.byKey(const ValueKey('amount-display')).hitTestable(), findsOneWidget, reason: where);
+              await tester.tap(find.text(l.tryAgain));
+              expect(tries, 1, reason: where);
+              // And while the amount is typed.
+              final key = find.byKey(const ValueKey('keypad-5'));
+              await tester.ensureVisible(key);
+              await tester.pumpAndSettle();
+              await tester.tap(key);
+              await tester.pumpAndSettle();
+              expect(find.text('45,005').hitTestable(), findsOneWidget, reason: where);
+            }
+          }
+        });
+      }
+    }
+
     testWidgets('fits everywhere: small, wide and low, large text, Myanmar, with every line', (tester) async {
       for (final size in const [Size(320, 568), Size(360, 640), Size(390, 844), Size(440, 1000), Size(800, 360)]) {
         for (final scale in [1.0, 1.3, 2.0]) {

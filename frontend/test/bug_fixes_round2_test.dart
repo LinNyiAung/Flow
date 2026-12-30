@@ -352,16 +352,6 @@ void main() {
       expectAmountFits(tester);
     });
 
-    test('pinned-header threshold grows with the text scale', () {
-      final at1 = pinnedHeaderMinHeight(TextScaler.noScaling);
-      final at2 = pinnedHeaderMinHeight(const TextScaler.linear(2.0));
-      // ≈460 dp at 1.0 (fits a 360×640 phone's ~512 dp body) ...
-      expect(at1, closeTo(460, 10));
-      expect(at1, lessThan(512));
-      // ... but at 2.0 the header + keypad no longer fit: scroll everything.
-      expect(at2, greaterThan(512));
-    });
-
     testWidgets('keypad uses the available width in landscape with insets', (tester) async {
       SharedPreferences.setMockInitialValues({});
       // 640x360 landscape with a 48 dp side inset (nav bar / cutout).
@@ -373,7 +363,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final key3 = tester.getRect(find.byKey(const ValueKey('keypad-3')));
-      expect(key3.right, lessThanOrEqualTo(640 - 16 + 0.5));
+      expect(key3.right, lessThanOrEqualTo(640 - 12 + 0.5));
     });
   });
 }

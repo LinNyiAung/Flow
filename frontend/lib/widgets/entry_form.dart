@@ -9,6 +9,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
+import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/usual_categories.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/category_sheet.dart';
@@ -242,8 +243,9 @@ class EntryFormPage extends StatelessWidget {
           final height = constraints.maxHeight - insets.vertical;
           final width = constraints.maxWidth - insets.horizontal;
           final (sizes, rows, fits) = _locked ? (EntrySizes.full, 0, true) : _sizesFor(context, width, height);
-          final body = _locked ? _lockedBody(context, sizes) : _body(context, width, height, sizes, rows, fits);
-          return Scaffold(
+          final (body, dock) =
+              _locked ? (_lockedBody(context, sizes), null) : _body(context, width, height, sizes, rows, fits);
+          final page = Scaffold(
             appBar: AppBar(
               toolbarHeight: sizes.bar,
               leading: leading,
@@ -259,14 +261,17 @@ class EntryFormPage extends StatelessWidget {
             // The note and the conversion have their own panels, which handle
             // the keyboard; this page stays as it is under them.
             resizeToAvoidBottomInset: false,
-            body: _locked
-                ? body
-                : AmountKeyboard(
-                    decimals: currency.decimals,
-                    onKey: saving ? null : onKey,
-                    onEnter: saving ? null : onSave,
-                    child: body,
-                  ),
+            body: body,
+            // Here and not under the body, so that a message at the bottom of
+            // the page comes above it and does not cover Save.
+            bottomNavigationBar: dock == null ? null : SafeArea(top: false, bottom: false, child: dock),
+          );
+          if (_locked) return page;
+          return AmountKeyboard(
+            decimals: currency.decimals,
+            onKey: saving ? null : onKey,
+            onEnter: saving ? null : onSave,
+            child: page,
           );
         },
       );
@@ -318,7 +323,8 @@ class EntryFormPage extends StatelessWidget {
     return (EntrySizes.small, large ? 2 : 1, false);
   }
 
-  Widget _body(BuildContext context, double width, double height, EntrySizes sizes, int rows, bool fits) {
+  /// The page, and the panel at the bottom unless that scrolls with it.
+  (Widget, Widget?) _body(BuildContext context, double width, double height, EntrySizes sizes, int rows, bool fits) {
     final top = [
       Padding(
         padding: EdgeInsets.fromLTRB(16, 0, 16, sizes.toggleGap),
@@ -342,33 +348,35 @@ class EntryFormPage extends StatelessWidget {
         child: _card(context, sizes),
       ),
     ];
-    final dock = EntryDock(
-      sizes: sizes,
-      notice: notice,
-      decimals: currency.decimals,
-      onKey: onKey!,
-      side: side,
-      saveLabel: saveLabel,
-      saveReady: saveReady,
-      saving: saving,
-      onSave: onSave!,
-    );
+    EntryDock dock({ScrolledNotice? scrolled}) => EntryDock(
+          sizes: sizes,
+          notice: notice,
+          scrolled: scrolled,
+          decimals: currency.decimals,
+          onKey: onKey!,
+          side: side,
+          saveLabel: saveLabel,
+          saveReady: saveReady,
+          saving: saving,
+          onSave: onSave!,
+        );
 
     if (fits) {
-      return SafeArea(
+      final body = SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [...top, Expanded(child: amount), ...middle, dock],
+          children: [...top, Expanded(child: amount), ...middle],
         ),
       );
+      return (body, dock());
     }
     final amountHeight = _amountHeight(context, sizes);
     final left = height - sizes.bar - _topHeight(context, sizes) - amountHeight -
         sizes.dockHeight(context, width, notice);
     // Enough to see that there is more, and to reach it.
     if (left >= sizes.tileHeight(context) + 24) {
-      return SafeArea(
+      final body = SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -380,32 +388,52 @@ class EntryFormPage extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: middle),
               ),
             ),
-            dock,
           ],
         ),
       );
+      return (body, dock());
     }
-    // Landscape, or very large text: everything scrolls. The amount stays in
+    // A long message above the keypad: the type and the chip scroll too. In
+    // landscape, or with very large text, everything does. The amount stays in
     // sight when the keypad fits under it.
-    final staysInSight = height - sizes.bar >= amountHeight + sizes.keypad + 36;
-    final shownAmount = SizedBox(height: amountHeight, child: amount);
-    return SafeArea(
+    final dockStays = left + _topHeight(context, sizes) >= sizes.tileHeight(context);
+    final amountStays = dockStays || height - sizes.bar >= amountHeight + sizes.keypad + 16;
+    final above = amountStays ? amountHeight : 0.0;
+    final shownAmount =
+        SizedBox(height: amountHeight, child: amountStays ? amount : _amount(context, sizes, bringsMessage: true));
+    final body = SafeArea(
       bottom: false,
       child: CustomScrollView(
         slivers: [
-          SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: top)),
-          if (staysInSight)
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...top,
+                // Else the amount, under them, is not all in sight.
+                if (dockStays && left < 0) const _ComesInSight(under: 0, atOnce: true, child: SizedBox.shrink()),
+              ],
+            ),
+          ),
+          if (amountStays)
             PinnedHeaderSliver(
               child: ColoredBox(color: Theme.of(context).scaffoldBackgroundColor, child: shownAmount),
             )
           else
             SliverToBoxAdapter(child: shownAmount),
           SliverToBoxAdapter(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...middle, dock]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...middle,
+                if (!dockStays) dock(scrolled: (under: above, maxHeight: height - sizes.bar - above - 16)),
+              ],
+            ),
           ),
         ],
       ),
     );
+    return (body, dockStays ? dock() : null);
   }
 
   Widget _lockedBody(BuildContext context, EntrySizes sizes) => SafeArea(
@@ -428,7 +456,8 @@ class EntryFormPage extends StatelessWidget {
   /// Its text grows a little only: it is large already.
   TextScaler _amountScaler(BuildContext context) => MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
 
-  Widget _amount(BuildContext context, EntrySizes sizes) {
+  /// [bringsMessage]: a message under it scrolls into sight.
+  Widget _amount(BuildContext context, EntrySizes sizes, {bool bringsMessage = false}) {
     final scheme = Theme.of(context).colorScheme;
     final shown = shownAmount(amountText);
     final size = shown.length > 12
@@ -476,7 +505,7 @@ class EntryFormPage extends StatelessWidget {
           if (message != null)
             SizedBox(
               height: _messageHeight(context),
-              child: _Message(message),
+              child: bringsMessage ? _ComesInSight(child: _Message(message)) : _Message(message),
             ),
         ],
       ),
@@ -588,6 +617,52 @@ class EntryFormPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Scrolls to [child] when it appears: Save may be tapped far from it.
+class _ComesInSight extends StatefulWidget {
+  const _ComesInSight({super.key, this.under, this.atOnce = false, required this.child});
+
+  /// How far below the top it is brought; null: to the middle.
+  final double? under;
+  final bool atOnce;
+  final Widget child;
+
+  @override
+  State<_ComesInSight> createState() => _ComesInSightState();
+}
+
+class _ComesInSightState extends State<_ComesInSight> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      var alignment = 0.5;
+      if (widget.under case final under?) {
+        final room = Scrollable.of(context).position.viewportDimension - context.size!.height;
+        alignment = room > 0 ? (under / room).clamp(0, 1) : 0;
+      }
+      Scrollable.ensureVisible(
+        context,
+        alignment: alignment,
+        duration: Duration(milliseconds: widget.atOnce ? 0 : 300),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// The day of an entry in its cell: "Today", "Yesterday", or the date.
+String entryDayText(BuildContext context, DateTime date) {
+  final now = DateTime.now();
+  if (DateUtils.isSameDay(date, now)) return AppLocalizations.of(context).todayLabel;
+  if (DateUtils.isSameDay(date, DateTime(now.year, now.month, now.day - 1))) {
+    return AppLocalizations.of(context).yesterdayLabel;
+  }
+  return AppDates.full(context, date);
 }
 
 /// What is missing, in red.
@@ -949,25 +1024,47 @@ class EntryNotice {
   static double _sideWidth(BuildContext context, String text, double width) =>
       math.min(_measure(context, text, double.infinity, bold: true).width.ceilToDouble() + 1, width / 2);
 
-  /// The width of [text] in a line of [width].
-  double _textWidth(BuildContext context, double width) {
+  /// The width of [text] in a line of [width]; [stacked]: with the button
+  /// under it.
+  double _textWidth(BuildContext context, double width, {required bool stacked}) {
     var left = width - _padding.horizontal;
     if (icon != null) left -= 20 + 10;
     if (value case final shown?) left -= 8 + _sideWidth(context, shown, width);
+    if (stacked) return left;
     if (onTap != null) left -= 8 + 20;
     if (actionLabel case final shown?) left -= 8 + _sideWidth(context, shown, width);
     return left;
   }
 
+  double _textHeight(BuildContext context, double width, {required bool stacked}) =>
+      _measure(context, text, _textWidth(context, width, stacked: stacked).floorToDouble()).height.ceilToDouble();
+
+  static double _buttonHeight(BuildContext context) => math.max(44, _scaled(context, 14) * 1.43 + 8);
+
+  /// How high it is in a line of [width], and whether the button is under the
+  /// text: where a long one takes less height that way.
+  (double, bool) _layout(BuildContext context, double width) {
+    final beside = math.max(44.0, _textHeight(context, width, stacked: false) + _padding.vertical);
+    if (actionLabel == null) return (beside, false);
+    final under = _padding.top + _textHeight(context, width, stacked: true) + _buttonHeight(context);
+    return under < beside ? (under, true) : (beside, false);
+  }
+
   /// How high it is in a line of [width]: 44 at least, more for a long text.
-  double height(BuildContext context, double width) => math.max(
-      44, _measure(context, text, _textWidth(context, width).floorToDouble()).height.ceilToDouble() + _padding.vertical);
+  double height(BuildContext context, double width) => _layout(context, width).$1;
 }
 
+/// Where a line scrolls with the page: how far below the top a failed save is
+/// brought, and how high it may be to be seen as a whole.
+typedef ScrolledNotice = ({double under, double maxHeight});
+
 class _NoticeLine extends StatelessWidget {
-  const _NoticeLine(this.notice);
+  const _NoticeLine(this.notice, {this.maxHeight = double.infinity});
 
   final EntryNotice notice;
+
+  /// A longer text scrolls inside it.
+  final double maxHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -988,11 +1085,43 @@ class _NoticeLine extends StatelessWidget {
                 child: Text(text, maxLines: 1, style: bold),
               ),
             );
+        final (height, stacked) = notice._layout(context, constraints.maxWidth);
+        final text = Text(notice.text, style: EntryNotice._style(context).copyWith(color: ink));
+        final line = [
+          const SizedBox(width: 14),
+          if (notice.icon case final icon?) ...[
+            Icon(icon, size: 20, color: ink),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: height > maxHeight ? SingleChildScrollView(child: text) : text,
+            ),
+          ),
+          if (notice.value case final value?) ...[const SizedBox(width: 8), side(value)],
+        ];
+        final end = [
+          if (notice.onTap != null) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right_rounded, size: 20, color: ink),
+          ],
+          if (notice.actionLabel case final label?)
+            Semantics(
+              button: true,
+              child: InkWell(
+                onTap: notice.onAction,
+                child: Padding(padding: const EdgeInsets.only(left: 8, right: 14), child: side(label)),
+              ),
+            )
+          else
+            const SizedBox(width: 14),
+        ];
         return SizedBox(
-          height: notice.height(context, constraints.maxWidth),
+          height: math.min(height, maxHeight),
           child: Semantics(
             container: true,
-            liveRegion: notice.kind != EntryNoticeKind.info,
+            liveRegion: true,
             button: notice.onTap != null,
             child: Material(
               key: notice.key,
@@ -1001,37 +1130,23 @@ class _NoticeLine extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: notice.onTap,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(width: 14),
-                    if (notice.icon case final icon?) ...[
-                      Icon(icon, size: 20, color: ink),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(notice.text, style: EntryNotice._style(context).copyWith(color: ink)),
-                      ),
-                    ),
-                    if (notice.value case final value?) ...[const SizedBox(width: 8), side(value)],
-                    if (notice.onTap != null) ...[
-                      const SizedBox(width: 8),
-                      Icon(Icons.chevron_right_rounded, size: 20, color: ink),
-                    ],
-                    if (notice.actionLabel case final label?)
-                      Semantics(
-                        button: true,
-                        child: InkWell(
-                          onTap: notice.onAction,
-                          child: Padding(padding: const EdgeInsets.only(left: 8, right: 14), child: side(label)),
-                        ),
+                child: stacked
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(height: EntryNotice._padding.top),
+                          Expanded(child: Row(children: [...line, const SizedBox(width: 14)])),
+                          SizedBox(
+                            height: EntryNotice._buttonHeight(context),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: end,
+                            ),
+                          ),
+                        ],
                       )
-                    else
-                      const SizedBox(width: 14),
-                  ],
-                ),
+                    : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...line, ...end]),
               ),
             ),
           ),
@@ -1058,6 +1173,7 @@ class EntryDock extends StatelessWidget {
     super.key,
     this.sizes = EntrySizes.full,
     this.notice,
+    this.scrolled,
     this.above,
     required this.decimals,
     required this.onKey,
@@ -1070,6 +1186,10 @@ class EntryDock extends StatelessWidget {
 
   final EntrySizes sizes;
   final EntryNotice? notice;
+
+  /// Set where this scrolls with the page: a failed save is then brought into
+  /// sight.
+  final ScrolledNotice? scrolled;
 
   /// Another control above the keypad, with its own height.
   final Widget? above;
@@ -1095,7 +1215,17 @@ class EntryDock extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (notice case final shown?) ...[_NoticeLine(shown), SizedBox(height: sizes.dockGap)],
+            if (notice case final shown?) ...[
+              switch (scrolled) {
+                (:final under, :final maxHeight) when shown.kind == EntryNoticeKind.error => _ComesInSight(
+                    key: ValueKey(shown.text),
+                    under: under,
+                    child: _NoticeLine(shown, maxHeight: maxHeight),
+                  ),
+                _ => _NoticeLine(shown),
+              },
+              SizedBox(height: sizes.dockGap),
+            ],
             if (above case final shown?) ...[shown, SizedBox(height: sizes.dockGap)],
             AmountKeypad(decimals: decimals, onKey: onKey, keyHeight: sizes.key, gap: sizes.keyGap),
             SizedBox(height: sizes.dockGap),
@@ -1284,6 +1414,17 @@ class AmountKeyboard extends StatefulWidget {
 
 class _AmountKeyboardState extends State<AmountKeyboard> {
   final _focus = FocusNode(debugLabel: 'amount keyboard', skipTraversal: true);
+
+  @override
+  void didUpdateWidget(AmountKeyboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The form lets go of the focus while it is saved, and gets it back when
+    // that failed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      if (FocusScope.of(context, createDependency: false).focusedChild == null) _focus.requestFocus();
+    });
+  }
 
   @override
   void dispose() {

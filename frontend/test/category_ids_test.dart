@@ -24,6 +24,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_groups.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -392,11 +393,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The quick chip is the first sub of the main; pick the second in the sheet.
+      // Picked in the full list.
       final l = AppLocalizations(const Locale('en'));
-      await tester.tap(find.text(l.categoryAndSubCategoryFallback));
+      await tester.tap(find.byKey(EntryFormPage.moreKey));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Restaurants'));
+      await tester.tap(find.text('Restaurants').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('5'));
       await tester.pump();
