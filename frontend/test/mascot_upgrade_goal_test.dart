@@ -108,7 +108,7 @@ void main() {
   testWidgets('an achieved goal: trophy_joy in the goal detail header', (tester) async {
     await _pump(tester, GoalDetailScreen(goal: _goal(status: GoalStatus.achieved)));
     expect(_pose(MascotPose.trophyJoy), findsOneWidget);
-    expect(tester.getSize(_pose(MascotPose.trophyJoy)).height, inInclusiveRange(100, 140));
+    expect(tester.getSize(_pose(MascotPose.trophyJoy)).height, 160);
     expect(find.text(en.achieved.toUpperCase()), findsOneWidget);
   });
 

@@ -173,6 +173,14 @@ void _expectAbove(WidgetTester tester, MascotPose pose, String text) {
   expect(tester.getBottomLeft(_pose(pose)).dy, lessThanOrEqualTo(tester.getTopLeft(find.text(text)).dy));
 }
 
+/// On the budget ideas he is 200 px tall, above [title].
+void _expectOnBudgetIdeas(WidgetTester tester, MascotPose pose, String title) {
+  expect(_pose(pose), findsOneWidget);
+  expect(tester.getSize(_pose(pose)).height, 200);
+  expect(find.text(title), findsOneWidget);
+  expect(tester.getBottomLeft(_pose(pose)).dy, lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dy));
+}
+
 AIBudgetSuggestionScreen _suggestion() => AIBudgetSuggestionScreen(
       period: BudgetPeriod.monthly,
       startDate: DateTime(2026, 11, 1),
@@ -185,7 +193,7 @@ void main() {
   group('full-page errors', () {
     testWidgets('budget suggestion, server failure: oops_sad', (tester) async {
       await _pump(tester, _suggestion(), budgets: _NoBudgets(suggestionError: 'Failed to get budget ideas (500)'));
-      _expectAbove(tester, MascotPose.oopsSad, en.failedToGenerateSuggestion);
+      _expectOnBudgetIdeas(tester, MascotPose.oopsSad, en.mascotBudgetFailed);
       expect(find.text(en.tryAgain), findsOneWidget);
       expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
     });
@@ -220,7 +228,7 @@ void main() {
 
     testWidgets('budget suggestion, no connection: offline_sad', (tester) async {
       await _pump(tester, _suggestion(), budgets: _NoBudgets(suggestionError: en.errorNetworkUnreachable));
-      _expectAbove(tester, MascotPose.offlineSad, en.failedToGenerateSuggestion);
+      _expectOnBudgetIdeas(tester, MascotPose.offlineSad, en.mascotOffline);
     });
 
     testWidgets('session restore, server unreachable: offline_sad', (tester) async {
