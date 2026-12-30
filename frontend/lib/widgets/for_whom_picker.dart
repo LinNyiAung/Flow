@@ -115,13 +115,10 @@ Future<List<String>?> showForWhomSheet(BuildContext context, {required List<Stri
         );
       },
     ),
-    footer: (sheetContext) => SizedBox(
-      height: 52,
-      child: FilledButton(
-        key: ForWhomPicker.doneKey,
-        onPressed: () => Navigator.pop(sheetContext, current),
-        child: Text(AppLocalizations.of(sheetContext).doneLabel),
-      ),
+    footer: (sheetContext) => SheetButton(
+      key: ForWhomPicker.doneKey,
+      label: AppLocalizations.of(sheetContext).doneLabel,
+      onPressed: () => Navigator.pop(sheetContext, current),
     ),
   );
 }

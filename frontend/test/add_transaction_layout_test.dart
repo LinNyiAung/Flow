@@ -138,6 +138,14 @@ void main() {
     });
   }
 
+  testWidgets('a very low window: each tap on Add another says what is missing', (tester) async {
+    await openScreen(tester, const AddTransactionScreen(), size: const Size(480, 200));
+    for (var i = 0; i < 2; i++) {
+      await reach(tester, find.byKey(AddTransactionScreen.addKey));
+      expect(find.text(en.validationAmountRequired).hitTestable(), findsOneWidget, reason: 'tap ${i + 1}');
+    }
+  });
+
   testWidgets('a low window: with another entry in the form its tiles are in sight', (tester) async {
     await openScreen(tester, const AddTransactionScreen(), size: wideAndLow);
     final lunch = find.byKey(const ValueKey('category-tile-c-lunch'));

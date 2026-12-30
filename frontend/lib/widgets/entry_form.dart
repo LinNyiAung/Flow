@@ -282,14 +282,16 @@ class EntryFormPage extends StatelessWidget {
           return AmountKeyboard(
             decimals: currency.decimals,
             onKey: saving ? null : onKey,
-            onEnter: saving ? null : () => _save(taps),
+            onEnter: saving ? null : () => _tap(onSave!, taps),
             child: page,
           );
         },
       );
 
-  void _save(ValueNotifier<int> taps) {
-    onSave!();
+  /// Does what a button of the panel does, and counts it: the page may have
+  /// something to say about it that is out of sight.
+  void _tap(VoidCallback action, ValueNotifier<int> taps) {
+    action();
     taps.value++;
   }
 
@@ -415,11 +417,15 @@ class EntryFormPage extends StatelessWidget {
           scrolled: scrolled,
           decimals: currency.decimals,
           onKey: onKey!,
-          side: side,
+          side: switch (side) {
+            EntrySideButton(:final key, :final icon, :final label, :final onTap?) =>
+              EntrySideButton(key: key, icon: icon, label: label, onTap: () => _tap(onTap, taps)),
+            _ => side,
+          },
           saveLabel: saveLabel,
           saveReady: saveReady,
           saving: saving,
-          onSave: () => _save(taps),
+          onSave: () => _tap(onSave!, taps),
         );
 
     if (fits) {
@@ -687,7 +693,7 @@ class EntryFormPage extends StatelessWidget {
   }
 }
 
-/// Counts the taps on Save.
+/// Counts the taps on Save and on the button beside it.
 class _SaveTaps extends StatefulWidget {
   const _SaveTaps({required this.builder});
 

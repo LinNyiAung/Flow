@@ -479,7 +479,7 @@ void main() {
 
     testWidgets('an entry whose category is not in the list saves an amount-only edit unchanged', (tester) async {
       final provider = await openEdit(tester, entry(id: 'sub-hidden', mainId: 'main-hidden'), visibleList);
-      expect(find.text('Old Sub'), findsWidgets); // shown as selected
+      expect(find.bySemanticsLabel('Old Sub'), findsOneWidget); // its tile
 
       await changeAmountAndSave(tester);
 
@@ -496,8 +496,8 @@ void main() {
           visibleList,
           locale: const Locale('my'));
 
-      expect(find.text('ပျောက်သွား'), findsOneWidget);
-      expect(find.text('Gone'), findsNothing);
+      expect(find.bySemanticsLabel('ပျောက်သွား'), findsOneWidget);
+      expect(find.bySemanticsLabel('Gone'), findsNothing);
     });
 
     testWidgets('older server (no ids): the entry\'s names are kept the same way', (tester) async {
@@ -529,7 +529,7 @@ void main() {
         },
       ];
       final provider = await openEdit(tester, entry(id: 'sub-rest', mainId: 'main-food'), list);
-      expect(find.text('Eating out'), findsWidgets);
+      expect(find.bySemanticsLabel('Eating out'), findsOneWidget);
 
       await changeAmountAndSave(tester);
 
