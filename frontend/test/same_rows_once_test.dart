@@ -506,7 +506,7 @@ void main() {
       saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
       await tapSave(tester);
       await _wait(tester);
-      await typeIn(tester, noteOf(1), 'rice');
+      await setNote(tester, 1, 'rice');
       await tapSave(tester);
       expect(keyOf(saves[1]), keyOf(saves[0]));
       expect(said(en.splitAlreadyDone), findsOneWidget);

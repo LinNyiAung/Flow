@@ -55,7 +55,9 @@ Future<void> _closeList(WidgetTester tester) async {
 }
 
 Future<void> _leave(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(en.close).last);
+  // Split has a back arrow, the other forms a cross.
+  final back = find.byTooltip(en.goBack);
+  await tester.tap((back.evaluate().isEmpty ? find.byTooltip(en.close) : back).last);
   await tester.pumpAndSettle();
   if (find.text(en.discard).evaluate().isNotEmpty) {
     await tester.tap(find.text(en.discard));
@@ -195,7 +197,7 @@ void main() {
       expect(_readSince(before), _figures, reason: 'what was stored is read');
       await _readIt(tester, en.splitAlreadyDone);
       expect(textIn(tester, noteOf(0)), 'mine');
-      expect(textIn(tester, amountOf(1)), '4000');
+      expect(textIn(tester, amountOf(1)), 'Ks4,000');
       // Another try is a save of its own.
       saveAnswers.add(() => refusal(422, 'split_total'));
       await tapSave(tester);

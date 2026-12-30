@@ -61,6 +61,11 @@ class AppTheme {
   static Color trackFor(BuildContext context) => _isDark(context) ? darkDivider : track;
   /// A key of the keypad that lies on a card-coloured panel.
   static Color keyFor(BuildContext context) => _isDark(context) ? darkKey : key;
+  /// The colours that the parts of a split entry take in turn on its bar: jade
+  /// tones that are told apart from each other and from [trackFor].
+  static List<Color> partBarsFor(BuildContext context) => _isDark(context) ? darkPartBars : partBars;
+  static const partBars = [jade, Color(0xFF66B79F), Color(0xFF2F8E75), Color(0xFFA2D8C7)];
+  static const darkPartBars = [darkAccent, Color(0xFF3A9C80), Color(0xFFD3F9EC), Color(0xFF55BC9B)];
   /// A card that is not ticked: it sinks back behind the ticked ones. In dark
   /// [trackFor] is brighter than a card and looks like the chosen one.
   static Color offCardFor(BuildContext context) => _isDark(context) ? darkSurface : track;

@@ -22,6 +22,7 @@ import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/entry_form.dart';
@@ -312,35 +313,55 @@ Future<void> openScreen(
   await tester.pumpAndSettle();
 }
 
+/// A part of the Split page: its amount, category, note and the button that
+/// takes it away.
 Finder amountOf(int row) => find.byKey(EntryRowCard.amountKey(row));
 Finder categoryOf(int row) => find.byKey(EntryRowCard.categoryKey(row));
 Finder noteOf(int row) => find.byKey(EntryRowCard.noteKey(row));
 Finder removeOf(int row) => find.byKey(EntryRowCard.removeKey(row));
 
-Future<void> typeIn(WidgetTester tester, Finder field, String text) async {
-  await tester.ensureVisible(field);
-  await tester.enterText(field, text);
+/// Chooses [row] and types [amount] on the keypad in place of what it has.
+/// Grouping commas are not typed.
+Future<void> typeAmountOf(WidgetTester tester, int row, String amount) async {
+  await tapOn(tester, amountOf(row));
+  // Where everything scrolls, a key may be out of sight.
+  Future<void> key(String label) async {
+    final what = find.byKey(ValueKey('keypad-$label'));
+    await tester.ensureVisible(what);
+    await tester.pump();
+    await tester.tap(what);
+    await tester.pump();
+  }
+
+  // As many as an amount can have, and its dot.
+  for (var i = 0; i < 13; i++) {
+    await key(deleteKey);
+  }
+  for (final label in amount.replaceAll(',', '').split('')) {
+    await key(label);
+  }
   await tester.pumpAndSettle();
+}
+
+/// Writes the note of [row] in its panel.
+Future<void> setNote(WidgetTester tester, int row, String note) async {
+  await tapOn(tester, noteOf(row));
+  await tester.enterText(inPanel(find.byType(TextField)), note);
+  await tapOn(tester, inPanel(find.text(en.save)));
 }
 
 /// Picks [sub] under [main] for [row], as they read on the screen.
 Future<void> pick(WidgetTester tester, int row, String main, String sub) async {
-  await tester.ensureVisible(categoryOf(row));
-  await tester.pumpAndSettle();
-  await tester.tap(categoryOf(row));
-  await tester.pumpAndSettle();
-  expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(main)), findsWidgets);
-  await tester.ensureVisible(find.widgetWithText(SheetChip, sub));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(SheetChip, sub));
-  await tester.pumpAndSettle();
+  await tapOn(tester, categoryOf(row));
+  expect(inPanel(find.text(main)), findsWidgets);
+  await tapOn(tester, find.widgetWithText(SheetChip, sub));
 }
 
 /// Fills [row]; null leaves that part as it is.
 Future<void> fill(WidgetTester tester, int row, {String? amount, String? sub, String? note}) async {
-  if (amount != null) await typeIn(tester, amountOf(row), amount);
+  if (amount != null) await typeAmountOf(tester, row, amount);
   if (sub != null) await pick(tester, row, 'Food', sub);
-  if (note != null) await typeIn(tester, noteOf(row), note);
+  if (note != null) await setNote(tester, row, note);
 }
 
 /// Scrolls to [what] and taps it.
@@ -438,16 +459,25 @@ Future<void> waitForQuiet(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Save of the new entry form, or of Split.
+/// Save of the new entry form, of Split, or of a form with it in its title bar.
 final saveButton = find.byWidgetPredicate((w) => w.key == EntryFormPage.saveKey || w is AppBarSaveButton);
 
 Future<void> tapSave(WidgetTester tester) async {
   await tapOn(tester, saveButton);
 }
 
-bool saveIsOn(WidgetTester tester) => tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;
+/// Whether Save is solid (or, in the title bar, on).
+bool saveIsOn(WidgetTester tester) {
+  final inDock = find.byKey(EntryFormPage.saveKey);
+  if (inDock.evaluate().isEmpty) {
+    return tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;
+  }
+  return tester.widget<Material>(inDock).color == Theme.of(tester.element(inDock)).colorScheme.primary;
+}
 
-String textIn(WidgetTester tester, Finder field) => tester.widget<TextField>(field).controller!.text;
+/// What an amount or a note of the Split page reads.
+String textIn(WidgetTester tester, Finder field) =>
+    tester.widget<Text>(find.descendant(of: field, matching: find.byType(Text))).data!;
 
 /// The Myanmar font, so that its texts are as wide and high as on a phone.
 Future<void> loadMyanmarFont() async {
