@@ -41,7 +41,7 @@ Future<void> addNote(String note) async {
   step('add note');
   await tap(find.byIcon(Icons.notes_rounded));
   await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), note);
-  await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
+  await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)));
 }
 
 /// Taps "Save" of the add screen.
@@ -156,7 +156,7 @@ void transactionFlows() {
       final tile = await pickTile();
       check(t.widget<EntryFormPage>(find.byType(EntryFormPage)).chosen != null, 'Tile "$tile" did not pick its category');
       await addNote(note);
-      check(hasText(note), 'Note not shown on the add screen after saving the note dialog');
+      check(hasText(note), 'Note not shown on the add screen after closing the note panel');
       await saveAdd();
       await expectSoon(find.byType(HomeScreen), 'Saving an outflow did not return to Home');
       await expectSoon(find.text(L.transactionAdded), 'No "Transaction added" snackbar after save', timeout: const Duration(seconds: 6));

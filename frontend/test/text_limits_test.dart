@@ -46,7 +46,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'a' * 600);
     await tester.pump();
     expect(find.text('500/500'), findsOneWidget);
-    await tester.tap(find.text(_en.save));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, 'a' * 500);
   });
@@ -65,40 +65,48 @@ void main() {
     final answers = await _openNote(tester, old);
     await tester.enterText(find.byType(TextField), '${'b' * 799}c');
     await tester.pump();
-    await tester.tap(find.text(_en.save));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, '${'b' * 799}c');
   });
 
-  testWidgets('blanks round the note go; closing without Save answers nothing', (tester) async {
-    var answers = await _openNote(tester, '  tea ');
-    await tester.tap(find.text(_en.save));
+  testWidgets('blanks round the note go; one that was not changed answers nothing', (tester) async {
+    var answers = await _openNote(tester, 'tea');
+    await tester.enterText(find.byType(TextField), '  green tea ');
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
-    expect(answers.single, 'tea');
+    expect(answers.single, 'green tea');
     answers = await _openNote(tester, 'tea');
-    await tester.enterText(find.byType(TextField), 'coffee');
-    await tester.tap(find.byTooltip(_en.close));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, isNull);
   });
 
-  testWidgets('a swipe down does not close the panel and lose the text', (tester) async {
-    final answers = await _openNote(tester, '');
-    await tester.enterText(find.byType(TextField), 'typed');
-    await tester.fling(find.text(_en.noteLabel), const Offset(0, 300), 1500);
-    await tester.pumpAndSettle();
-    expect(answers, isEmpty);
-    expect(_typed(tester), 'typed');
+  testWidgets('what was typed is kept however the panel is closed', (tester) async {
+    final ways = <String, Future<void> Function()>{
+      'the close button': () => tester.tap(find.byTooltip(_en.close)),
+      'a tap beside it': () => tester.tapAt(const Offset(20, 20)),
+      'a swipe down': () => tester.fling(find.text(_en.noteLabel), const Offset(0, 300), 1500),
+      'back': () => tester.binding.handlePopRoute(),
+    };
+    for (final MapEntry(key: way, value: close) in ways.entries) {
+      final answers = await _openNote(tester, 'tea');
+      await tester.enterText(find.byType(TextField), 'coffee');
+      await close();
+      await tester.pumpAndSettle();
+      expect(answers, ['coffee'], reason: way);
+      expect(find.byType(TextField), findsNothing, reason: way);
+    }
   });
 
-  testWidgets('the panel is titled Note, with the field and Save above the keyboard', (tester) async {
+  testWidgets('the panel is titled Note, with the field and Done above the keyboard', (tester) async {
     smallPhone(tester, keyboard: 280);
     await _openNote(tester, '');
     expect(find.text(_en.noteLabel), findsOneWidget);
     expect(find.text(_en.addNoteHint), findsOneWidget);
     expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
     expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(568 - 280));
-    await tester.ensureVisible(find.text(_en.save));
+    await tester.ensureVisible(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(FilledButton)).bottom, lessThanOrEqualTo(568 - 280));
     expect(tester.takeException(), isNull);

@@ -4,18 +4,23 @@ import 'package:frontend/utils/text_limits.dart';
 import 'package:frontend/widgets/entry_sheet.dart';
 
 /// Asks for the note of an entry or a repeat, starting from [note]. Answers it
-/// without the blanks round it, or null when the panel is closed without Save.
-Future<String?> showNoteDialog(BuildContext context, String note) => showEntrySheet<String>(
-      context,
-      title: AppLocalizations.of(context).noteLabel,
-      builder: (_) => _NotePanel(note),
-      draggable: false,
-    );
+/// without the blanks round it, however the panel is closed: nothing typed is
+/// lost. Null: it was not changed.
+Future<String?> showNoteDialog(BuildContext context, String note) async {
+  var typed = note;
+  await showEntrySheet<void>(
+    context,
+    title: AppLocalizations.of(context).noteLabel,
+    builder: (_) => _NotePanel(note, onChanged: (text) => typed = text),
+  );
+  return typed == note ? null : typed.trim();
+}
 
 class _NotePanel extends StatefulWidget {
-  const _NotePanel(this.note);
+  const _NotePanel(this.note, {required this.onChanged});
 
   final String note;
+  final ValueChanged<String> onChanged;
 
   @override
   State<_NotePanel> createState() => _NotePanelState();
@@ -38,6 +43,7 @@ class _NotePanelState extends State<_NotePanel> {
       children: [
         TextField(
           controller: _controller,
+          onChanged: widget.onChanged,
           minLines: 1,
           maxLines: 3,
           autofocus: true,
@@ -46,7 +52,7 @@ class _NotePanelState extends State<_NotePanel> {
           decoration: InputDecoration(hintText: l.addNoteHint),
         ),
         const SizedBox(height: 12),
-        SheetButton(label: l.save, onPressed: () => Navigator.pop(context, _controller.text.trim())),
+        const SheetDoneButton(),
       ],
     );
   }

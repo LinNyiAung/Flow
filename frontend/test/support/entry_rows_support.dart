@@ -365,7 +365,7 @@ Future<void> typeAmountOf(WidgetTester tester, int row, String amount) async {
 Future<void> setNote(WidgetTester tester, int row, String note) async {
   await tapOn(tester, noteOf(row));
   await tester.enterText(inPanel(find.byType(TextField)), note);
-  await tapOn(tester, inPanel(find.text(en.save)));
+  await tapOn(tester, inPanel(find.text(en.doneLabel)));
 }
 
 /// Picks [sub] under [main] for [row], as they read on the screen.
@@ -446,7 +446,7 @@ Future<void> chooseAccount(WidgetTester tester, String id) async {
 Future<void> typeNote(WidgetTester tester, String note) async {
   await tapOn(tester, find.byIcon(Icons.notes_rounded));
   await tester.enterText(inPanel(find.byType(TextField)), note);
-  await tapOn(tester, inPanel(find.text(en.save)));
+  await tapOn(tester, inPanel(find.text(en.doneLabel)));
 }
 
 /// Fills the new entry form.
