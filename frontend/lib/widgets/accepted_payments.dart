@@ -44,11 +44,12 @@ class AcceptedPayments extends StatelessWidget {
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurface),
             ),
             SizedBox(height: compact ? 8 : 10),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: compact ? 16 : 24,
+              runSpacing: 8,
+              alignment: centered ? WrapAlignment.center : WrapAlignment.start,
               children: [
-                for (final (i, method) in acceptedPaymentMethods.indexed) ...[
-                  if (i > 0) SizedBox(width: compact ? 16 : 24),
+                for (final method in acceptedPaymentMethods)
                   Column(
                     key: Key('accepted-payment-${method.id}'),
                     mainAxisSize: MainAxisSize.min,
@@ -76,7 +77,6 @@ class AcceptedPayments extends StatelessWidget {
                       ),
                     ],
                   ),
-                ],
               ],
             ),
           ],
