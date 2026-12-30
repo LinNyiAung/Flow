@@ -39,7 +39,7 @@ Future<void> _typeEntry(WidgetTester tester, [String amount = '250']) async {
   for (final d in amount.split('')) {
     await _tap(tester, find.byKey(ValueKey('keypad-$d')));
   }
-  await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
+  await _tap(tester, find.text('Lunch'));
 }
 
 Future<void> _wait(WidgetTester tester) => waitForQuiet(tester);
@@ -405,7 +405,7 @@ void main() {
   for (final (language, text) in [('en', 1.0), ('en', 2.0), ('my', 1.0), ('my', 2.0)]) {
     testWidgets('what is said about it fits: $language, 320 wide, text x$text', (tester) async {
       final l = language == 'my' ? my : en;
-      final (main, sub) = language == 'my' ? ('အစားအသောက်', 'နေ့လယ်စာ') : ('Food', 'Lunch');
+      final sub = language == 'my' ? 'နေ့လယ်စာ' : 'Lunch';
       await openScreen(
         tester,
         const AddTransactionScreen(),
@@ -418,13 +418,13 @@ void main() {
       await chooseAccount(tester, 'a1');
       Future<void> type() async {
         await press(tester, '250');
-        await chooseCategory(tester, sub, main);
+        await chooseCategory(tester, sub);
       }
 
       await type();
       await addToList(tester);
       await type();
-      expect(find.text(l.severalFromWallet('Cash')), findsOneWidget);
+      await expectWhyWallet(tester, l);
       saveAnswers.add(lost);
       await tapSave(tester);
       await _wait(tester);

@@ -38,6 +38,7 @@ import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -284,7 +285,7 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-/// Picks the quick-pick category, types 12 and taps Save.
+/// Picks the category's tile, types 12 and taps Save.
 Future<void> _fillAndSave(WidgetTester tester, AppLocalizations l) async {
   await _tapAndSettle(tester, find.text('Restaurants'));
   for (final key in ['1', '2']) {
@@ -292,7 +293,7 @@ Future<void> _fillAndSave(WidgetTester tester, AppLocalizations l) async {
     await tester.tap(find.byKey(ValueKey('keypad-$key')));
     await tester.pump();
   }
-  await tester.tap(_inBar(find.text(l.save)));
+  await tester.tap(find.byKey(EntryFormPage.saveKey));
   await tester.pumpAndSettle();
 }
 
@@ -521,8 +522,10 @@ void main() {
       expect(chip, findsOneWidget);
       expect(find.descendant(of: chip, matching: find.text(_en.addingToBook('Aung family'))), findsOneWidget);
       expect(_inBar(chip), findsNothing);
-      // Above the type toggle.
-      expect(tester.getRect(chip).bottom, lessThanOrEqualTo(tester.getRect(find.text(_en.outflow)).top));
+      // Between the type toggle and the amount.
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(tester.getRect(find.text(_en.outflow)).bottom));
+      expect(tester.getRect(chip).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byKey(const ValueKey('amount-display'))).top));
     });
 
     testWidgets('not in a family (or no family providers): no chip, no For whom', (tester) async {
@@ -759,15 +762,22 @@ void main() {
 
     Finder inForm(Finder f) => find.descendant(of: find.byType(AddTransactionScreen), matching: f);
 
-    /// In the form: Category → Food & Daily Living → [sub].
+    /// In the form: More → [sub].
     Future<void> pickSubCategory(WidgetTester tester, String sub) async {
-      await _tapSome(tester, inForm(find.byIcon(Icons.unfold_more_rounded)));
-      await _tapSome(tester, find.descendant(of: find.byType(ListTile), matching: find.text('Food & Daily Living')));
-      await _tapSome(tester, find.descendant(of: find.byType(ListTile), matching: find.text(sub)));
+      await _tapSome(tester, inForm(find.byKey(EntryFormPage.moreKey)));
+      await _tapSome(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(sub)));
     }
 
+    /// The date in the form, which says today and yesterday in words.
+    final dateCell = inForm(find.widgetWithText(EntryCell, _en.dateLabel));
+    final day10Text = switch (now.day) {
+      10 => _en.todayLabel,
+      11 => _en.yesterdayLabel,
+      _ => AppDates.fullIn(day10),
+    };
+
     Future<void> saveForm(WidgetTester tester) async {
-      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await _settleSome(tester);
     }
 
@@ -820,13 +830,15 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12.00')),
           findsOneWidget);
       expect(inForm(find.text('Restaurants')), findsWidgets);
-      expect(inForm(find.textContaining(AppDates.fullIn(day10))), findsOneWidget);
+      expect(find.descendant(of: dateCell, matching: find.text(day10Text)), findsOneWidget);
+      expect(inForm(find.text(_en.updateReadEntry)), findsOneWidget);
       expect(inForm(find.text(_en.repeatLabel)), findsNothing, reason: 'a draft has no repeat');
       expect(_inBar(find.byIcon(Icons.mic_rounded)), findsNothing, reason: 'no second AI read from a draft');
       expect(_inBar(find.byIcon(Icons.document_scanner_rounded)), findsNothing);
 
       await pickSubCategory(tester, 'Groceries');
-      await _tapSome(tester, inForm(find.textContaining(AppDates.fullIn(day10))));
+      await _tapSome(tester, dateCell);
+      await _tapSome(tester, find.text(_en.pickDateLabel));
       await _tapSome(tester, find.descendant(of: find.byType(Dialog), matching: find.text('12')).hitTestable());
       await _tapSome(tester, find.text('OK'));
       await saveForm(tester);
@@ -982,10 +994,10 @@ void main() {
 
       await pickSubCategory(tester, 'Groceries');
       await _tapAndSettle(tester, inForm(find.text('Lunch at the noodle shop')));
-      await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)),
+      await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)),
           'Weekly groceries');
-      await _tapAndSettle(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(_en.save)));
-      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
+      await _tapAndSettle(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(_en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
 
       expect(find.byType(AddTransactionScreen), findsNothing);
@@ -1010,7 +1022,7 @@ void main() {
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.rowKey));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.memberKey('m3')));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.doneKey));
-      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
 
       expect(find.text('Ko Ko'), findsOneWidget);
@@ -1426,7 +1438,7 @@ void main() {
           _expectFits(tester, find.byKey(AddTransactionScreen.bookChipKey), 360);
           _expectFits(tester, find.byKey(ForWhomPicker.rowKey), 360);
           _expectFits(tester, _inBar(find.byIcon(Icons.mic_rounded)), 360);
-          _expectFits(tester, _inBar(find.text(l.save)), 360);
+          _expectFits(tester, find.byKey(EntryFormPage.saveKey), 360);
           final title = _inBar(find.byType(AppBarTitle));
           if (title.evaluate().isNotEmpty) {
             expect(tester.getRect(title).right,

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/models/transaction.dart';
-import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 
@@ -60,40 +59,6 @@ class EntryTypeToggle extends StatelessWidget {
                 color: isSelected ? scheme.onSurface : scheme.onSurfaceVariant,
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// One currency to choose in an entry form ("Ks MMK").
-class CurrencyPill extends StatelessWidget {
-  const CurrencyPill({super.key, required this.currency, required this.selected, required this.onTap});
-
-  final Currency currency;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? scheme.primaryContainer : Theme.of(context).cardTheme.color,
-          borderRadius: BorderRadius.circular(8),
-          border: selected ? null : Border.all(color: scheme.outline),
-        ),
-        child: Text(
-          '${currency.symbol} ${currency.displayCode}',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
           ),
         ),
       ),

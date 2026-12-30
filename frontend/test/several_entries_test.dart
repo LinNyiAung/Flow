@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,15 +11,14 @@ import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/added_entries.dart';
-import 'package:frontend/widgets/app_bar_save_button.dart';
-import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:http/http.dart' as http;
 
 import 'support/entry_rows_support.dart';
 
-/// Several entries at once on the new entry form: "Add another entry" keeps
+/// Several entries at once on the new entry form: "Add another" keeps
 /// the one in the form, and Save stores them all together.
 
 const _screen = AddTransactionScreen();
@@ -32,8 +32,8 @@ List<http.Request> get _singles => [
 List<Map<String, dynamic>> _sent([int save = 0]) =>
     [for (final t in bodyOf(saves[save])['transactions'] as List) Map<String, dynamic>.from(t as Map)];
 
-final _add = find.byKey(AddedEntriesBar.addKey);
-final _summary = find.byKey(AddedEntriesBar.openKey);
+final _add = find.byKey(AddTransactionScreen.addKey);
+final _summary = find.byKey(AddTransactionScreen.addedKey);
 Finder _inSummary(String text) => find.descendant(of: _summary, matching: find.text(text));
 
 Finder _entry(int index) => find.byKey(AddedEntriesSheet.entryKey(index));
@@ -44,8 +44,9 @@ Future<void> _addEntry(WidgetTester tester, String amount, {String sub = 'Lunch'
   await addToList(tester);
 }
 
-/// A slot of the form that shows [text].
-Finder _shows(String text) => find.text(text);
+/// Whether the tile of [sub] is the chosen one.
+bool _isChosen(WidgetTester tester, String id) =>
+    tester.getSemantics(find.byKey(ValueKey('category-tile-$id'))).hasFlag(SemanticsFlag.isSelected);
 
 Future<void> _closeSheet(WidgetTester tester) async {
   await tester.tapAt(const Offset(10, 10));
@@ -68,8 +69,8 @@ void main() {
 
       await _addEntry(tester, '1500', note: 'Mohinga');
       expect(amountShown(tester), '0');
-      expect(_shows(en.chooseCategoryFallback), findsOneWidget);
-      expect(_shows('Mohinga'), findsNothing);
+      expect(_isChosen(tester, 'c-lunch'), isFalse);
+      expect(find.text('Mohinga'), findsNothing);
       expect(_inSummary(en.entriesCount(1)), findsOneWidget);
       expect(_inSummary('-Ks1,500'), findsOneWidget);
 
@@ -82,26 +83,23 @@ void main() {
     testWidgets('type, date, currency and account stay for the next one', (tester) async {
       await openScreen(tester, _screen);
       await tapOn(tester, find.text(en.inflow));
-      await tapOn(tester, find.byType(CurrencyPill).at(1));
+      await chooseCurrency(tester, Currency.usd);
       await press(tester, '5');
-      await chooseCategory(tester, 'Salary', 'Work');
-      await tapOn(tester, find.byIcon(Icons.event_rounded));
-      await tapOn(tester, find.text(DateTime.now().day == 12 ? '13' : '12').last);
-      await tapOn(tester, find.text('OK'));
-      final dateRow = find.ancestor(of: find.byIcon(Icons.event_rounded), matching: find.byType(Row)).first;
-      String day() => tester.widget<Text>(find.descendant(of: dateRow, matching: find.byType(Text))).data!;
+      await chooseCategory(tester, 'Salary');
+      await chooseAnotherDay(tester);
+      String day() => tester.widget<EntryCell>(find.widgetWithText(EntryCell, en.dateLabel)).value;
       final picked = day();
-      expect(picked, isNot(contains(en.todayLabel)));
+      expect(picked, isNot(en.todayLabel));
       await addToList(tester);
       expect(tester.widget<EntryTypeToggle>(find.byType(EntryTypeToggle)).selected, TransactionType.inflow);
-      expect(tester.widgetList<CurrencyPill>(find.byType(CurrencyPill)).elementAt(1).selected, isTrue);
+      expect(tester.widget<CurrencyButton>(find.byType(CurrencyButton)).currency, Currency.usd);
       expect(find.textContaining('Dollars'), findsOneWidget);
       expect(day(), picked);
     });
 
     for (final (name, fill, message) in [
       ('nothing', (WidgetTester _) async {}, en.validationAmountRequired),
-      ('no category', (WidgetTester t) => press(t, '5'), en.validationMainCategoryRequired),
+      ('no category', (WidgetTester t) => press(t, '5'), en.chooseCategoryFallback),
       ('no amount', (WidgetTester t) => chooseCategory(t), en.validationAmountRequired),
       (
         'zero',
@@ -118,9 +116,9 @@ void main() {
         await addToList(tester);
         expect(find.text(message), findsOneWidget);
         expect(_summary, findsNothing);
-        await waitForQuiet(tester);
         await tapSave(tester);
         expect(find.text(message), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing, reason: 'it is said in the page');
         expect(requests.where((r) => r.method == 'POST'), isEmpty);
       });
     }
@@ -129,7 +127,7 @@ void main() {
       await openScreen(tester, _screen);
       for (var i = 0; i < 49; i++) {
         await tester.tap(find.byKey(const ValueKey('keypad-1')));
-        await tester.tap(find.widgetWithText(ActionChip, 'Lunch'));
+        await tester.tap(find.text('Lunch'));
         await tester.pump();
         await tester.tap(_add);
         await tester.pump();
@@ -156,12 +154,16 @@ void main() {
 
     testWidgets('not with a repeat switched on, nor when correcting what was read', (tester) async {
       await openScreen(tester, _screen);
-      await tapOn(tester, find.byType(Switch));
-      final inSheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Switch));
-      if (inSheet.evaluate().isNotEmpty) await tapOn(tester, inSheet.first);
-      await tapOn(tester, find.text(en.doneLabel));
+      Future<void> repeat(String how) async {
+        await tapOn(tester, find.text(en.repeatLabel));
+        await tapOn(tester, inPanel(find.text(how)));
+        await tapOn(tester, find.text(en.doneLabel));
+      }
+
+      await repeat(en.weekly);
+      expect(find.text(en.weekly), findsOneWidget);
       expect(_add, findsNothing);
-      await tapOn(tester, find.byType(Switch));
+      await repeat(en.offLabel);
       expect(_add, findsOneWidget);
 
       await openScreen(tester, const AddTransactionScreen(forReview: true));
@@ -206,14 +208,15 @@ void main() {
       delay = const Duration(seconds: 2);
       await tester.tap(find.text(en.inflow));
       await tester.pump();
-      expect(tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'Lunch')).onPressed, isNull);
+      expect(find.text('Lunch'), findsNothing);
+      expect(find.text('Salary'), findsNothing);
       // Back to what was spent, by correcting the first one meanwhile.
       await tester.tap(_summary);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(_entry(0));
       await tester.pumpAndSettle(const Duration(seconds: 1));
-      expect(tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'Lunch')).onPressed, isNotNull);
+      expect(_isChosen(tester, 'Lunch'), isTrue);
       await tapSave(tester);
       expect(bodyOf(_singles.single), allOf(containsPair('type', 'outflow'), containsPair('sub_category', 'Lunch')));
     });
@@ -248,7 +251,7 @@ void main() {
       await _addEntry(tester, '100', note: 'rice');
       // What the next one is like is another matter.
       await tapOn(tester, find.text(en.inflow));
-      await tapOn(tester, find.byType(CurrencyPill).at(1));
+      await chooseCurrency(tester, Currency.usd);
       await openList(tester);
       await tester.tap(_entry(0));
       await tester.pumpAndSettle();
@@ -297,7 +300,7 @@ void main() {
       await tester.tap(_entry(0));
       await tester.pumpAndSettle();
       expect(find.byType(AddedEntriesSheet), findsOneWidget);
-      expect(find.text(en.finishEntryFirst(en.validationMainCategoryRequired)), findsOneWidget);
+      expect(find.text(en.finishEntryFirst(en.chooseCategoryFallback)), findsOneWidget);
       await _closeSheet(tester);
       expect(amountShown(tester), '25');
       expect(_inSummary(en.entriesCount(1)), findsOneWidget);
@@ -340,12 +343,10 @@ void main() {
         await _addEntry(tester, '100');
         await _addEntry(tester, '150');
         await tapOn(tester, find.text(en.inflow));
-        await tapOn(tester, find.byType(CurrencyPill).at(1));
-        await tapOn(tester, find.byIcon(Icons.event_rounded));
-        await tapOn(tester, find.text(DateTime.now().day == 12 ? '13' : '12').last);
-        await tapOn(tester, find.text('OK'));
+        await chooseCurrency(tester, Currency.usd);
+        await chooseAnotherDay(tester);
         await press(tester, '5');
-        await chooseCategory(tester, 'Salary', 'Work');
+        await chooseCategory(tester, 'Salary');
         await addToList(tester);
 
         // Two are corrected, one after the other.
@@ -357,7 +358,7 @@ void main() {
         }
         await leave(tester);
         await press(tester, '7');
-        await chooseCategory(tester, 'Salary', 'Work');
+        await chooseCategory(tester, 'Salary');
         await tapSave(tester);
         final sent = _sent();
         final last = sent.singleWhere((e) => e['amount'] == 7.0);
@@ -445,12 +446,12 @@ void main() {
       await openScreen(tester, _screen);
       await chooseAccount(tester, 'a2');
       await _addEntry(tester, '1500', note: '  Mohinga ');
-      await tapOn(tester, find.byType(CurrencyPill).at(1));
+      await chooseCurrency(tester, Currency.usd);
       await _addEntry(tester, '12.5', sub: 'Groceries');
-      await tapOn(tester, find.byType(CurrencyPill).first);
+      await chooseCurrency(tester, Currency.mmk);
       await tapOn(tester, find.text(en.inflow));
       await press(tester, '500');
-      await chooseCategory(tester, 'Salary', 'Work');
+      await chooseCategory(tester, 'Salary');
       await tapSave(tester);
 
       expect(saves, hasLength(1));
@@ -501,7 +502,7 @@ void main() {
       await _addEntry(tester, '100');
       await press(tester, '5');
       await tapSave(tester);
-      expect(find.text(en.validationMainCategoryRequired), findsOneWidget);
+      expect(find.text(en.chooseCategoryFallback), findsOneWidget);
       await waitForQuiet(tester);
       await tapOn(tester, find.byKey(AddTransactionScreen.clearKey));
       await typeNote(tester, 'only a note');
@@ -528,9 +529,12 @@ void main() {
       await typeEntry(tester, '200', sub: 'Groceries');
       await tapSave(tester);
       expect(closedWith, notClosed);
-      expect(find.text('server says account_archived'), findsWidgets);
+      expect(find.text('server says account_archived'), findsOneWidget);
       expect(amountShown(tester), '200');
-      expect(_inSummary(en.entriesCount(1)), findsOneWidget);
+      // What was added stays within reach.
+      await tapOn(tester, find.text('server says account_archived'));
+      expect(_inEntry(0, 'one'), findsOneWidget);
+      await _closeSheet(tester);
       await tapSave(tester);
       expect([for (final e in _sent(1)) e['amount']], [100.0, 200.0]);
       expect(closedWith, isTrue);
@@ -556,8 +560,8 @@ void main() {
       await openScreen(tester, _screen);
       await _addEntry(tester, '100');
       await _addEntry(tester, '200');
-      await tester.tap(find.byType(AppBarSaveButton));
-      await tester.tap(find.byType(AppBarSaveButton), warnIfMissed: false);
+      await tester.tap(saveButton);
+      await tester.tap(saveButton, warnIfMissed: false);
       await tester.tap(_add, warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(saves, hasLength(1));
@@ -582,9 +586,7 @@ void main() {
           AddTransactionScreen(categoriesLoader: (_) => fails ? Future.error('down') : answer.future),
         );
         fails = false;
-        await tester.ensureVisible(find.byIcon(Icons.unfold_more_rounded));
-        await tester.pump();
-        await tester.tap(find.byIcon(Icons.unfold_more_rounded));
+        await tester.tap(find.byKey(EntryFormPage.moreKey));
         await tester.pump();
         final sheet = find.byType(BottomSheet);
         expect(sheet, findsOneWidget, reason: 'at once: there is nothing to tap twice');
@@ -595,11 +597,9 @@ void main() {
         ]);
         await tester.pumpAndSettle();
         expect(sheet, findsOneWidget);
-        await tapOn(tester, find.widgetWithText(ListTile, 'Food'));
-        await tapOn(tester, find.widgetWithText(ListTile, 'Lunch'));
+        await tapOn(tester, inPanel(find.text('Lunch')));
         expect(sheet, findsNothing);
-        expect(find.byIcon(Icons.unfold_more_rounded), findsOneWidget);
-        expect(find.text(en.chooseCategoryFallback), findsNothing);
+        expect(_isChosen(tester, 'Lunch'), isTrue);
       });
     }
   });
@@ -638,9 +638,8 @@ void main() {
       await tapOn(tester, find.byKey(ForWhomPicker.memberKey('m2')));
       await tapOn(tester, find.byKey(ForWhomPicker.doneKey));
       await _addEntry(tester, '100');
-      expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
-      expect(find.byKey(WalletLine.lineKey), findsOneWidget);
-      expect(find.byKey(WalletOnlyNote.noteKey), findsNothing, reason: 'the wallet was the choice');
+      expect(accountCell(tester).value, en.accountFamilyWallet);
+      expect(accountCell(tester).valueColor, isNull, reason: 'the wallet was the choice');
       await tapOn(tester, find.byKey(ForWhomPicker.rowKey));
       await tapOn(tester, find.byKey(ForWhomPicker.memberKey('m2')));
       await tapOn(tester, find.byKey(ForWhomPicker.doneKey));
@@ -660,7 +659,7 @@ void main() {
       await openFamily(tester);
       await chooseAccount(tester, 'a1');
       await _addEntry(tester, '100');
-      expect(find.text(en.severalFromWallet('Cash')), findsOneWidget);
+      await expectWhyWallet(tester, en);
       await typeEntry(tester, '200');
       await tapSave(tester);
       expect([for (final e in _sent()) e['account_id']], [familyWalletId, familyWalletId]);
@@ -675,7 +674,7 @@ void main() {
       await tester.tap(_entry(0));
       await tester.pumpAndSettle();
       expect(amountShown(tester), '100');
-      expect(find.text(en.severalFromWallet('Cash')), findsOneWidget);
+      await expectWhyWallet(tester, en);
     });
 
     testWidgets('one alone in the list can be paid from the own account that was picked', (tester) async {
@@ -745,49 +744,24 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('the amount stays in sight while it is typed, on 360x640 with every field and the bar', (tester) async {
+  testWidgets('amount, keypad and the list stay in sight on 360x640, with every field', (tester) async {
     await openScreen(tester, _screen, size: const Size(360, 640), family: FakeFamily(), mode: BookMode.family);
     for (var i = 0; i < 2; i++) {
-      await press(tester, '1');
-      for (final digit in ['0', '5', '9']) {
-        await tapOn(tester, find.byKey(ValueKey('keypad-$digit')));
-        final shown = tester.getRect(find.byKey(const ValueKey('amount-display')));
-        final key = tester.getRect(find.byKey(ValueKey('keypad-$digit')));
-        final bar = tester.getRect(find.byType(AddedEntriesBar));
-        expect(shown.top, greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom), reason: digit);
-        expect(shown.bottom, lessThanOrEqualTo(key.top), reason: digit);
-        expect(key.bottom, lessThanOrEqualTo(bar.top), reason: digit);
+      for (final digit in ['1', '0', '5', '9']) {
+        await tester.tap(find.byKey(ValueKey('keypad-$digit')));
+        await tester.pumpAndSettle();
       }
       expect(amountShown(tester), '1,059');
+      final shown = tester.getRect(find.byKey(const ValueKey('amount-display')));
+      expect(shown.top, greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom));
+      expect(find.byKey(const ValueKey('amount-display')).hitTestable(), findsOneWidget);
+      expect(saveButton.hitTestable(), findsOneWidget);
+      if (i == 1) expect(_summary.hitTestable(), findsOneWidget);
       if (i == 0) {
         await chooseCategory(tester);
         await addToList(tester);
       }
     }
-  });
-
-  testWidgets('the category comes back in sight for the next entry, and when it is what is missing', (tester) async {
-    await openScreen(tester, _screen, size: const Size(412, 860), family: FakeFamily());
-    final category = find.text(en.chooseCategoryFallback);
-    final amount = find.byKey(const ValueKey('amount-display'));
-    void inSight() => expect(tester.getRect(category).top, greaterThanOrEqualTo(tester.getRect(amount).bottom));
-    Future<void> typeFarDown(String digit) async {
-      await tester.ensureVisible(find.byKey(const ValueKey('keypad-0')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('keypad-$digit')));
-      await tester.pumpAndSettle();
-    }
-
-    await chooseCategory(tester);
-    await typeFarDown('5');
-    await addToList(tester);
-    inSight();
-
-    await typeFarDown('7');
-    expect(tester.getRect(category).top, lessThan(tester.getRect(amount).bottom), reason: 'the case this is about');
-    await addToList(tester);
-    expect(find.text(en.validationMainCategoryRequired), findsOneWidget);
-    inSight();
   });
 
   // An overflow fails the test by itself.
@@ -802,7 +776,7 @@ void main() {
   ]) {
     testWidgets('fits: $language ${size.width}x${size.height}, text x$text${dark ? ', dark' : ''}', (tester) async {
       final AppLocalizations l = language == 'my' ? my : en;
-      final (main, sub) = language == 'my' ? ('အစားအသောက်', 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်') : ('Food', 'Groceries');
+      final sub = language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries';
       await openScreen(tester, _screen,
           locale: Locale(language),
           size: size,
@@ -813,14 +787,14 @@ void main() {
       await chooseAccount(tester, 'a1');
       for (var i = 0; i < 2; i++) {
         await press(tester, '123456789012');
-        await chooseCategory(tester, sub, main);
+        await chooseCategory(tester, sub);
         await addToList(tester);
       }
-      expect(find.text(l.severalFromWallet('Cash')), findsOneWidget);
+      await expectWhyWallet(tester, l);
       await press(tester, '5');
       await openList(tester);
       await tapOn(tester, _entry(1));
-      expect(find.text(l.finishEntryFirst(l.validationMainCategoryRequired)), findsOneWidget);
+      expect(find.text(l.finishEntryFirst(l.chooseCategoryFallback)), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tapOn(tester, find.byKey(AddedEntriesSheet.removeKey(0)));
       await tapOn(tester, find.byKey(AddedEntriesSheet.removeKey(0)));

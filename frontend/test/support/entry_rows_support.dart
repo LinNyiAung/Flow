@@ -18,11 +18,12 @@ import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -354,15 +355,45 @@ Future<void> press(WidgetTester tester, String amount) async {
   }
 }
 
-/// Picks a category in the new entry form, as it reads on the screen.
-Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch', String main = 'Food']) async {
-  await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-  await tapOn(tester, find.widgetWithText(ListTile, main));
-  await tapOn(tester, find.widgetWithText(ListTile, sub));
+/// Picks a category from the full list of the new entry form, as it reads on
+/// the screen.
+Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch']) async {
+  await tapOn(tester, find.byKey(EntryFormPage.moreKey));
+  await tapOn(tester, inPanel(find.text(sub)));
 }
 
-/// Picks an account in the new entry form. On a small phone its field may have
-/// scrolled away under the amount.
+/// [what] in the panel that is open.
+Finder inPanel(Finder what) => find.descendant(of: find.byType(BottomSheet), matching: what);
+
+/// Picks a currency in the new entry form.
+Future<void> chooseCurrency(WidgetTester tester, Currency currency) async {
+  await tapOn(tester, find.byKey(EntryFormPage.currencyKey));
+  await tapOn(tester, find.byKey(AddTransactionScreen.currencyKey(currency)));
+}
+
+/// The entry in the new entry form is of another day than today.
+Future<void> chooseAnotherDay(WidgetTester tester) async {
+  await tapOn(tester, find.text(en.dateLabel));
+  await tapOn(tester, find.text(en.pickDateLabel));
+  await tapOn(tester, find.text(DateTime.now().day == 12 ? '13' : '12').last);
+  await tapOn(tester, find.text('OK'));
+}
+
+/// The account in the details of the new entry form.
+EntryCell accountCell(WidgetTester tester) => tester.widget<EntryCell>(find.byKey(AccountPickerField.fieldKey));
+
+/// The family's wallet stands out in place of the account Cash that was
+/// picked, and its panel says why.
+Future<void> expectWhyWallet(WidgetTester tester, AppLocalizations l) async {
+  expect(accountCell(tester).value, l.accountFamilyWallet);
+  expect(accountCell(tester).valueColor, isNotNull);
+  await tapOn(tester, find.byKey(AccountPickerField.fieldKey));
+  expect(find.text(l.severalFromWallet('Cash')), findsOneWidget);
+  expect(find.byKey(AccountPickerField.choiceKey('a1')), findsNothing);
+  await tapOn(tester, inPanel(find.byIcon(Icons.close_rounded)));
+}
+
+/// Picks an account in the new entry form.
 Future<void> chooseAccount(WidgetTester tester, String id) async {
   await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey, skipOffstage: false));
   await tester.pumpAndSettle();
@@ -372,8 +403,8 @@ Future<void> chooseAccount(WidgetTester tester, String id) async {
 
 Future<void> typeNote(WidgetTester tester, String note) async {
   await tapOn(tester, find.byIcon(Icons.notes_rounded));
-  await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
-  await tapOn(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+  await tester.enterText(inPanel(find.byType(TextField)), note);
+  await tapOn(tester, inPanel(find.text(en.save)));
 }
 
 /// Fills the new entry form.
@@ -383,11 +414,14 @@ Future<void> typeEntry(WidgetTester tester, String amount, {String sub = 'Lunch'
   if (note != null) await typeNote(tester, note);
 }
 
-/// "Add another entry" on the new entry form.
-Future<void> addToList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.addKey));
+/// "Add another" on the new entry form.
+Future<void> addToList(WidgetTester tester) => tapOn(tester, find.byKey(AddTransactionScreen.addKey));
 
 /// Opens the list of the entries that were added there.
-Future<void> openList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.openKey));
+Future<void> openList(WidgetTester tester) {
+  final line = tester.widget<EntryFormPage>(find.byType(EntryFormPage)).notice!;
+  return tapOn(tester, find.text(line.text));
+}
 
 /// The amount that the new entry form shows.
 String amountShown(WidgetTester tester) => tester
@@ -401,9 +435,11 @@ Future<void> waitForQuiet(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Save of the new entry form, or of Split.
+final saveButton = find.byWidgetPredicate((w) => w.key == EntryFormPage.saveKey || w is AppBarSaveButton);
+
 Future<void> tapSave(WidgetTester tester) async {
-  await tester.tap(find.byType(AppBarSaveButton));
-  await tester.pumpAndSettle();
+  await tapOn(tester, saveButton);
 }
 
 bool saveIsOn(WidgetTester tester) => tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;

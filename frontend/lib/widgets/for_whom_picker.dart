@@ -4,7 +4,8 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:provider/provider.dart';
 
 /// Who a family entry was for: "Whole family" (nothing selected) or one or
@@ -37,71 +38,47 @@ class ForWhomPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return SheetOptions(
       children: [
-        _Option(
+        SheetOption(
           key: wholeFamilyKey,
           icon: Icons.groups_rounded,
           label: l.wholeFamily,
           selected: selected.isEmpty,
           onTap: () => onChanged(const []),
         ),
-        for (final m in members) ...[
-          const Divider(height: 1, indent: 52),
-          _Option(
+        for (final m in members)
+          SheetOption(
             key: memberKey(m.id),
             icon: m.isPlaceholder ? Icons.person_outline_rounded : Icons.person_rounded,
             label: m.isFormer ? l.familyFormerName(m.displayName) : m.displayName,
             selected: selected.contains(m.id),
             onTap: () => _toggle(m.id),
           ),
-        ],
       ],
     );
   }
 }
 
-class _Option extends StatelessWidget {
-  const _Option({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+/// "For whom" as a cell of an entry form's details: who it is for now ("Whole
+/// family", or the names). Tapping it opens the picker.
+class ForWhomCell extends StatelessWidget {
+  const ForWhomCell({super.key = ForWhomPicker.rowKey, required this.selected, required this.onChanged});
 
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final List<String> selected;
+  final ValueChanged<List<String>> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      checked: selected,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              ExcludeSemantics(child: Icon(icon, color: selected ? AppTheme.accentFor(context) : scheme.onSurfaceVariant)),
-              const SizedBox(width: 14),
-              // Long names wrap; never cut short.
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(fontSize: 15, fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
-                ),
-              ),
-              const SizedBox(width: 8),
-              ExcludeSemantics(
-                child: Icon(
-                  selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                  color: selected ? AppTheme.accentFor(context) : scheme.outline,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final l = AppLocalizations.of(context);
+    return EntryCell(
+      icon: Icons.groups_rounded,
+      label: l.forWhomLabel,
+      value: forWhomSummary(l, selected, Provider.of<FamilyProvider?>(context)),
+      onTap: () async {
+        final picked = await showForWhomSheet(context, selected: selected);
+        if (picked != null) onChanged(picked);
+      },
     );
   }
 }
@@ -163,48 +140,36 @@ Future<List<String>?> showForWhomSheet(BuildContext context, {required List<Stri
       if (m.isActive || selected.contains(m.id)) m,
   ];
   var current = List<String>.of(selected);
-  return showAppBottomSheet<List<String>>(
-    context: context,
-    builder: (sheetContext) => StatefulBuilder(
+  return showEntrySheet<List<String>>(
+    context,
+    title: AppLocalizations.of(context).forWhomTitle,
+    builder: (_) => StatefulBuilder(
       builder: (context, setSheetState) {
         final l = AppLocalizations.of(context);
         final scheme = Theme.of(context).colorScheme;
-        return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(l.forWhomTitle, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              Text(l.forWhomHint, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.4)),
-              const SizedBox(height: 14),
-              Flexible(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).cardTheme.color,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    child: ForWhomPicker(
-                      members: members,
-                      selected: current,
-                      onChanged: (next) => setSheetState(() => current = next),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                key: ForWhomPicker.doneKey,
-                onPressed: () => Navigator.pop(sheetContext, current),
-                child: Text(l.doneLabel),
-              ),
-            ],
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              child: Text(l.forWhomHint, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.4)),
+            ),
+            ForWhomPicker(
+              members: members,
+              selected: current,
+              onChanged: (next) => setSheetState(() => current = next),
+            ),
+          ],
         );
       },
+    ),
+    footer: (sheetContext) => SizedBox(
+      height: 52,
+      child: FilledButton(
+        key: ForWhomPicker.doneKey,
+        onPressed: () => Navigator.pop(sheetContext, current),
+        child: Text(AppLocalizations.of(sheetContext).doneLabel),
+      ),
     ),
   );
 }
