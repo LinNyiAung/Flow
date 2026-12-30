@@ -295,24 +295,21 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 52),
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(16, 8, end == null ? 16 : 4, 8),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      padding: EdgeInsets.fromLTRB(16, 12, end == null ? 16 : 4, 12),
+                      // Side by side, or the date under its label.
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        runAlignment: WrapAlignment.center,
+                        spacing: 12,
+                        runSpacing: 4,
                         children: [
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            spacing: 12,
-                            children: [
-                              Text(l.endDate, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                              Text(
-                                end == null ? l.neverEnds : AppDates.full(context, end),
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: end == null ? scheme.onSurfaceVariant : scheme.onSurface,
-                                ),
-                              ),
-                            ],
+                          Text(l.endDate, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          Text(
+                            end == null ? l.neverEnds : AppDates.full(context, end),
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: end == null ? scheme.onSurfaceVariant : scheme.onSurface,
+                            ),
                           ),
                         ],
                       ),
@@ -335,10 +332,10 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
 
   Widget _preview(AppLocalizations l) {
     final scheme = Theme.of(context).colorScheme;
-    final style = TextStyle(fontSize: 13, height: 1.5, color: scheme.onPrimaryContainer);
+    final style = TextStyle(fontSize: 13, height: 1.5, color: scheme.onSecondaryContainer);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -349,7 +346,7 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
               child: SizedBox(
                 width: 20,
                 height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onPrimaryContainer),
+                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer),
               ),
             )
           else if (_previewDates.isEmpty)

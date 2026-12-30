@@ -146,11 +146,9 @@ void main() {
       expect(find.text(_mainMy), findsOneWidget);
       expect(find.text('Food & Daily Living'), findsNothing);
       // A main without a Myanmar name keeps its English name; its icon comes from the key.
-      expect(find.text('Other'), findsOneWidget);
+      expect(find.text('Other'), findsNWidgets(2)); // the group and its category
       expect(find.byIcon(Icons.directions_bus_rounded), findsWidgets);
       expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
-      await tester.tap(find.text(_mainMy));
-      await tester.pumpAndSettle();
       // Once in the sheet, once on the quick-pick chip behind it.
       expect(find.text(_subMy), findsNWidgets(2));
       expect(find.text('Restaurants'), findsNothing);

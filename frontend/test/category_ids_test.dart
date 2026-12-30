@@ -396,8 +396,6 @@ void main() {
       final l = AppLocalizations(const Locale('en'));
       await tester.tap(find.text(l.categoryAndSubCategoryFallback));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Food & Daily Living'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Restaurants'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('5'));

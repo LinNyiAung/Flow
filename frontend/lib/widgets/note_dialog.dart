@@ -45,13 +45,7 @@ class _NotePanelState extends State<_NotePanel> {
           decoration: InputDecoration(hintText: l.addNoteHint),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          height: 52,
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, _controller.text.trim()),
-            child: Text(l.save),
-          ),
-        ),
+        SheetButton(label: l.save, onPressed: () => Navigator.pop(context, _controller.text.trim())),
       ],
     );
   }
