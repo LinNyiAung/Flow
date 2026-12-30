@@ -587,6 +587,7 @@ class EntryFormPage extends StatelessWidget {
 
   Widget _card(BuildContext context, EntrySizes sizes) {
     final line = BorderSide(color: Theme.of(context).colorScheme.outlineVariant);
+    final height = sizes.cellHeight(context);
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), boxShadow: _cardShadow),
       child: Material(
@@ -597,19 +598,22 @@ class EntryFormPage extends StatelessWidget {
           children: [
             for (final (i, cells) in _lines(context).indexed)
               Container(
-                height: sizes.cellHeight(context),
+                // What can't be opened shows its whole text.
+                constraints: _locked ? BoxConstraints(minHeight: height) : BoxConstraints.tightFor(height: height),
                 foregroundDecoration: i == 0 ? null : BoxDecoration(border: Border(top: line)),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (j, cell) in cells.indexed)
-                      Expanded(
-                        child: Container(
-                          foregroundDecoration: j == 0 ? null : BoxDecoration(border: Border(left: line)),
-                          child: cell,
+                child: _asHighAsNeeded(
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (j, cell) in cells.indexed)
+                        Expanded(
+                          child: Container(
+                            foregroundDecoration: j == 0 ? null : BoxDecoration(border: Border(left: line)),
+                            child: cell,
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -617,6 +621,8 @@ class EntryFormPage extends StatelessWidget {
       ),
     );
   }
+
+  Widget _asHighAsNeeded(Widget line) => _locked ? IntrinsicHeight(child: line) : line;
 }
 
 /// Scrolls to [child] when it appears: Save may be tapped far from it.
@@ -893,7 +899,8 @@ class _TileLabel extends StatelessWidget {
 }
 
 /// One detail of an entry: what it is, and its value. [onTap] null: it can't
-/// be changed.
+/// be changed. [wraps]: the value takes the lines it needs, in the card of
+/// [EntryFormPage.locked].
 class EntryCell extends StatelessWidget {
   const EntryCell({
     super.key,
@@ -902,6 +909,7 @@ class EntryCell extends StatelessWidget {
     required this.value,
     this.valueColor,
     this.trailing,
+    this.wraps = false,
     required this.onTap,
   });
 
@@ -912,6 +920,7 @@ class EntryCell extends StatelessWidget {
   /// The usual ink unless given.
   final Color? valueColor;
   final Widget? trailing;
+  final bool wraps;
   final VoidCallback? onTap;
 
   @override
@@ -923,7 +932,7 @@ class EntryCell extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: wraps ? 8 : 0),
             child: Row(
               children: [
                 Icon(icon, size: 20, color: scheme.onSurfaceVariant),
@@ -947,8 +956,8 @@ class EntryCell extends StatelessWidget {
                       if (value.isNotEmpty)
                         Text(
                           value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: wraps ? null : 1,
+                          overflow: wraps ? null : TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
                             height: 1.43,

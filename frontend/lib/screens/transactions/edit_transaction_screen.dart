@@ -1,49 +1,35 @@
 import 'package:flutter/material.dart';
-import 'package:frontend/utils/money.dart';
-import 'package:frontend/utils/date_format.dart';
-import 'package:frontend/widgets/app_bar_save_button.dart';
-import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/repeat.dart';
+import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/repeats/repeat_screen.dart';
 import 'package:frontend/screens/transactions/move_detail_view.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
-import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
-import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/repeat_text.dart';
+import 'package:frontend/utils/usual_categories.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
-import 'package:frontend/widgets/entry_form_parts.dart';
+import 'package:frontend/widgets/date_sheet.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_rows.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
+import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
-import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/utils/date_picker_bounds.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
-import 'package:frontend/models/repeat.dart';
-import 'package:frontend/screens/repeats/repeat_screen.dart';
-import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart'; // Import for date formatting
-import '../../models/transaction.dart';
-import '../../services/api_service.dart';
-import '../../providers/transaction_provider.dart';
-
-// Extension for safely finding an element in a list (useful for dropdowns)
-extension FirstWhereOrNullExtension<E> on Iterable<E> {
-  E? firstWhereOrNull(bool Function(E) test) {
-    for (E element in this) {
-      if (test(element)) {
-        return element;
-      }
-    }
-    return null;
-  }
-}
 
 class EditTransactionScreen extends StatefulWidget {
   /// The result when the server refused a save or delete with `entry_changed`
@@ -52,6 +38,9 @@ class EditTransactionScreen extends StatefulWidget {
   static const String changedResult = 'entry_changed';
 
   static const Key splitKey = ValueKey('entry-split');
+
+  /// The line about the repeat that the entry belongs to: opens it.
+  static const Key repeatKey = ValueKey('entry-part-of-repeat');
 
   final Transaction transaction; // The transaction to be edited
 
@@ -88,29 +77,36 @@ class EditTransactionScreen extends StatefulWidget {
 }
 
 class _EditTransactionScreenState extends State<EditTransactionScreen> with SaveGuard {
-  late TextEditingController _descriptionController;
+  /// The entry as it is stored.
+  Transaction get _stored => widget.transaction;
 
-  late TransactionType _selectedType;
-  String? _selectedMainCategory;
-  String? _selectedSubCategory;
+  final _descriptionController = TextEditingController();
+  late TransactionType _selectedType = _stored.type;
 
-  /// The chosen sub category's id; null from an older server (names go alone).
-  String? _selectedCategoryId;
+  /// Null after the type was changed, until one of that type is picked.
+  late CategoryPick? _category = _storedCategory;
   List<Category> _categories = []; // List to hold fetched categories
+  TransactionType? _categoriesType; // The type they are for
   bool _isLoadingCategories = false;
   Future<void> _categoriesLoad = Future.value(); // The last one that was started
-  late DateTime _selectedDate; // Will be initialized with the transaction's date
 
-  late Currency _selectedCurrency;
-
-  late String _amountText;
+  /// The tiles of each type. Decided once, so that they don't move.
+  final Map<TransactionType, List<CategoryPick>> _usual = {};
+  late DateTime _selectedDate = _stored.date;
+  late Currency _selectedCurrency = _stored.currency;
+  late String _amountText = _storedAmount;
 
   bool _isDeleting = false;
 
-  // This screen's own save error. TransactionProvider.isLoading / error are
-  // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Save (see SaveGuard) or show their errors here.
-  String? _saveError;
+  /// What the last try to save or delete said, until the entry is changed
+  /// ([_change]) or it is tried again. TransactionProvider.isLoading / error are
+  /// shared with background fetches (e.g. Home refreshing), which must not
+  /// disable Save (see SaveGuard) or show their errors here.
+  ({String message, VoidCallback again})? _failed;
+
+  /// What was missing when Save was tapped, until it is filled in.
+  String? _amountError;
+  String? _categoryError;
 
   // Bumped on every category load so a slow response for a previous
   // transaction type can't overwrite the list for the current one.
@@ -118,7 +114,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
 
   /// Family book: who it is for (member ids; empty is Whole family). Sent
   /// only when it differs from the entry's.
-  late List<String> _forWhom;
+  late List<String> _forWhom = _stored.forWhom;
 
   /// The account the form holds: an account id, `family_wallet`, or null for
   /// the default in the current currency (re-picked when the currency changes).
@@ -134,319 +130,204 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   bool _repeatGone = false;
 
   /// The repeat the entry is part of, as far as is known.
-  String? get _repeatId => _repeatGone ? null : widget.transaction.repeatId;
+  String? get _repeatId => _repeatGone ? null : _stored.repeatId;
+
+  String get _storedAmount => formatStoredAmount(_stored.amount, _stored.currency);
+
+  CategoryPick get _storedCategory => CategoryPick(
+        main: _stored.mainCategory,
+        sub: _stored.subCategory,
+        id: _stored.categoryId,
+        mainMy: _stored.mainCategoryMy,
+        subMy: _stored.subCategoryMy,
+      );
 
   @override
   void initState() {
     super.initState();
-    _forWhom = widget.transaction.forWhom;
-    if (widget.transaction.repeatId != null) _loadRepeat(quiet: true);
+    _descriptionController.text = _stored.description ?? '';
     _openingAccount = _openingAccountId();
     _accountId = _openingAccount;
+    if (_stored.repeatId != null) _loadRepeat(quiet: true);
     // A move opens read-only (MoveDetailView): no form, no categories.
-    if (widget.transaction.isMove) {
-      _amountText = '';
-      _descriptionController = TextEditingController();
-      _selectedType = widget.transaction.type;
-      _selectedDate = widget.transaction.date;
-      _selectedCurrency = widget.transaction.currency;
-      return;
-    }
-
-    // Initialize form fields with the data from the passed transaction
-    _amountText = _formatStoredAmount(widget.transaction.amount, widget.transaction.currency);
-    _descriptionController = TextEditingController(text: widget.transaction.description ?? '');
-    _selectedType = widget.transaction.type;
-    _selectedMainCategory = widget.transaction.mainCategory;
-    _selectedSubCategory = widget.transaction.subCategory;
-    _selectedCategoryId = widget.transaction.categoryId;
-    _selectedDate = widget.transaction.date; // Initialize with the transaction's date
-    _selectedCurrency = widget.transaction.currency;
-
-    _loadCategories(); // Load categories specific to the transaction's type
+    if (!_stored.isMove) _loadCategories();
   }
 
   /// Whether the form differs from the entry as it was opened. The category is
   /// compared by id where both have one: a renamed category is still the same.
-  bool get _hasChanges {
-    final t = widget.transaction;
-    final sameCategory = _selectedCategoryId != null && t.categoryId != null
-        ? _selectedCategoryId == t.categoryId
-        : _selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory;
-    return _amountText != _formatStoredAmount(t.amount, t.currency) ||
-        _selectedType != t.type ||
-        !sameCategory ||
-        _selectedCurrency != t.currency ||
-        !DateUtils.isSameDay(_selectedDate, t.date) ||
-        _descriptionController.text.trim() != (t.description?.trim() ?? '') ||
-        _accountId != _openingAccount ||
-        !sameMembers(_forWhom, t.forWhom);
-  }
+  bool get _hasChanges =>
+      _amountText != _storedAmount ||
+      _selectedType != _stored.type ||
+      !_storedCategory.isSame(_category) ||
+      _selectedCurrency != _stored.currency ||
+      !DateUtils.isSameDay(_selectedDate, _stored.date) ||
+      _descriptionController.text.trim() != (_stored.description?.trim() ?? '') ||
+      _accountId != _openingAccount ||
+      !sameMembers(_forWhom, _stored.forWhom);
 
-  // Load categories from the API based on the selected transaction type
+  /// Whether [_categories] are those of the selected type: after a switch none
+  /// can be picked until the new ones are there.
+  bool get _categoriesFit => _categoriesType == _selectedType;
+
+  /// Loads the categories of the selected type.
   Future<void> _loadCategories() => _categoriesLoad = _readCategories();
 
   Future<void> _readCategories() async {
     final requestId = ++_categoryRequestId;
+    final type = _selectedType;
     setState(() {
       _isLoadingCategories = true; // Show loading indicator
     });
 
     try {
-      final categories = await ApiService.getCategories(_selectedType);
+      final categories = await ApiService.getCategories(type);
       if (!mounted || requestId != _categoryRequestId) return;
-
-      // Validate and re-select categories if they exist in the new list
-      String? validatedMainCategory;
-      String? validatedSubCategory;
-      String? validatedCategoryId;
-
-      if (categories.isNotEmpty) {
-        // By id when the entry and the list have ids (a renamed category is
-        // still found, under its current name), else by the names.
-        final selectedId = _selectedCategoryId;
-        Category? matchingCategory;
-        SubCategory? matchingSub;
-        if (selectedId != null) {
-          for (final cat in categories) {
-            final sub = cat.subById(selectedId);
-            if (sub != null) {
-              matchingCategory = cat;
-              matchingSub = sub;
-              break;
-            }
-          }
-        }
-        if (matchingCategory == null && _selectedMainCategory != null) {
-          matchingCategory = categories.firstWhereOrNull(
-            (cat) => cat.mainCategory == _selectedMainCategory,
-          );
-          if (matchingCategory != null && _selectedSubCategory != null) {
-            matchingSub = matchingCategory.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
-            if (matchingSub == null && matchingCategory.subCategories.contains(_selectedSubCategory)) {
-              // An older server: names only.
-              validatedMainCategory = matchingCategory.mainCategory;
-              validatedSubCategory = _selectedSubCategory;
-            }
-          }
-        }
-        if (matchingCategory != null && validatedMainCategory == null) {
-          validatedMainCategory = matchingCategory.mainCategory; // Keep the valid main category
-          if (matchingSub != null) {
-            validatedSubCategory = matchingSub.name;
-            validatedCategoryId = matchingSub.id;
-          }
-        }
-      }
-
-      // The entry's own category is not in the visible list (hidden or removed
-      // since): keep it as it is, so an edit that leaves the category alone
-      // still saves. Picking another category replaces it.
-      if (validatedSubCategory == null && _selectedSubCategory != null) {
-        validatedMainCategory = _selectedMainCategory;
-        validatedSubCategory = _selectedSubCategory;
-        validatedCategoryId = _selectedCategoryId;
-      }
-
       setState(() {
         _categories = categories;
-        _selectedMainCategory = validatedMainCategory; // Update with validated category
-        _selectedSubCategory = validatedSubCategory; // Update with validated sub-category
-        _selectedCategoryId = validatedCategoryId;
+        _categoriesType = type;
         _isLoadingCategories = false;
+        // A renamed one goes under its current name.
+        if (_category case final chosen?) _category = _asListed(chosen);
+        _usual[type] ??= _usualOf(type);
       });
     } catch (e) {
+      debugPrint("Error loading categories: $e");
       if (!mounted || requestId != _categoryRequestId) return;
-      setState(() {
-        _isLoadingCategories = false;
-        print("Error loading categories: $e"); // Log error for debugging
-      });
+      setState(() => _isLoadingCategories = false);
     }
   }
 
-
-  /// The icon of the chosen main (its icon key, found by the chosen sub's id,
-  /// else by the English name; a hidden main keeps the guess from its name).
-  IconData _chosenIcon() {
-    final name = _selectedMainCategory;
-    if (name == null) return Icons.category_rounded;
-    for (final cat in _categories) {
-      if (cat.subById(_selectedCategoryId) != null) return iconForCategory(cat.icon, name);
-    }
-    return iconForCategory(_categories.firstWhereOrNull((c) => c.mainCategory == name)?.icon, name);
-  }
-
-  /// The Myanmar names of the chosen main and sub, for display only: found by
-  /// the chosen sub's id, else by the English names; an entry's own category
-  /// that is no longer in the list (hidden) keeps the names the entry carries.
-  (String?, String?) _chosenNamesMy() {
-    for (final cat in _categories) {
-      final byId = cat.subById(_selectedCategoryId);
-      if (byId != null) return (cat.nameMy, byId.nameMy);
-    }
-    final t = widget.transaction;
-    // The entry's own category, no longer in the list (hidden), even under a main that is still listed.
-    if (_selectedCategoryId != null && _selectedCategoryId == t.categoryId) {
-      return (t.mainCategoryMy, t.subCategoryMy);
-    }
-    for (final cat in _categories) {
-      if (cat.mainCategory != _selectedMainCategory) continue;
-      final sub = cat.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
-      return (cat.nameMy, sub?.nameMy);
-    }
-    if (_selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory) {
-      return (t.mainCategoryMy, t.subCategoryMy);
-    }
-    return (null, null);
-  }
-
-  /// The chosen category, with what it is shown with; null until a sub is
-  /// chosen.
-  CategoryPick? _chosenCategory() {
-    final main = _selectedMainCategory;
-    final sub = _selectedSubCategory;
-    if (main == null || sub == null) return null;
-    final (mainMy, subMy) = _chosenNamesMy();
-    final listed = _categories.firstWhereOrNull((c) => c.subById(_selectedCategoryId) != null) ??
-        _categories.firstWhereOrNull((c) => c.mainCategory == main);
-    return CategoryPick(main: main, sub: sub, id: _selectedCategoryId, mainMy: mainMy, subMy: subMy, icon: listed?.icon);
-  }
-
-  // Function to show the date picker dialog
-  Future<void> _selectDate(BuildContext context) async {
-    // An existing (e.g. scheduled) transaction can be dated beyond the usual
-    // one-year window: extend it so the current date stays selectable.
-    final bounds = DatePickerBounds.clamped(
-      initialDate: _selectedDate, // Pre-fill with the current selected date
-      firstDate: DateTime(2000), // Set the earliest possible date
-      lastDate: laterDate(DateTime.now().add(Duration(days: 365)), _selectedDate),
-    );
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: bounds.initialDate,
-      firstDate: bounds.firstDate,
-      lastDate: bounds.lastDate,
-      builder: (BuildContext context, Widget? child) {
-        return child!;
-      },
-    );
-    // If a date was picked and it's different from the current selection, update the state
-    // The picker returns midnight; keep the transaction's original time of day.
-    if (picked != null && mounted) {
-      setState(() {
-        _selectedDate = DateTime(
-          picked.year,
-          picked.month,
-          picked.day,
-          _selectedDate.hour,
-          _selectedDate.minute,
-          _selectedDate.second,
+  /// [pick] as the list has it now: found by its id, else by the English names
+  /// (an older server has no ids). One that is not in the list (hidden or
+  /// removed since) stays as it is, so that an edit that leaves the category
+  /// alone still saves.
+  CategoryPick _asListed(CategoryPick pick) {
+    CategoryPick listed(Category main, String sub, String? id) => CategoryPick(
+          main: main.mainCategory,
+          sub: sub,
+          id: id,
+          mainMy: main.nameMy,
+          subMy: main.subById(id)?.nameMy,
+          icon: main.icon,
         );
-      });
+    for (final main in _categories) {
+      final sub = main.subById(pick.id);
+      if (sub != null) return listed(main, sub.name, sub.id);
     }
+    final main = _categories.where((c) => c.mainCategory == pick.main).firstOrNull;
+    if (main == null) return pick;
+    for (final (name, id) in main.subChoices) {
+      if (name == pick.sub) return listed(main, name, id);
+    }
+    return CategoryPick(
+      main: pick.main,
+      sub: pick.sub,
+      id: pick.id,
+      mainMy: main.nameMy ?? pick.mainMy,
+      subMy: pick.subMy,
+      icon: main.icon,
+    );
   }
 
-  void _showError(String message) {
+  /// The tiles of [type]: what the person uses, as far as Home has read it.
+  /// Those are entries of the app's current book, so none of them count when
+  /// this one is of the other.
+  List<CategoryPick> _usualOf(TransactionType type) => usualCategories(
+        categories: _categories,
+        type: type,
+        recent: _inShownBook(listen: false)
+            ? Provider.of<TransactionProvider?>(context, listen: false)?.transactions ?? const []
+            : const [],
+      );
+
+  /// A change to what is entered: what was said about the last try to save it
+  /// is not true of it any more.
+  void _change(VoidCallback change) => setState(() {
+        _failed = null;
+        change();
+      });
+
+  void _pickType(TransactionType type) {
+    _change(() {
+      _selectedType = type;
+      _category = null;
+      _amountError = null;
+      _categoryError = null;
+    });
+    _loadCategories();
+  }
+
+  void _pickCategory(CategoryPick pick) => _change(() {
+        _category = pick;
+        _categoryError = null;
+      });
+
+  Future<void> _openCategorySheet() async {
+    // Not read at the first try.
+    if (!_categoriesFit && !_isLoadingCategories) _loadCategories();
+    // Not those of the other type meanwhile.
+    List<Category> fitting() => _categoriesFit ? _categories : const [];
+    final pick = await showCategorySheet(
+      context,
+      categories: fitting(),
+      loading: _isLoadingCategories ? _categoriesLoad.then((_) => fitting()) : null,
+      chosen: _category,
+    );
+    if (pick != null && mounted) _pickCategory(pick);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDateSheet(context, date: _selectedDate);
+    if (picked == null || !mounted) return;
+    // Another day is answered as its midnight: the entry keeps its time of day.
+    final time = _selectedDate;
+    _change(() => _selectedDate =
+        DateTime(picked.year, picked.month, picked.day, time.hour, time.minute, time.second));
+  }
+
+  void _say(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _pressKey(String key) {
-    setState(() {
-      if (key == '⌫') {
-        if (_amountText.isNotEmpty) {
-          _amountText = _amountText.substring(0, _amountText.length - 1);
-          // No dot is left behind in a currency without decimals (kyat),
-          // where an older amount may still carry some.
-          if (_selectedCurrency.decimals == 0 && _amountText.endsWith('.')) {
-            _amountText = _amountText.substring(0, _amountText.length - 1);
-          }
-        }
-      } else if (key == '.') {
-        if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
-          _amountText = _amountText.isEmpty ? '0.' : '$_amountText.';
-        }
-      } else {
-        if (_amountText.contains('.')) {
-          final decimals = _amountText.split('.')[1];
-          if (decimals.length >= _selectedCurrency.decimals) return;
-        }
-        if (_amountText.replaceAll('.', '').length >= 12) return;
-        if (_amountText == '0') {
-          _amountText = key;
-        } else {
-          _amountText += key;
-        }
-      }
+    final text = typeAmount(_amountText, key, decimals: _selectedCurrency.decimals);
+    if (text == _amountText) return;
+    _change(() {
+      _amountText = text;
+      _amountError = null;
     });
-  }
-
-  String get _displayAmount {
-    if (_amountText.isEmpty) return '0';
-    final dotIndex = _amountText.indexOf('.');
-    if (dotIndex == -1) {
-      final n = int.tryParse(_amountText) ?? 0;
-      return NumberFormat('#,##0').format(n);
-    }
-    final intPart = _amountText.substring(0, dotIndex);
-    final fracPart = _amountText.substring(dotIndex + 1);
-    final n = int.tryParse(intPart.isEmpty ? '0' : intPart) ?? 0;
-    return '${NumberFormat('#,##0').format(n)}.$fracPart';
-  }
-
-  double? _parsedAmount() {
-    var text = _amountText;
-    if (text.endsWith('.')) text = text.substring(0, text.length - 1);
-    return double.tryParse(text);
-  }
-
-  /// [amount] as typed text in [currency]: its decimals, without trailing zeros.
-  String _formatAmountForField(double amount, Currency currency) {
-    var s = amount.toStringAsFixed(currency.decimals);
-    if (s.contains('.')) {
-      s = s.replaceFirst(RegExp(r'0+$'), '');
-      if (s.endsWith('.')) s = s.substring(0, s.length - 1);
-    }
-    return s;
-  }
-
-  String _formatStoredAmount(double amount, Currency currency) => formatStoredAmount(amount, currency);
-
-  String _dateRowLabel() {
-    return AppDates.full(context, _selectedDate);
   }
 
   Future<void> _editNote() async {
     final note = await showNoteDialog(context, _descriptionController.text);
-    if (note != null && mounted) setState(() => _descriptionController.text = note);
+    if (note != null && mounted) _change(() => _descriptionController.text = note);
   }
 
   /// Whether the server would split it: not a bill paid from a member's own
   /// account (that payment belongs to the whole of it). The caller sees to it
   /// that the entry may be changed.
-  bool get _canSplit => widget.transaction.paidByMoveId == null && widget.transaction.paidFromAccountId == null;
+  bool get _canSplit => _stored.paidByMoveId == null && _stored.paidFromAccountId == null;
 
   /// Divides the entry as it is stored over several categories.
   Future<void> _split() async {
     if (isSaving) return;
     if (_hasChanges) {
-      _showError(AppLocalizations.of(context).splitSaveFirst);
+      _say(AppLocalizations.of(context).splitSaveFirst);
       return;
     }
-    final t = widget.transaction;
-    final category = _chosenCategory();
     final result = await Navigator.push<Object?>(
       context,
       MaterialPageRoute(
         builder: (_) => SplitEntryScreen(
-          transactionId: t.id,
+          transactionId: _stored.id,
           start: EntryStart(
-            type: t.type,
-            currency: t.currency,
+            type: _stored.type,
+            currency: _stored.currency,
             // The parts are sent with their ids: one without is chosen again.
-            category: category?.id == null ? null : category,
-            note: t.description?.trim() ?? '',
+            category: _category?.id == null ? null : _category,
+            note: _stored.description?.trim() ?? '',
           ),
-          total: (t.amount * 100).round(),
+          total: (_stored.amount * 100).round(),
           book: _inFamilyBook(listen: false) ? BookMode.family : BookMode.personal,
         ),
       ),
@@ -457,24 +338,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     closeForm(result == maybeStoredResult ? EditTransactionScreen.changedResult : result);
   }
 
-  Future<void> _openCategorySheet() async {
-    final pick = await showCategorySheet(
-      context,
-      // Not those of the other type meanwhile.
-      categories: _isLoadingCategories ? const [] : _categories,
-      loading: _isLoadingCategories ? _categoriesLoad.then((_) => _categories) : null,
-      chosen: _chosenCategory(),
-    );
-    if (pick == null || !mounted) return;
-    setState(() {
-      _selectedMainCategory = pick.main;
-      _selectedSubCategory = pick.sub;
-      _selectedCategoryId = pick.id;
-    });
-  }
-
   /// The repeat this entry belongs to, once it is read: its schedule goes on
-  /// the "Part of a repeat" row. A failed read leaves the row with just the
+  /// the "Part of a repeat" line. A failed read leaves the line with just the
   /// label (tapping it tries again, and says why it failed; [quiet] does not).
   Future<Repeat?> _loadRepeat({bool quiet = false}) async {
     final repeatId = _repeatId;
@@ -490,7 +355,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           _repeat = null;
         });
       }
-      if (mounted && !quiet) _showError(e.toString().replaceAll('Exception: ', ''));
+      if (mounted && !quiet) _say(e.toString().replaceAll('Exception: ', ''));
       return null;
     }
   }
@@ -517,9 +382,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   /// the payer's own account when I paid it (the response's `account_id` is the
   /// wallet; sending it back would drop the payment), else the family wallet.
   String? _openingAccountId() {
-    final t = widget.transaction;
-    if (!_inFamilyBook(listen: false)) return t.accountId;
-    return t.paidFromAccountId ?? familyWalletId;
+    if (!_inFamilyBook(listen: false)) return _stored.accountId;
+    return _stored.paidFromAccountId ?? familyWalletId;
   }
 
   /// The account to hold after the currency changed to [currency]: null is the
@@ -528,499 +392,276 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   /// new currency (the server moves both legs); with none, the field falls back
   /// to the Family wallet, which drops the payment, and says so by showing it.
   String? _accountForNewCurrency(Currency currency) {
-    if (widget.transaction.paidFromAccountId == null || !_inFamilyBook(listen: false)) return null;
+    if (_stored.paidFromAccountId == null || !_inFamilyBook(listen: false)) return null;
     return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.code)?.id;
   }
 
   /// Whether I may choose this family entry's account: I paid it from my own
   /// account, or I added it and it is on the wallet.
   bool _mayPickFamilyAccount() {
-    final t = widget.transaction;
-    if (t.paidFromAccountId != null) return true;
-    if (t.paidByMoveId != null) return false; // another member's payment
+    if (_stored.paidFromAccountId != null) return true;
+    if (_stored.paidByMoveId != null) return false; // another member's payment
     final me = Provider.of<FamilyProvider?>(context, listen: false)?.me?.id;
-    return me != null && t.addedBy?.memberId == me;
+    return me != null && _stored.addedBy?.memberId == me;
   }
 
   /// "Paid from" / "Received into" (personal book, and the family entries I may
-  /// choose for), or "Paid by (name)" on another member's payment; nothing
-  /// without the accounts in the tree or where there is nothing to show.
-  Widget _accountSection(AppLocalizations l) {
-    if (Provider.of<AccountProvider?>(context) == null) return const SizedBox.shrink();
+  /// choose for), or who paid it on another member's payment; null without the
+  /// accounts in the tree or where there is nothing to show. [locked]: nothing
+  /// of the entry can be changed.
+  Widget? _accountCell(AppLocalizations l, {bool locked = false}) {
+    if (Provider.of<AccountProvider?>(context) == null) return null;
     final familyBook = _inFamilyBook();
-    final t = widget.transaction;
-    final label = _selectedType == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
+    final type = locked ? _stored.type : _selectedType;
+    final label = type == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
     if (familyBook) {
-      final family = Provider.of<FamilyProvider?>(context);
-      final canChange = !(family?.readOnly ?? false) && canChangeEntry(t, familyBook: true, family: family);
-      if (t.paidByMoveId != null && t.paidFromAccountId == null && t.addedBy != null) {
-        return Padding(padding: const EdgeInsets.only(top: 14), child: PaidByLine(name: memberRefName(l, t.addedBy!, family)));
+      if (_stored.paidByMoveId != null && _stored.paidFromAccountId == null && _stored.addedBy != null) {
+        final name = memberRefName(l, _stored.addedBy!, Provider.of<FamilyProvider?>(context));
+        return PaidByLine(label: label, name: name, locked: locked);
       }
-      if (!canChange || !_mayPickFamilyAccount()) {
+      if (locked || !_mayPickFamilyAccount()) {
         // Someone else's entry on the wallet: show where it was paid from.
-        if (t.paidFromAccountId == null && t.paidByMoveId == null) {
-          return Padding(padding: const EdgeInsets.only(top: 14), child: WalletLine(label: label));
-        }
-        return const SizedBox.shrink();
+        final onWallet = _stored.paidFromAccountId == null && _stored.paidByMoveId == null;
+        return onWallet ? WalletLine(label: label, locked: locked) : null;
       }
     }
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: AccountPickerField(
-        currency: _selectedCurrency,
-        isFamilyBook: familyBook,
-        selectedId: _accountId,
-        isIncome: _selectedType == TransactionType.inflow,
-        onChanged: (id) => setState(() => _accountId = id),
-        label: label,
-      ),
-    );
-  }
-
-  /// "Added by (name)" (family entries) and, when the entry can't be
-  /// changed, why: a short block above the form.
-  Widget _entryInfo(AppLocalizations l, ColorScheme scheme, {String? addedBy, String? lockReason}) {
-    Widget line(IconData icon, String text) => Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 18, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 10),
-            // Wraps; never cut short.
-            Expanded(
-              child: Text(text, style: TextStyle(fontSize: 13, height: 1.4, color: scheme.onSurfaceVariant)),
-            ),
-          ],
-        );
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(12)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (addedBy != null) line(Icons.person_rounded, l.addedByName(addedBy)),
-          if (addedBy != null && lockReason != null) const SizedBox(height: 8),
-          if (lockReason != null) line(Icons.lock_outline_rounded, lockReason),
-        ],
-      ),
+    return AccountPickerField(
+      currency: _selectedCurrency,
+      isFamilyBook: familyBook,
+      selectedId: _accountId,
+      isIncome: _selectedType == TransactionType.inflow,
+      onChanged: (id) => _change(() => _accountId = id),
+      label: label,
+      asCell: true,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     // Moves can't be edited: a read-only view, with Undo for its maker.
-    if (widget.transaction.isMove) {
-      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings, book: widget.book);
+    if (_stored.isMove) {
+      return MoveDetailView(transaction: _stored, siblings: widget.siblings, book: widget.book);
     }
 
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final isInflow = _selectedType == TransactionType.inflow;
-    final typeInk = isInflow ? AppTheme.accentFor(context) : scheme.error;
-
     final familyBook = _inFamilyBook();
     final family = Provider.of<FamilyProvider?>(context);
     final readOnly = familyBook && (family?.readOnly ?? false);
-    final canChange = !readOnly && canChangeEntry(widget.transaction, familyBook: familyBook, family: family);
-    final lockReason = readOnly ? localizations.familyReadOnlyBanner : (canChange ? null : localizations.entryNotYoursReason);
-    final addedBy = familyBook && widget.transaction.addedBy != null
-        ? memberRefName(localizations, widget.transaction.addedBy!, family)
-        : null;
+    final canChange = !readOnly && canChangeEntry(_stored, familyBook: familyBook, family: family);
+    final addedBy =
+        familyBook && _stored.addedBy != null ? memberRefName(localizations, _stored.addedBy!, family) : null;
 
     return FormGuard(
       saving: isSaving || _isDeleting,
       hasChanges: canChange && _hasChanges,
-      child: Scaffold(
-      appBar: AppBar(
-        // Laid out like New entry: back is the cancel, Save sits in the bar
-        // (it used to be a button below the keypad, off-screen on phones).
-        leading: IconButton(tooltip: localizations.goBack, icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.maybePop(context)),
-        titleSpacing: 0,
-        title: LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth < AppBarTitle.minWidth) return const SizedBox.shrink();
-            return AppBarTitle(localizations.editTransactionTitle, style: const TextStyle(fontSize: 18));
-          },
-        ),
-        actions: [
-          IconButton(
-            // The colour on the button, not the Icon, so it greys out when disabled.
-            icon: const Icon(Icons.delete_outline_rounded),
-            color: scheme.error,
-            tooltip: localizations.deleteTransactionTitle,
-            // Not while a save is in flight: deleting under it races the update.
-            // Nor on someone else's family entry (see lockReason).
-            onPressed: isSaving || !canChange ? null : _showDeleteSheet,
-          ),
-          AppBarSaveButton(
-            label: localizations.save,
-            saving: showsSpinner,
-            onPressed: canChange ? _updateTransaction : null,
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (addedBy != null || lockReason != null)
-                _entryInfo(localizations, scheme, addedBy: addedBy, lockReason: lockReason),
-
-              // Type segmented control
-              EntryTypeToggle(
-                selected: _selectedType,
-                onChanged: (type) {
-                  setState(() {
-                    _selectedType = type;
-                    _selectedMainCategory = null;
-                    _selectedSubCategory = null;
-                    _selectedCategoryId = null;
-                  });
-                  _loadCategories();
-                },
-              ),
-
-              // Amount display
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 20, 0, 6),
-                child: Column(
-                  children: [
-                    Text(
-                      '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                    ),
-                    SizedBox(height: 8),
-                    // Long amounts / large text shrink instead of overflowing.
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            _selectedCurrency.symbol,
-                            maxLines: 1,
-                            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            _displayAmount,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: AppTheme.money(40, weight: FontWeight.w800, color: typeInk),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              _accountSection(localizations),
-
-              SizedBox(height: 14),
-
-              // Category / date / note / convert-currency card
-              Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardTheme.color,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    InkWell(
-                      onTap: () => _openCategorySheet(),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(_chosenIcon(), color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _selectedSubCategory != null
-                                        ? categoryLabel(context, _selectedSubCategory!, _chosenNamesMy().$2)
-                                        : (_selectedMainCategory != null
-                                            ? localizations.selectSubCategoryHint
-                                            : localizations.chooseCategoryFallback),
-                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    _selectedMainCategory != null
-                                        ? categoryLabel(context, _selectedMainCategory!, _chosenNamesMy().$1)
-                                        : localizations.categoryAndSubCategoryFallback,
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Divider(height: 1, indent: 52),
-                    InkWell(
-                      onTap: () => _selectDate(context),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.event_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                _dateRowLabel(),
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Divider(height: 1, indent: 52),
-                    InkWell(
-                      onTap: _editNote,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.notes_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                _descriptionController.text.isEmpty
-                                    ? localizations.descriptionHint
-                                    : _descriptionController.text,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w500,
-                                  color: _descriptionController.text.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (familyBook) ...[
-                      Divider(height: 1, indent: 52),
-                      ForWhomRow(
-                        selected: _forWhom,
-                        onChanged: (picked) => setState(() => _forWhom = picked),
-                      ),
-                    ],
-                    if (canChange && _canSplit) ...[
-                      Divider(height: 1, indent: 52),
-                      InkWell(
-                        key: EditTransactionScreen.splitKey,
-                        onTap: _split,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Row(
-                            children: [
-                              Icon(Icons.call_split_rounded, color: scheme.onSurface),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      localizations.split,
-                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                    ),
-                                    SizedBox(height: 2),
-                                    Text(
-                                      localizations.splitHint,
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                    Divider(height: 1, indent: 52),
-                    InkWell(
-                      onTap: () {
-                        if (_amountText.isEmpty) {
-                          _showError(localizations.enterAmountBeforeConverting);
-                          return;
-                        }
-                        _showCurrencyConversionDialog();
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.currency_exchange_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                localizations.convertCurrency,
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              if (_repeatId != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: Container(
-                    key: const ValueKey('entry-part-of-repeat'),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: _inShownBook() ? _openRepeat : null,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.autorenew_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                _repeat == null
-                                    ? localizations.partOfRepeat
-                                    : '${localizations.partOfRepeat} · ${repeatScheduleText(_repeat!.schedule, localizations)}',
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (_inShownBook()) Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-              if (_saveError != null)
-                Container(
-                  margin: const EdgeInsets.only(top: 16),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline_rounded, color: scheme.error),
-                      SizedBox(width: 8),
-                      Expanded(child: Text(_saveError!, style: TextStyle(color: scheme.onErrorContainer))),
-                    ],
-                  ),
-                ),
-
-              SizedBox(height: 18),
-
-              // Keypad
-              // Key width from the width actually available (SafeArea +
-              // padding), not the screen width, so landscape / notches /
-              // side nav bars can't overflow the 3-per-row layout.
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final keyWidth = ((constraints.maxWidth - 16) / 3).floorToDouble();
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((k) {
-                      return _keypadKey(k, keyWidth);
-                    }).toList(),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-      ),
+      child: canChange
+          ? _form(localizations, addedBy: addedBy)
+          : _lockedPage(
+              localizations,
+              addedBy: addedBy,
+              reason: readOnly ? localizations.familyReadOnlyBanner : localizations.entryNotYoursReason,
+            ),
     );
   }
 
-  Widget _keypadKey(String label, double width) {
-    return InkWell(
-      onTap: () => _pressKey(label),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        width: width,
-        height: 52,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardTheme.color,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
+  Widget _back(AppLocalizations localizations) => IconButton(
+        tooltip: localizations.goBack,
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.maybePop(context),
+      );
+
+  Widget _form(AppLocalizations localizations, {String? addedBy}) {
+    final notice = _notice(localizations);
+    return EntryFormPage(
+      leading: _back(localizations),
+      title: localizations.editTransactionTitle,
+      actions: [
+        IconButton(
+          // The colour on the button, not the Icon, so it greys out when disabled.
+          icon: const Icon(Icons.delete_outline_rounded),
+          color: Theme.of(context).colorScheme.error,
+          tooltip: localizations.deleteTransactionTitle,
+          // Not while a save is in flight: deleting under it races the update.
+          onPressed: isSaving ? null : _showDeleteSheet,
         ),
-        child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
-            : Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+      ],
+      type: _selectedType,
+      onType: _pickType,
+      currency: _selectedCurrency,
+      amountText: _amountText,
+      // The currency of a stored entry changes by converting only.
+      onCurrency: _convertCurrency,
+      amountError: _amountError,
+      categoryError: _categoryError,
+      usual: _categoriesFit ? _usual[_selectedType] ?? const [] : const [],
+      chosen: _category,
+      loadingCategories: !_categoriesFit && _isLoadingCategories,
+      onCategory: _categoriesFit ? _pickCategory : null,
+      onMore: _openCategorySheet,
+      oneTileRow: addedBy != null,
+      fuller: addedBy != null || notice != null,
+      details: _details(localizations, addedBy: addedBy),
+      notice: notice,
+      onKey: _pressKey,
+      side: _canSplit
+          ? EntrySideButton(
+              key: EditTransactionScreen.splitKey,
+              icon: Icons.call_split_rounded,
+              label: localizations.split,
+              onTap: _split,
+            )
+          : null,
+      saveLabel: localizations.save,
+      saveReady: _amountProblem() == null && _category != null,
+      saving: showsSpinner,
+      onSave: _updateTransaction,
+    );
+  }
+
+  /// The one line above the keypad: a try that failed, else the repeat.
+  EntryNotice? _notice(AppLocalizations localizations) {
+    final failed = _failed;
+    if (failed == null) return _repeatNotice(localizations);
+    return EntryNotice(
+      kind: EntryNoticeKind.error,
+      icon: Icons.error_outline_rounded,
+      text: failed.message,
+      actionLabel: localizations.tryAgain,
+      onAction: failed.again,
+    );
+  }
+
+  /// "Part of a repeat · Monthly on the 1st".
+  EntryNotice? _repeatNotice(AppLocalizations localizations) {
+    if (_repeatId == null) return null;
+    return EntryNotice(
+      key: EditTransactionScreen.repeatKey,
+      kind: EntryNoticeKind.info,
+      icon: Icons.autorenew_rounded,
+      text: _repeat == null
+          ? localizations.partOfRepeat
+          : '${localizations.partOfRepeat} · ${repeatScheduleText(_repeat!.schedule, localizations)}',
+      onTap: _inShownBook() ? _openRepeat : null,
+    );
+  }
+
+  /// The lines of the details card.
+  List<List<Widget>> _details(AppLocalizations localizations, {String? addedBy}) {
+    final account = _accountCell(localizations);
+    final text = _descriptionController.text;
+    final note = EntryCell(
+      icon: Icons.notes_rounded,
+      label: localizations.noteLabel,
+      value: text.isEmpty ? localizations.addNoteHint : text,
+      valueColor: text.isEmpty ? Theme.of(context).colorScheme.onSurfaceVariant : null,
+      onTap: _editNote,
+    );
+    final first = [
+      if (account != null) account,
+      EntryCell(
+        icon: Icons.event_rounded,
+        label: localizations.dateLabel,
+        value: entryDayText(context, _selectedDate),
+        onTap: _pickDate,
+      ),
+    ];
+    if (!_inFamilyBook()) return [first, [note]];
+    final forWhom = ForWhomCell(selected: _forWhom, onChanged: (picked) => _change(() => _forWhom = picked));
+    if (addedBy == null) return [first, [forWhom, note]];
+    final adder = EntryCell(
+      icon: Icons.person_rounded,
+      label: localizations.addedByLabel,
+      value: addedBy,
+      onTap: null,
+    );
+    return [first, [forWhom, adder], [note]];
+  }
+
+  /// The entry as it is stored, for someone who can't change it.
+  Widget _lockedPage(AppLocalizations localizations, {String? addedBy, required String reason}) {
+    final category = _asListed(_storedCategory);
+    final account = _accountCell(localizations, locked: true);
+    final note = _stored.description?.trim() ?? '';
+    return EntryFormPage.locked(
+      leading: _back(localizations),
+      title: localizations.editTransactionTitle,
+      type: _stored.type,
+      currency: _stored.currency,
+      amountText: _storedAmount,
+      details: [
+        [
+          EntryCell(
+            icon: iconForCategory(category.icon, category.main),
+            label: localizations.categoryLabel,
+            value: categoryLabel(context, category.sub, category.subMy),
+            wraps: true,
+            onTap: null,
+          ),
+        ],
+        [
+          if (account != null) account,
+          EntryCell(
+            icon: Icons.event_rounded,
+            label: localizations.dateLabel,
+            value: entryDayText(context, _stored.date),
+            wraps: true,
+            onTap: null,
+          ),
+        ],
+        [
+          if (_inFamilyBook()) ForWhomCell(selected: _stored.forWhom, onChanged: null),
+          if (note.isNotEmpty)
+            EntryCell(
+              icon: Icons.notes_rounded,
+              label: localizations.noteLabel,
+              value: note,
+              wraps: true,
+              onTap: null,
+            ),
+        ],
+      ],
+      notice: _repeatNotice(localizations),
+      footer: Column(
+        children: [
+          for (final line in [if (addedBy != null) localizations.addedByName(addedBy), reason])
+            Text(
+              line,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, height: 1.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+        ],
       ),
     );
   }
 
   /// Changes what is on the form only; Save sends it.
-  Future<void> _showCurrencyConversionDialog() async {
-    final amount = _parsedAmount();
-    if (amount == null) {
-      _showError(AppLocalizations.of(context).pleaseEnterValidAmount);
-      return;
-    }
-    final chosen = await showConvertCurrencyDialog(context,
-        from: _selectedCurrency, amount: amount, own: widget.transaction.currency);
+  Future<void> _convertCurrency() async {
+    final localizations = AppLocalizations.of(context);
+    if (_amountText.isEmpty) return _say(localizations.enterAmountBeforeConverting);
+    final amount = typedAmount(_amountText);
+    if (amount == null) return _say(localizations.pleaseEnterValidAmount);
+    final chosen =
+        await showConvertCurrencyDialog(context, from: _selectedCurrency, amount: amount, own: _stored.currency);
     if (chosen == null || !mounted) return;
 
     final converted = amount * chosen.rate;
-    setState(() {
+    _change(() {
       _selectedCurrency = chosen.currency;
       // Another currency needs another account: re-pick its default (back in
       // the entry's own currency, its own account again).
-      _accountId = chosen.currency == widget.transaction.currency
-          ? _openingAccount
-          : _accountForNewCurrency(chosen.currency);
-      _amountText = _formatAmountForField(converted, chosen.currency);
+      _accountId = chosen.currency == _stored.currency ? _openingAccount : _accountForNewCurrency(chosen.currency);
+      _amountText = amountAsTyped(converted, chosen.currency);
+      _amountError = null;
     });
+    _say('${localizations.currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}');
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${AppLocalizations.of(context).currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}'),
-      ),
-    );
+  String? _amountProblem() {
+    final localizations = AppLocalizations.of(context);
+    if (_amountText.isEmpty) return localizations.validationAmountRequired;
+    final amount = typedAmount(_amountText);
+    if (amount == null) return localizations.validationAmountInvalid;
+    return amount <= 0 ? localizations.validationAmountPositive : null;
   }
 
   // Function to handle the update transaction logic
@@ -1028,28 +669,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
 
   Future<void> _checkAndSave() async {
     final localizations = AppLocalizations.of(context);
-
-    if (_amountText.isEmpty) {
-      _showError(localizations.validationAmountRequired);
+    final amountProblem = _amountProblem();
+    final category = _category;
+    if (amountProblem != null || category == null) {
+      setState(() {
+        _amountError = amountProblem;
+        _categoryError = category == null ? localizations.chooseCategoryFallback : null;
+      });
       return;
     }
-    final amount = _parsedAmount();
-    if (amount == null) {
-      _showError(localizations.pleaseEnterAValidAmount);
-      return;
-    }
-    if (amount <= 0) {
-      _showError(localizations.validationAmountPositive);
-      return;
-    }
-    if (_selectedMainCategory == null) {
-      _showError(localizations.validationMainCategoryRequired);
-      return;
-    }
-    if (_selectedSubCategory == null) {
-      _showError(localizations.validationSubCategoryRequired);
-      return;
-    }
+    final amount = typedAmount(_amountText)!;
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
@@ -1059,7 +688,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
     final inFamilyBook = _inFamilyBook(listen: false);
     String? accountToSend;
-    final payer = inFamilyBook && widget.transaction.paidFromAccountId != null;
+    final payer = inFamilyBook && _stored.paidFromAccountId != null;
     if (accounts != null && (!inFamilyBook || _mayPickFamilyAccount()) && (payer || _accountId != _openingAccount)) {
       final chosen = await AccountPickerField.idForSave(
         context,
@@ -1073,21 +702,21 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     }
 
     // Family book: who it is for, only when it changed (null keeps it).
-    final forWhomChanged = !sameMembers(_forWhom, widget.transaction.forWhom);
+    final forWhomChanged = !sameMembers(_forWhom, _stored.forWhom);
     final forWhomToSend = inFamilyBook && forWhomChanged ? _forWhom : null;
 
-    setState(() => _saveError = null);
+    setState(() => _failed = null);
     final success = await transactionProvider.updateTransaction(
-      transactionId: widget.transaction.id,
+      transactionId: _stored.id,
       type: _selectedType,
-      mainCategory: _selectedMainCategory!,
-      subCategory: _selectedSubCategory!,
-      categoryId: _selectedCategoryId,
+      mainCategory: category.main,
+      subCategory: category.sub,
+      categoryId: category.id,
       date: _selectedDate,
       // Always sent: an empty string tells the server to clear the note.
       description: _descriptionController.text.trim(),
       // Only when changed: a stored value the field cannot show exactly stays.
-      amount: amount == widget.transaction.amount ? null : amount,
+      amount: amount == _stored.amount ? null : amount,
       currency: _selectedCurrency,
       context: context,
       forWhom: forWhomToSend,
@@ -1099,131 +728,95 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     if (success) {
       accounts?.load();
       closeForm(true);
-    } else if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
+      return;
+    }
+    final message = transactionProvider.writeError ?? localizations.genericErrorOccurred;
+    if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: say so, then close; the caller reloads the list.
       accounts?.load();
-      _showError(transactionProvider.writeError ?? localizations.genericErrorOccurred);
+      _say(message);
       closeForm(EditTransactionScreen.changedResult);
     } else {
-      setState(() => _saveError = transactionProvider.writeError);
-      // Save is in the top bar now, and the inline error box sits at the
-      // bottom of the form, often scrolled out of view: say it where the
-      // user is looking too (the same snackbar New entry uses for errors).
-      _showError(_saveError ?? localizations.genericErrorOccurred);
+      setState(() => _failed = (message: message, again: _updateTransaction));
     }
   }
 
   // Function to show the delete confirmation sheet
   void _showDeleteSheet() {
     final localizations = AppLocalizations.of(context);
-    final familyBook = _inFamilyBook(listen: false);
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final scheme = Theme.of(context).colorScheme;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(color: scheme.errorContainer, shape: BoxShape.circle),
-                  child: Icon(Icons.delete_rounded, color: scheme.error),
-                ),
-                SizedBox(height: 14),
-                Text(localizations.deleteTransactionTitle, style: Theme.of(context).textTheme.titleLarge),
-                SizedBox(height: 8),
-                Text(localizations.deleteConfirmMessage, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
-                if (familyBook) ...[
-                  SizedBox(height: 8),
-                  Text(localizations.familyDeletedListedNote,
-                      key: const ValueKey('family-deleted-note'),
-                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
-                ],
-                // Nothing to say about one that was stopped or has ended.
-                if (_repeatId != null && (_repeat?.isActive ?? true)) ...[
-                  SizedBox(height: 8),
-                  Text(_repeat == null ? localizations.repeatStaysAsItIs : localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
-                ],
-                SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: AppTheme.errorButton(scheme),
-                    onPressed: _isDeleting
-                        ? null
-                        : () async {
-                            if (_isDeleting) return;
-                            setSheetState(() => _isDeleting = true);
-                            setState(() => _isDeleting = true);
-                            final deleted = await _deleteTransaction();
-                            // Leave the screen (and this sheet) with 'deleted'
-                            // so the caller refreshes its list.
-                            if (deleted) {
-                              closeForm('deleted');
-                            } else if (_changedMeanwhile) {
-                              if (mounted) _showError(_saveError ?? localizations.genericErrorOccurred);
-                              closeForm(EditTransactionScreen.changedResult);
-                            } else if (sheetContext.mounted && (ModalRoute.of(sheetContext)?.isCurrent ?? false)) {
-                              Navigator.pop(sheetContext);
-                            }
-                          },
-                    child: _isDeleting
-                        ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : Text(localizations.delete),
+    final said = [
+      Text(localizations.deleteConfirmMessage),
+      if (_inFamilyBook(listen: false))
+        Text(localizations.familyDeletedListedNote, key: const ValueKey('family-deleted-note')),
+      // Nothing to say about one that was stopped or has ended.
+      if (_repeatId != null && (_repeat?.isActive ?? true))
+        Text(_repeat == null ? localizations.repeatStaysAsItIs : localizations.repeatKeepsGoing),
+    ];
+    showEntrySheet<void>(
+      context,
+      title: localizations.deleteTransactionTitle,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final scheme = Theme.of(context).colorScheme;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final text in said)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: DefaultTextStyle.merge(
+                    style: TextStyle(fontSize: 15, height: 1.5, color: scheme.onSurfaceVariant),
+                    child: text,
                   ),
                 ),
-                SizedBox(height: 10),
-                Center(
-                  child: TextButton(
-                    onPressed: _isDeleting ? null : () => Navigator.pop(sheetContext),
-                    child: Text(localizations.keepItButton),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+              const SizedBox(height: 12),
+              FilledButton(
+                style: AppTheme.errorButton(scheme),
+                onPressed: _isDeleting ? null : () => _delete(sheetContext, setSheetState),
+                child: _isDeleting
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSurfaceVariant),
+                      )
+                    : Text(localizations.delete),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _isDeleting ? null : () => Navigator.pop(sheetContext),
+                child: Text(localizations.keepItButton),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  // Set when a failed delete was refused with `entry_changed`.
-  bool _changedMeanwhile = false;
-
-  // Function to handle the actual deletion of the transaction
-  Future<bool> _deleteTransaction() async {
+  Future<void> _delete(BuildContext sheetContext, StateSetter setSheetState) async {
+    if (_isDeleting) return;
+    setSheetState(() => _isDeleting = true);
+    setState(() => _failed = null);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final success = await transactionProvider.deleteTransaction(
-      widget.transaction.id,
-      context: context,
-      bookOverride: widget.book,
-    );
-
-    if (success) {
-      accounts?.load();
-      if (mounted) {
-        setState(() {
-          _isDeleting = false;
-        });
-      }
-      return true;
-    } else {
-      _changedMeanwhile = transactionProvider.writeErrorCode == EditTransactionScreen.changedResult;
-      if (_changedMeanwhile) accounts?.load();
-      if (mounted) {
-        setState(() {
-          _isDeleting = false;
-          _saveError = transactionProvider.writeError;
-        });
-      }
-      return false;
+    final deleted =
+        await transactionProvider.deleteTransaction(_stored.id, context: context, bookOverride: widget.book);
+    final changedMeanwhile =
+        !deleted && transactionProvider.writeErrorCode == EditTransactionScreen.changedResult;
+    if (deleted || changedMeanwhile) accounts?.load();
+    if (!mounted) return;
+    setState(() => _isDeleting = false);
+    // Leave the screen (and the sheet) with 'deleted' so the caller refreshes
+    // its list.
+    if (deleted) return closeForm('deleted');
+    final message = transactionProvider.writeError ?? AppLocalizations.of(context).genericErrorOccurred;
+    if (changedMeanwhile) {
+      _say(message);
+      return closeForm(EditTransactionScreen.changedResult);
     }
+    // Trying again asks again.
+    setState(() => _failed = (message: message, again: _showDeleteSheet));
+    if (sheetContext.mounted && (ModalRoute.of(sheetContext)?.isCurrent ?? false)) Navigator.pop(sheetContext);
   }
 
   // Dispose of controllers to prevent memory leaks

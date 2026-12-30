@@ -875,7 +875,7 @@ void main() {
 
     testWidgets('Edit entry', (tester) async {
       await _open(tester, EditTransactionScreen(transaction: _entry()));
-      await twice(tester, _inBar(_en.save), 'PUT', '/api/transactions/t1');
+      await twice(tester, find.byKey(EntryFormPage.saveKey), 'PUT', '/api/transactions/t1');
       expect(_result, isTrue);
     });
 

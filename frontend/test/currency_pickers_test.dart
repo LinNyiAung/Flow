@@ -28,6 +28,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -325,9 +326,9 @@ void main() {
         (tester) async {
       await _useList(_list());
       await _pump(tester, EditTransactionScreen(transaction: _entry('xts')));
-      expect(find.textContaining('${_en.amountLabel} · XTS'), findsOneWidget);
+      expect(tester.widget<CurrencyButton>(find.byKey(EntryFormPage.currencyKey)).currency.displayCode, 'XTS');
 
-      await _tap(tester, find.text(_en.convertCurrency));
+      await _tap(tester, find.byKey(EntryFormPage.currencyKey));
       expect(find.textContaining('X Test Coin (XTS)'), findsOneWidget, reason: 'the current currency');
       await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
       for (final label in ['Ks - Myanmar Kyat (MMK)', '\$ - US Dollar (USD)', '฿ - Thai Baht (THB)']) {
@@ -338,7 +339,7 @@ void main() {
     testWidgets('the picker of an entry in an active currency does not offer a switched-off one', (tester) async {
       await _useList(_list());
       await _pump(tester, EditTransactionScreen(transaction: _entry('mmk')));
-      await _tap(tester, find.text(_en.convertCurrency));
+      await _tap(tester, find.byKey(EntryFormPage.currencyKey));
       await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
       expect(find.textContaining('XTS'), findsNothing);
     });

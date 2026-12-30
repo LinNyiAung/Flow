@@ -355,73 +355,51 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
   }
 }
 
-/// A read-only "Paid from: Family wallet" line, for another member's entry
-/// whose account the person may not change.
+/// "Paid from: Family wallet" of another member's entry, whose account the
+/// person may not change: a cell of an entry form without a tap. [locked]: nothing
+/// of the entry can be changed, so it needs no sign of its own.
 class WalletLine extends StatelessWidget {
-  const WalletLine({super.key, required this.label});
+  const WalletLine({super.key = lineKey, required this.label, this.locked = false});
 
   static const Key lineKey = ValueKey('wallet-line');
 
   final String label;
+  final bool locked;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l = AppLocalizations.of(context);
-    return Container(
-      key: lineKey,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              '$label: ${l.accountFamilyWallet}',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      _FixedAccount(label: label, value: AppLocalizations.of(context).accountFamilyWallet, locked: locked);
 }
 
-/// A read-only line for an entry a family member paid from their own account:
-/// "Paid by Aye". The account itself is theirs alone and never shown.
+/// The same for an entry a family member paid from their own account: "Paid by
+/// Aye". The account itself is theirs alone and never shown.
 class PaidByLine extends StatelessWidget {
-  const PaidByLine({super.key, required this.name});
+  const PaidByLine({super.key = lineKey, required this.label, required this.name, this.locked = false});
 
   static const Key lineKey = ValueKey('paid-by-line');
 
+  final String label;
   final String name;
+  final bool locked;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      key: lineKey,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              AppLocalizations.of(context).accountPaidBy(name),
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      _FixedAccount(label: label, value: AppLocalizations.of(context).accountPaidBy(name), locked: locked);
+}
+
+class _FixedAccount extends StatelessWidget {
+  const _FixedAccount({required this.label, required this.value, required this.locked});
+
+  final String label;
+  final String value;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context) => EntryCell(
+        icon: locked ? Icons.account_balance_wallet_rounded : Icons.lock_outline_rounded,
+        label: label,
+        value: value,
+        wraps: locked,
+        onTap: null,
+      );
 }
