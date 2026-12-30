@@ -1056,8 +1056,8 @@ class AppLocalizations {
       // Localization sweep — budgets/goals batch
       'startsOnPrefix': 'Starts',
       'startsInDaysPrefix': 'Starts in',
-      'daysSuffix': 'days',
       'endedDaysAgoPrefix': 'Ended',
+      'oneDayRemaining': '1 day remaining',
       'daysRemainingSuffix': 'days remaining',
       'budgetWillStartOnPrefix': 'This budget will start on',
       'noSpendingTrackedYetSuffix': '. No spending is tracked yet.',
@@ -1299,7 +1299,9 @@ class AppLocalizations {
       'overShort': 'Over',
       'ofAmount': 'of {amount}',
       'amountOfTotal': '{amount} of {total}',
+      'oneDay': '1 day',
       'daysCount': '{n} days',
+      'oneDayAgo': '1 day ago',
       'daysAgoCount': '{n} days ago',
       'approachingBudgetBody': 'You\'ve used {percent}% of your budget. Track your spending carefully.',
       'againstCurrentCap': '{amount} against the current cap',
@@ -2579,8 +2581,8 @@ class AppLocalizations {
       // Localization sweep — budgets/goals batch
       'startsOnPrefix': 'စတင်မည်',
       'startsInDaysPrefix': 'စတင်ရန် ကျန်',
-      'daysSuffix': 'ရက်',
       'endedDaysAgoPrefix': 'ပြီးဆုံးခဲ့သည်',
+      'oneDayRemaining': '1 ရက် ကျန်ရှိသည်',
       'daysRemainingSuffix': 'ရက် ကျန်ရှိသည်',
       'budgetWillStartOnPrefix': 'ဤဘတ်ဂျက်သည်',
       'noSpendingTrackedYetSuffix': ' တွင် စတင်မည်ဖြစ်ပြီး ယခုအထိ သုံးစွဲမှု ခြေရာခံမထားသေးပါ။',
@@ -2822,7 +2824,9 @@ class AppLocalizations {
       'overShort': 'ကျော်လွန်',
       'ofAmount': '{amount} အနက်',
       'amountOfTotal': '{total} အနက် {amount}',
+      'oneDay': '1 ရက်',
       'daysCount': '{n} ရက်',
+      'oneDayAgo': '1 ရက်က',
       'daysAgoCount': '{n} ရက်က',
       'approachingBudgetBody': 'ဘတ်ဂျက်၏ {percent}% ကို သုံးပြီးပါပြီ။ သုံးစွဲမှုကို ဂရုတစိုက် စောင့်ကြည့်ပါ။',
       'againstCurrentCap': 'လက်ရှိ ကန့်သတ်ပမာဏနှင့် ယှဉ်လျှင် {amount}',
@@ -4245,9 +4249,7 @@ class AppLocalizations {
   // Localization sweep — budgets/goals batch
   String get startsOnPrefix => translate('startsOnPrefix');
   String get startsInDaysPrefix => translate('startsInDaysPrefix');
-  String get daysSuffix => translate('daysSuffix');
   String get endedDaysAgoPrefix => translate('endedDaysAgoPrefix');
-  String get daysRemainingSuffix => translate('daysRemainingSuffix');
   String get budgetWillStartOnPrefix => translate('budgetWillStartOnPrefix');
   String get noSpendingTrackedYetSuffix => translate('noSpendingTrackedYetSuffix');
   String get budgetEndedOnPrefix => translate('budgetEndedOnPrefix');
@@ -4487,10 +4489,12 @@ class AppLocalizations {
   /// "$188.50 of $1,500.00".
   String amountOfTotal(String amount, String total) =>
       translate('amountOfTotal').replaceAll('{amount}', amount).replaceAll('{total}', total);
-  String daysCount(int n) => translate('daysCount').replaceAll('{n}', '$n');
-  String daysAgoCount(int n) => translate('daysAgoCount').replaceAll('{n}', '$n');
-  /// "19 days remaining".
-  String daysRemainingCount(int n) => '$n ${translate('daysRemainingSuffix')}';
+  String daysCount(int n) => n == 1 ? translate('oneDay') : translate('daysCount').replaceAll('{n}', '$n');
+  String daysAgoCount(int n) =>
+      n == 1 ? translate('oneDayAgo') : translate('daysAgoCount').replaceAll('{n}', '$n');
+  /// "19 days remaining", "1 day remaining".
+  String daysRemainingCount(int n) =>
+      n == 1 ? translate('oneDayRemaining') : '$n ${translate('daysRemainingSuffix')}';
   String approachingBudgetBody(String percent) =>
       translate('approachingBudgetBody').replaceAll('{percent}', percent);
   /// [amount] is signed, e.g. "+$50.00".
