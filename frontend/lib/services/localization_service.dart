@@ -1594,6 +1594,14 @@ class AppLocalizations {
       'splitAddPart': 'Add a part',
       'splitNeedsTwo': 'A split needs at least two parts.',
       'splitSaveFirst': 'Save your changes first, then split the entry.',
+      // Entry forms
+      'moreLabel': 'More',
+      'addAnotherShort': 'Add another',
+      'noteLabel': 'Note',
+      'addNoteHint': 'Add a note',
+      'yesterdayLabel': 'Yesterday',
+      'pickDateLabel': 'Pick a date',
+      'searchCategories': 'Search categories',
       // Daily reminder
       'dailyReminder': 'Daily reminder',
       'dailyReminderDesc': 'Asks once a day whether you spent anything',
@@ -3140,6 +3148,14 @@ class AppLocalizations {
       'splitAddPart': 'အပိုင်း ထပ်ထည့်ရန်', // needs native review
       'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
       'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
+      // Entry forms
+      'moreLabel': 'ပိုကြည့်ရန်', // needs native review
+      'addAnotherShort': 'နောက်ထပ်', // needs native review
+      'noteLabel': 'မှတ်စု', // needs native review
+      'addNoteHint': 'မှတ်စု ထည့်ရန်', // needs native review
+      'yesterdayLabel': 'မနေ့က', // needs native review
+      'pickDateLabel': 'ရက်စွဲ ရွေးရန်', // needs native review
+      'searchCategories': 'အမျိုးအစား ရှာရန်', // needs native review
       // Daily reminder
       'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
       'dailyReminderDesc': 'ယနေ့ ငွေသုံးခဲ့သလားဟု တစ်နေ့တစ်ကြိမ် မေးပေးမည်', // needs native review
@@ -4866,6 +4882,15 @@ class AppLocalizations {
   String get splitAddPart => translate('splitAddPart');
   String get splitNeedsTwo => translate('splitNeedsTwo');
   String get splitSaveFirst => translate('splitSaveFirst');
+
+  // Entry forms
+  String get moreLabel => translate('moreLabel');
+  String get addAnotherShort => translate('addAnotherShort');
+  String get noteLabel => translate('noteLabel');
+  String get addNoteHint => translate('addNoteHint');
+  String get yesterdayLabel => translate('yesterdayLabel');
+  String get pickDateLabel => translate('pickDateLabel');
+  String get searchCategories => translate('searchCategories');
 
   // Daily reminder
   String get dailyReminder => translate('dailyReminder');

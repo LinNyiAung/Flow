@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New entry</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Noto+Sans+Myanmar:wght@500;600;700&display=swap">
+<style>
+body{margin:0}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){svg{animation:none !important}}
+</style>
+</helmet>
+<div lang="{{lang}}" style="position: relative; width: {{w}}; height: {{h}}; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: {{c.bg}}; color: {{c.ink}}; font-family: Manrope, 'Noto Sans Myanmar', system-ui, sans-serif; font-weight: 600; font-size: 14px">
+<div style="flex: none; height: {{barH}}; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; gap: 4px">
+<button type="button" aria-label="{{leadLabel}}" onClick="{{onClose}}" style="flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: {{c.ink}}; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="{{leadIcon}}"/></svg>
+</button>
+<h1 style="flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 28px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{heading}}</h1>
+<sc-if value="{{showAi}}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-label="{{t.speak}}" onClick="{{onVoice}}" style="flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: {{c.accent}}; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15a.998.998 0 0 0-.98-.85c-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08a6.993 6.993 0 0 0 5.91-5.78c.1-.6-.39-1.14-1-1.14z"/></svg>
+</button>
+<button type="button" aria-label="{{t.scan}}" onClick="{{onScan}}" style="flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: {{c.accent}}; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6c-.55 0-1-.45-1-1V2c0-.55.45-1 1-1h3c.55 0 1 .45 1 1s-.45 1-1 1H4v2c0 .55-.45 1-1 1zm14-4c0 .55.45 1 1 1h2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1h-3c-.55 0-1 .45-1 1zM3 18c-.55 0-1 .45-1 1v3c0 .55.45 1 1 1h3c.55 0 1-.45 1-1s-.45-1-1-1H4v-2c0-.55-.45-1-1-1zm14 4c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-3c0-.55-.45-1-1-1s-1 .45-1 1v2h-2c-.55 0-1 .45-1 1zm2-4c0 1.1-.9 2-2 2H7c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2v12zM9 9c0 .55.45 1 1 1h4c.55 0 1-.45 1-1s-.45-1-1-1h-4c-.55 0-1 .45-1 1zm0 3c0 .55.45 1 1 1h4c.55 0 1-.45 1-1s-.45-1-1-1h-4c-.55 0-1 .45-1 1zm0 3c0 .55.45 1 1 1h4c.55 0 1-.45 1-1s-.45-1-1-1h-4c-.55 0-1 .45-1 1z"/></svg>
+</button>
+</sc-if>
+<sc-if value="{{canDelete}}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="{{t.delTitle}}" onClick="{{openDelete}}" style="flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: {{c.err}}; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex: none"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v10zM18 4h-2.5l-.71-.71c-.18-.18-.44-.29-.7-.29H9.91c-.26 0-.52.11-.7.29L8.5 4H6c-.55 0-1 .45-1 1s.45 1 1 1h12c.55 0 1-.45 1-1s-.45-1-1-1z"/></svg></button>
+</sc-if>
+</div>
+
+<div style="flex: none; padding: 0 16px {{togGap}}">
+<div style="height: {{togH}}; box-sizing: border-box; padding: 3px; display: flex; border-radius: 14px; background: {{c.track}}">
+<sc-for list="{{types}}" as="ty" hint-placeholder-count="2">
+<button type="button" aria-pressed="{{ty.on}}" onClick="{{ty.pick}}" style="flex: 1; min-width: 0; border: 0; padding: 0 4px; border-radius: 11px; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; background: {{ty.bg}}; color: {{ty.fg}}">{{ty.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<sc-if value="{{hasFamily}}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; display: flex; justify-content: center; padding: 8px 16px 0">
+<button type="button" onClick="{{flipBook}}" style="height: 44px; max-width: 100%; box-sizing: border-box; padding: 0 16px; border: 0; border-radius: 22px; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; cursor: pointer; background: {{bookBg}}; color: {{bookFg}}">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="{{bookIcon}}"/></svg>
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{bookText}}</span>
+<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m6.14 11.86-2.78 2.79c-.19.2-.19.51 0 .71l2.78 2.79c.31.32.85.09.85-.35V16H13c.55 0 1-.45 1-1s-.45-1-1-1H6.99v-1.79c0-.45-.54-.67-.85-.35zm14.51-3.21-2.78-2.79c-.31-.32-.85-.09-.85.35V8H11c-.55 0-1 .45-1 1s.45 1 1 1h6.01v1.79c0 .45.54.67.85.35l2.78-2.79c.2-.19.2-.51.01-.7z"/></svg>
+</button>
+</div>
+</sc-if>
+
+<div style="flex: 1; min-height: 0; padding: 0 16px; display: flex; flex-direction: column; align-items: center; justify-content: center">
+<div style="max-width: 100%; display: flex; align-items: center; gap: 10px">
+<button type="button" aria-label="{{t.currency}}" onClick="{{openCurrency}}" style="flex: none; height: 44px; padding: 0 8px 0 14px; border: 0; border-radius: 22px; display: flex; align-items: center; gap: 2px; font: inherit; font-size: 18px; font-weight: 700; cursor: pointer; background: {{c.track}}; color: {{c.ink}}">{{sym}}
+<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.88 9.29 12 13.17 8.12 9.29a.996.996 0 1 0-1.41 1.41l4.59 4.59c.39.39 1.02.39 1.41 0l4.59-4.59a.996.996 0 0 0 0-1.41c-.39-.38-1.03-.39-1.42 0z"/></svg>
+</button>
+<div aria-live="polite" style="white-space: nowrap; font-size: {{amountSize}}; line-height: 1.1; font-weight: 800; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; color: {{amountInk}}">{{amountText}}</div>
+</div>
+<sc-if value="{{topError}}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="font-size: 12px; line-height: 18px; color: {{c.err}}">{{topError}}</div>
+</sc-if>
+</div>
+
+<sc-if value="{{roomy}}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 24px; padding: 0 20px 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: {{c.muted}}">
+<span>{{t.category}}</span>
+<span role="status" style="color: {{c.err}}">{{catError}}</span>
+</div>
+</sc-if>
+
+<sc-if value="{{isTiles}}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; padding: 0 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{tiles}}" as="tile" hint-placeholder-count="8">
+<button type="button" aria-pressed="{{tile.on}}" onClick="{{tile.pick}}" style="height: {{tileH}}; min-width: 0; box-sizing: border-box; padding: 6px 3px; border: 0; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: inherit; font-size: {{tileFont}}; line-height: {{tileLine}}; cursor: pointer; box-shadow: 0 1px 3px rgba(16,24,21,0.08); background: {{tile.bg}}; color: {{tile.fg}}">
+<sc-if value="{{tile.one}}" hint-placeholder-val="{{ true }}">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="{{tile.ic}}" aria-hidden="true" style="flex: none"><path d="{{tile.icon}}"/></svg>
+</sc-if>
+<sc-if value="{{tile.more}}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="flex: none; display: grid; grid-template-columns: repeat(2, 16px); gap: 4px">
+<sc-for list="{{peek}}" as="m" hint-placeholder-count="4"><svg width="16" height="16" viewBox="0 0 24 24" fill="{{tile.ic}}"><path d="{{m.icon}}"/></svg></sc-for>
+</span>
+</sc-if>
+<span style="max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: center">{{tile.label}}</span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+
+<div style="flex: none; margin: {{cardMargin}}; border-radius: 16px; overflow: hidden; background: {{c.card}}; box-shadow: 0 1px 3px rgba(16,24,21,0.08); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0">
+<sc-for list="{{cells}}" as="cell" hint-placeholder-count="3">
+<button type="button" onClick="{{cell.open}}" style="grid-column: {{cell.span}}; height: {{cellH}}; min-width: 0; box-sizing: border-box; padding: 0 12px; border: 0; border-top: {{cell.top}}; border-left: {{cell.left}}; background: transparent; display: flex; align-items: center; gap: 10px; font: inherit; text-align: left; cursor: pointer; color: {{c.ink}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="{{c.muted}}" aria-hidden="true" style="flex: none"><path d="{{cell.icon}}"/></svg>
+<span style="min-width: 0; display: flex; flex-direction: column">
+<span style="font-size: 11px; line-height: {{cellLabelLine}}; color: {{c.muted}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{cell.label}}</span>
+<span style="font-size: 14px; line-height: 20px; color: {{cell.fg}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{cell.value}}</span>
+</span>
+</button>
+</sc-for>
+</div>
+
+<sc-if value="{{isOpen}}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; box-sizing: border-box; padding: {{dockPad}}; background: {{c.card}}; border-radius: 24px 24px 0 0; box-shadow: 0 -2px 12px rgba(16,24,21,0.07); display: flex; flex-direction: column; gap: {{dockGap}}">
+<sc-if value="{{hasAdded}}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{openAdded}}" style="height: 44px; padding: 0 10px 0 14px; border: 0; border-radius: 14px; display: flex; align-items: center; gap: 8px; font: inherit; cursor: pointer; background: {{c.tonal}}; color: {{c.onTonal}}">
+<span style="flex: 1; text-align: left">{{addedText}}</span>
+<span style="font-weight: 800; font-variant-numeric: tabular-nums">{{addedTotal}}</span>
+<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.29 6.71a.996.996 0 0 0 0 1.41L13.17 12l-3.88 3.88a.996.996 0 1 0 1.41 1.41l4.59-4.59a.996.996 0 0 0 0-1.41L10.7 6.7c-.38-.38-1.02-.38-1.41.01z"/></svg>
+</button>
+</sc-if>
+<sc-if value="{{isPart}}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{openPart}}" style="height: 44px; padding: 0 10px 0 14px; border: 0; border-radius: 14px; display: flex; align-items: center; gap: 10px; font: inherit; text-align: left; cursor: pointer; background: {{c.tonal}}; color: {{c.onTonal}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex: none"><path d="M12 6v1.79c0 .45.54.67.85.35l2.79-2.79c.2-.2.2-.51 0-.71l-2.79-2.79a.5.5 0 0 0-.85.36V4c-4.42 0-8 3.58-8 8 0 1.04.2 2.04.57 2.95.27.67 1.13.85 1.64.34.27-.27.38-.68.23-1.04C6.15 13.56 6 12.79 6 12c0-3.31 2.69-6 6-6zm5.79 2.71c-.27.27-.38.69-.23 1.04.28.7.44 1.46.44 2.25 0 3.31-2.69 6-6 6v-1.79c0-.45-.54-.67-.85-.35l-2.79 2.79c-.2.2-.2.51 0 .71l2.79 2.79a.5.5 0 0 0 .85-.35V20c4.42 0 8-3.58 8-8 0-1.04-.2-2.04-.57-2.95-.27-.67-1.13-.85-1.64-.34z"/></svg><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{partText}}</span><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex: none"><path d="M9.29 6.71a.996.996 0 0 0 0 1.41L13.17 12l-3.88 3.88a.996.996 0 1 0 1.41 1.41l4.59-4.59a.996.996 0 0 0 0-1.41L10.7 6.7c-.38-.38-1.02-.38-1.41.01z"/></svg></button>
+</sc-if>
+<sc-if value="{{isReadOnly}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="padding: 10px 14px; border-radius: 14px; font-size: 13px; line-height: 18px; background: {{c.goldBg}}; color: {{c.onGold}}">{{t.readOnly}}</div>
+</sc-if>
+<sc-if value="{{isFail}}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="height: 48px; box-sizing: border-box; padding: 0 4px 0 14px; border-radius: 14px; display: flex; align-items: center; gap: 10px; background: {{c.errBg}}; color: {{c.onErr}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex: none"><path d="M12 7c.55 0 1 .45 1 1v4c0 .55-.45 1-1 1s-1-.45-1-1V8c0-.55.45-1 1-1zm-.01-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm1-3h-2v-2h2v2z"/></svg><span style="flex: 1">{{t.failed}}</span>
+<button type="button" onClick="{{save}}" style="height: 44px; padding: 0 12px; border: 0; background: transparent; color: {{c.onErr}}; font: inherit; font-weight: 800; cursor: pointer">{{t.again}}</button>
+</div>
+</sc-if>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: {{keyGap}}">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="12">
+<button type="button" aria-label="{{k.name}}" onClick="{{k.press}}" style="height: {{keyH}}; border: 0; border-radius: 14px; display: flex; align-items: center; justify-content: center; font: inherit; font-size: 22px; cursor: pointer; background: {{c.key}}; color: {{c.ink}}">
+<sc-if value="{{k.back}}" hint-placeholder-val="{{ false }}">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22 3H7c-.69 0-1.23.35-1.59.88L.37 11.45c-.22.34-.22.77 0 1.11l5.04 7.56c.36.52.9.88 1.59.88h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-3.7 13.3a.996.996 0 0 1-1.41 0L14 13.41l-2.89 2.89a.996.996 0 1 1-1.41-1.41L12.59 12 9.7 9.11a.996.996 0 1 1 1.41-1.41L14 10.59l2.89-2.89a.996.996 0 1 1 1.41 1.41L15.41 12l2.89 2.89c.38.38.38 1.02 0 1.41z"/></svg>
+</sc-if>
+<span>{{k.text}}</span>
+</button>
+</sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<sc-if value="{{canAdd}}" hint-placeholder-val="{{ true }}">
+<button type="button" onClick="{{sideTap}}" style="flex: none; height: {{saveH}}; padding: 0 16px 0 12px; box-sizing: border-box; border: 1px solid {{c.outline}}; border-radius: 20px; display: flex; align-items: center; gap: 6px; font: inherit; white-space: nowrap; cursor: pointer; background: transparent; color: {{c.accent}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="{{sideIcon}}"/></svg>
+{{sideText}}
+</button>
+</sc-if>
+<button type="button" onClick="{{save}}" style="flex: 1; min-width: 0; height: {{saveH}}; border: 0; border-radius: 20px; font: inherit; font-size: 16px; font-weight: 700; white-space: nowrap; cursor: pointer; background: {{saveBg}}; color: {{saveFg}}"><sc-if value="{{notSaving}}" hint-placeholder-val="{{ true }}">{{saveText}}</sc-if><sc-if value="{{isSaving}}" hint-placeholder-val="{{ false }}"><svg role="img" aria-label="{{t.save}}" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="display: block; margin: 0 auto; animation: turn 0.9s linear infinite"><path d="M12 3a9 9 0 1 1-9 9"/></svg></sc-if></button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isLocked}}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; padding: 4px 32px; font-size: 14px; line-height: 21px; color: {{c.muted}}; text-align: center">{{t.addedBy}}<br>{{t.locked}}</div>
+</sc-if>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 16px; right: 16px; top: {{barH}}; padding: 14px 16px; border-radius: 12px; background: #1F2A25; color: #EDF3F0; font-size: 14px; line-height: 20px">{{toast}}</div>
+</sc-if>
+
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column">
+<button type="button" aria-label="{{t.close}}" onClick="{{closeSheet}}" style="flex: 1; min-height: 60px; border: 0; padding: 0; margin: 0 0 -28px; background: rgba(0,0,0,0.45); cursor: pointer"></button>
+<div role="dialog" aria-label="{{sheetTitle}}" style="position: relative; flex: none; max-height: 86%; box-sizing: border-box; padding: 8px 0 20px; border-radius: 28px 28px 0 0; background: {{c.bg}}; display: flex; flex-direction: column">
+<div style="flex: none; padding: 4px 8px 8px 20px; display: flex; align-items: center; justify-content: space-between">
+<h2 style="margin: 0; font-size: 20px; line-height: 32px; font-weight: 700">{{sheetTitle}}</h2>
+<button type="button" aria-label="{{t.close}}" onClick="{{closeSheet}}" style="width: 44px; height: 44px; border: 0; border-radius: 22px; background: transparent; color: {{c.muted}}; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.3 5.71a.996.996 0 0 0-1.41 0L12 10.59 7.11 5.7A.996.996 0 1 0 5.7 7.11L10.59 12 5.7 16.89a.996.996 0 1 0 1.41 1.41L12 13.41l4.89 4.89a.996.996 0 1 0 1.41-1.41L13.41 12l4.89-4.89c.38-.38.38-1.02 0-1.4z"/></svg>
+</button>
+</div>
+
+<sc-if value="{{isCat}}" hint-placeholder-val="{{ false }}">
+<label style="flex: none; margin: 0 16px 8px; height: 48px; padding: 0 14px; border: 1px solid {{c.outline}}; border-radius: 12px; display: flex; align-items: center; gap: 10px; background: {{c.card}}; color: {{c.muted}}">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 0 0 1.48-5.34c-.47-2.78-2.79-5-5.59-5.34a6.505 6.505 0 0 0-7.27 7.27c.34 2.8 2.56 5.12 5.34 5.59a6.5 6.5 0 0 0 5.34-1.48l.27.28v.79l4.25 4.25c.41.41 1.08.41 1.49 0 .41-.41.41-1.08 0-1.49L15.5 14zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+<input type="text" aria-label="{{t.searchCat}}" placeholder="{{t.searchCat}}" value="{{query}}" onChange="{{onQuery}}" style="flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; font: inherit; font-size: 15px; color: {{c.ink}}">
+</label>
+<div style="height: 560px; min-height: 0; flex: 0 1 auto; overflow-y: auto; padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 18px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: {{c.muted}}">
+{{g.label}}</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{g.subs}}" as="s" hint-placeholder-count="5">
+<button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}" style="min-height: 44px; padding: 0 14px 0 10px; border: 0; border-radius: 12px; display: flex; align-items: center; gap: 8px; font: inherit; text-align: left; cursor: pointer; background: {{s.bg}}; color: {{s.fg}}; box-shadow: 0 1px 2px rgba(16,24,21,0.08)"><svg width="20" height="20" viewBox="0 0 24 24" fill="{{s.ic}}" aria-hidden="true" style="flex: none"><path d="{{s.icon}}"/></svg>{{s.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+<sc-if value="{{noGroups}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 24px 0; text-align: center; color: {{c.muted}}">{{noCatText}}</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{isDel}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 20px; display: flex; flex-direction: column; gap: 8px">
+<p style="margin: 0; font-size: 15px; line-height: 23px; font-weight: 500; color: {{c.muted}}">{{t.delText}}</p>
+<p style="margin: 0 0 12px; font-size: 15px; line-height: 23px; font-weight: 500; color: {{c.muted}}">{{t.delRepeat}}</p>
+<button type="button" onClick="{{doDelete}}" style="height: 52px; border: 0; border-radius: 20px; background: {{c.err}}; color: {{c.errInk}}; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer">{{t.del2}}</button>
+<button type="button" onClick="{{closeSheet}}" style="height: 48px; border: 0; background: transparent; color: {{c.accent}}; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer">{{t.keep}}</button>
+</div>
+</sc-if>
+
+<sc-if value="{{isNote}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 16px">
+<input type="text" aria-label="{{t.note}}" placeholder="{{t.noteHint}}" value="{{note}}" onChange="{{onNote}}" style="width: 100%; height: 52px; box-sizing: border-box; padding: 0 16px; border: 1px solid {{c.outline}}; border-radius: 12px; background: {{c.card}}; color: {{c.ink}}; font: inherit; font-size: 15px">
+</div>
+</sc-if>
+
+<sc-if value="{{hasRows}}" hint-placeholder-val="{{ false }}">
+<div style="margin: 0 16px; border-radius: 16px; overflow: hidden; background: {{c.card}}">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{r.on}}" onClick="{{r.pick}}" style="width: 100%; min-height: 54px; box-sizing: border-box; padding: 0 16px; border: 0; border-top: {{r.top}}; background: transparent; display: flex; align-items: center; gap: 14px; font: inherit; font-size: 15px; text-align: left; cursor: pointer; color: {{c.ink}}">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="{{c.muted}}" aria-hidden="true" style="flex: none"><path d="{{r.icon}}"/></svg>
+<span style="flex: 1; min-width: 0">{{r.label}}</span>
+<span style="color: {{c.muted}}; font-size: 14px">{{r.side}}</span>
+<sc-if value="{{r.on}}" hint-placeholder-val="{{ false }}">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="{{c.accent}}" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM9.29 16.29 5.7 12.7a.996.996 0 1 1 1.41-1.41L10 14.17l6.88-6.88a.996.996 0 1 1 1.41 1.41l-7.59 7.59a.996.996 0 0 1-1.41 0z"/></svg>
+</sc-if>
+</button>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isWhen}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 16px">
+<label style="height: 52px; box-sizing: border-box; padding: 0 16px; border: 1px solid {{c.outline}}; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: {{c.card}}">{{t.pickDate}}
+<input type="date" value="{{dateValue}}" onChange="{{onDate}}" style="border: 0; background: transparent; color: {{c.ink}}; font: inherit; color-scheme: {{scheme}}">
+</label>
+</div>
+</sc-if>
+
+<sc-if value="{{isRepeat}}" hint-placeholder-val="{{ false }}">
+<div style="min-height: 0; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{freqs}}" as="x" hint-placeholder-count="5"><button type="button" aria-pressed="{{x.on}}" onClick="{{x.pick}}" style="min-height: 44px; padding: 0 13px; border: 0; border-radius: 12px; font: inherit; cursor: pointer; background: {{x.bg}}; color: {{x.fg}}">{{x.label}}</button></sc-for>
+</div>
+<sc-if value="{{isWeekly}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; line-height: 20px; color: {{c.muted}}">{{t.repeatOn}}</div>
+<div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px">
+<sc-for list="{{weekdays}}" as="x" hint-placeholder-count="7"><button type="button" aria-pressed="{{x.on}}" onClick="{{x.pick}}" style="height: 44px; padding: 0; border: 0; border-radius: 12px; font: inherit; font-size: 13px; cursor: pointer; background: {{x.bg}}; color: {{x.fg}}">{{x.label}}</button></sc-for>
+</div></div>
+</sc-if>
+<sc-if value="{{isYearly}}" hint-placeholder-val="{{ false }}">
+<div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px">
+<sc-for list="{{months}}" as="x" hint-placeholder-count="12"><button type="button" aria-pressed="{{x.on}}" onClick="{{x.pick}}" style="height: 44px; padding: 0; border: 0; border-radius: 12px; font: inherit; font-size: 13px; cursor: pointer; background: {{x.bg}}; color: {{x.fg}}">{{x.label}}</button></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{hasDays}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; line-height: 20px; color: {{c.muted}}">{{t.dayOfMonth}}</div>
+<div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px">
+<sc-for list="{{monthDays}}" as="x" hint-placeholder-count="31"><button type="button" aria-pressed="{{x.on}}" onClick="{{x.pick}}" style="height: 44px; padding: 0; border: 0; border-radius: 12px; font: inherit; cursor: pointer; background: {{x.bg}}; color: {{x.fg}}">{{x.label}}</button></sc-for>
+</div></div>
+</sc-if>
+<sc-if value="{{repeats}}" hint-placeholder-val="{{ false }}">
+<label style="flex: none; height: 52px; box-sizing: border-box; padding: 0 16px; border: 1px solid {{c.outline}}; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: {{c.card}}">{{t.endDate}}
+<input type="date" value="{{rEnd}}" onChange="{{onEnd}}" style="border: 0; background: transparent; color: {{c.ink}}; font: inherit; color-scheme: {{scheme}}"></label>
+<div style="padding: 12px 16px; border-radius: 12px; background: {{c.tonal}}; color: {{c.onTonal}}; font-size: 13px; line-height: 20px"><div style="font-weight: 700">{{t.next5}}</div>{{nextDates}}</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{whyWallet}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 12px 16px 0; padding: 12px 16px; border-radius: 12px; background: {{c.goldBg}}; color: {{c.onGold}}; font-size: 13px; line-height: 20px">{{whyWallet}}</p>
+</sc-if>
+
+<sc-if value="{{hasDone}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px; margin-top: {{doneTop}}"><button type="button" onClick="{{closeSheet}}" style="width: 100%; height: 52px; border: 0; border-radius: 20px; background: {{c.primary}}; color: #FFFFFF; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer">{{t.done}}</button></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","my"],"default":"en"},"dark":{"editor":"boolean","default":false},"family":{"editor":"boolean","default":false},"compact":{"editor":"boolean","default":false},"start":{"editor":null,"default":"empty"},"$preview":{"width":390,"height":844}}'>
+const I = {
+  wallet: 'M10 16V8a2 2 0 0 1 2-2h9V5c0-1.1-.9-2-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-1h-9a2 2 0 0 1-2-2zm3-8c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h9V8h-9zm3 5.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z',
+  event: 'M16 13h-3c-.55 0-1 .45-1 1v3c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-3c0-.55-.45-1-1-1zm0-10v1H8V3c0-.55-.45-1-1-1s-1 .45-1 1v1H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-1V3c0-.55-.45-1-1-1s-1 .45-1 1zm2 17H6c-.55 0-1-.45-1-1V9h14v10c0 .55-.45 1-1 1z',
+  notes: 'M20 11H4c-.55 0-1 .45-1 1s.45 1 1 1h16c.55 0 1-.45 1-1s-.45-1-1-1zM4 18h10c.55 0 1-.45 1-1s-.45-1-1-1H4c-.55 0-1 .45-1 1s.45 1 1 1zM20 6H4c-.55 0-1 .45-1 1v.01c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V7c0-.55-.45-1-1-1z',
+  groups: 'M12 12.75c1.63 0 3.07.39 4.24.9 1.08.48 1.76 1.56 1.76 2.73V17c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-.61c0-1.18.68-2.26 1.76-2.73 1.17-.52 2.61-.91 4.24-.91zM4 13c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm1.13 1.1c-.37-.06-.74-.1-1.13-.1-.99 0-1.93.21-2.78.58A2.01 2.01 0 0 0 0 16.43V17c0 .55.45 1 1 1h3.5v-1.61c0-.83.23-1.61.63-2.29zM20 13c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm4 3.43c0-.81-.48-1.53-1.22-1.85A6.95 6.95 0 0 0 20 14c-.39 0-.76.04-1.13.1.4.68.63 1.46.63 2.29V18H23c.55 0 1-.45 1-1v-.57zM12 6c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z',
+  family: 'M16 4c0-1.11.89-2 2-2s2 .89 2 2-.89 2-2 2-2-.89-2-2zm4 17v-5h1.11c.68 0 1.16-.67.95-1.32l-2.1-6.31A2.01 2.01 0 0 0 18.06 7h-.12a2 2 0 0 0-1.9 1.37l-.86 2.58c1.08.6 1.82 1.73 1.82 3.05v8h2c.55 0 1-.45 1-1zm-7.5-9.5c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5S11 9.17 11 10s.67 1.5 1.5 1.5zM5.5 6c1.11 0 2-.89 2-2s-.89-2-2-2-2 .89-2 2 .89 2 2 2zm2 15v-6H8c.55 0 1-.45 1-1V9c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v5c0 .55.45 1 1 1h.5v6c0 .55.45 1 1 1h2c.55 0 1-.45 1-1zm2.5-7v3c0 .55.45 1 1 1v3c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-3c.55 0 1-.45 1-1v-3c0-.82-.68-1.5-1.5-1.5h-2c-.82 0-1.5.68-1.5 1.5',
+  person: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4z',
+  apps: 'M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z',
+  cart: 'M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 3c0 .55.45 1 1 1h1l3.6 7.59-1.35 2.44C4.52 15.37 5.48 17 7 17h11c.55 0 1-.45 1-1s-.45-1-1-1H7l1.1-2h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A.996.996 0 0 0 20.01 4H5.21l-.67-1.43a.993.993 0 0 0-.9-.57H2c-.55 0-1 .45-1 1zm16 15c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z',
+  taxi: 'M18.92 6.01C18.72 5.42 18.16 5 17.5 5H15V4c0-.55-.45-1-1-1h-4c-.55 0-1 .45-1 1v1H6.5c-.66 0-1.21.42-1.42 1.01l-1.97 5.67c-.07.21-.11.43-.11.66v7.16c0 .83.67 1.5 1.5 1.5S6 20.33 6 19.5V19h12v.5c0 .82.67 1.5 1.5 1.5.82 0 1.5-.67 1.5-1.5v-7.16c0-.22-.04-.45-.11-.66l-1.97-5.67zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z',
+  food: 'M16 6v6c0 1.1.9 2 2 2h1v7c0 .55.45 1 1 1s1-.45 1-1V3.13c0-.65-.61-1.13-1.24-.98C17.6 2.68 16 4.51 16 6zm-5 3H9V3c0-.55-.45-1-1-1s-1 .45-1 1v6H5V3c0-.55-.45-1-1-1s-1 .45-1 1v6c0 2.21 1.79 4 4 4v8c0 .55.45 1 1 1s1-.45 1-1v-8c2.21 0 4-1.79 4-4V3c0-.55-.45-1-1-1s-1 .45-1 1v6z',
+  phone: 'M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z',
+  bolt: 'M10.67 21c-.35 0-.62-.31-.57-.66L11 14H7.5c-.88 0-.33-.75-.31-.78 1.26-2.23 3.15-5.53 5.65-9.93a.577.577 0 0 1 1.07.37l-.9 6.34h3.51c.4 0 .62.19.4.66-3.29 5.74-5.2 9.09-5.75 10.05-.1.18-.29.29-.5.29z',
+  fuel: 'm19.77 7.23.01-.01-3.19-3.19a.754.754 0 0 0-1.06 0c-.29.29-.29.77 0 1.06l1.58 1.58c-1.05.4-1.76 1.47-1.58 2.71.16 1.1 1.1 1.99 2.2 2.11.47.05.88-.03 1.27-.2v7.21c0 .55-.45 1-1 1s-1-.45-1-1V14c0-1.1-.9-2-2-2h-1V5c0-1.1-.9-2-2-2H6c-1.1 0-2 .9-2 2v15c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-6.5h1.5v4.86c0 1.31.94 2.5 2.24 2.63a2.5 2.5 0 0 0 2.76-2.49V9c0-.69-.28-1.32-.73-1.77zM12 10H6V6c0-.55.45-1 1-1h4c.55 0 1 .45 1 1v4zm6 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z',
+  cafe: 'M20 3H6c-1.1 0-2 .9-2 2v8c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 5h-2V5h2v3zM3 21h16c.55 0 1-.45 1-1s-.45-1-1-1H3c-.55 0-1 .45-1 1s.45 1 1 1z',
+  work: 'M20 6h-4V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-6 0h-4V4h4v2z',
+  gift: 'M20 6h-2.18c.11-.31.18-.65.18-1a2.996 2.996 0 0 0-5.5-1.65l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V9c0-.55.45-1 1-1h4.08L7.6 10.02a.995.995 0 0 0 .22 1.4c.44.32 1.07.22 1.39-.22L12 7.4l2.79 3.8c.32.44.95.54 1.39.22.45-.32.55-.95.22-1.4L14.92 8H19c.55 0 1 .45 1 1v5z',
+  trend: 'm16.85 6.85 1.44 1.44-4.88 4.88-3.29-3.29a.996.996 0 0 0-1.41 0l-6 6.01a.996.996 0 1 0 1.41 1.41L9.41 12l3.29 3.29c.39.39 1.02.39 1.41 0l5.59-5.58 1.44 1.44a.5.5 0 0 0 .85-.35V6.5a.48.48 0 0 0-.49-.5h-4.29a.5.5 0 0 0-.36.85z',
+  cash: 'M23 8v10c0 1.1-.9 2-2 2H5c-.55 0-1-.45-1-1s.45-1 1-1h16V8c0-.55.45-1 1-1s1 .45 1 1zM4 16c-1.66 0-3-1.34-3-3V7c0-1.66 1.34-3 3-3h12c1.66 0 3 1.34 3 3v7c0 1.1-.9 2-2 2H4zm3-6c0 1.66 1.34 3 3 3s3-1.34 3-3-1.34-3-3-3-3 1.34-3 3z',
+  bank: 'M4 11.5v4c0 .83.67 1.5 1.5 1.5S7 16.33 7 15.5v-4c0-.83-.67-1.5-1.5-1.5S4 10.67 4 11.5zm6 0v4c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5zM3.5 22h16c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5h-16c-.83 0-1.5.67-1.5 1.5S2.67 22 3.5 22zM16 11.5v4c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5zM10.57 1.49l-7.9 4.16c-.41.21-.67.64-.67 1.1C2 7.44 2.56 8 3.25 8h16.51C20.44 8 21 7.44 21 6.75c0-.46-.26-.89-.67-1.1l-7.9-4.16c-.58-.31-1.28-.31-1.86 0z',
+  home: 'M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z',
+  heart: 'M13.35 20.13c-.76.69-1.93.69-2.69-.01l-.11-.1C5.3 15.27 1.87 12.16 2 8.28c.06-1.7.93-3.33 2.34-4.29 2.64-1.8 5.9-.96 7.66 1.1 1.76-2.06 5.02-2.91 7.66-1.1 1.41.96 2.28 2.59 2.34 4.29.14 3.88-3.3 6.99-8.55 11.76l-.1.09z',
+  bus: 'M4 16c0 .88.39 1.67 1 2.22v1.28c0 .83.67 1.5 1.5 1.5S8 20.33 8 19.5V19h8v.5c0 .82.67 1.5 1.5 1.5.82 0 1.5-.67 1.5-1.5v-1.28c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z',
+  bag: 'M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-8 4c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2zm2-6c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm4 6c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2z',
+  movie: 'm18 4 1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L15 4h-2l1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L10 4H8l1.82 3.64c.08.16-.04.36-.22.36H7.62c-.38 0-.73-.21-.9-.55L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-.55-.45-1-1-1h-3z',
+  school: 'M5 13.18v2.81c0 .73.4 1.41 1.04 1.76l5 2.73c.6.33 1.32.33 1.92 0l5-2.73c.64-.35 1.04-1.03 1.04-1.76v-2.81l-6.04 3.3c-.6.33-1.32.33-1.92 0L5 13.18zm6.04-9.66-8.43 4.6c-.69.38-.69 1.38 0 1.76l8.43 4.6c.6.33 1.32.33 1.92 0L21 10.09V16c0 .55.45 1 1 1s1-.45 1-1V9.59c0-.37-.2-.7-.52-.88l-9.52-5.19a2.04 2.04 0 0 0-1.92 0z',
+  flight: 'M21 14.58c0-.36-.19-.69-.49-.89L13 9V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-7.51 4.69a1.05 1.05 0 0 0 .87 1.89L10 13.5V19l-1.8 1.35a.48.48 0 0 0-.2.4v.59c0 .33.32.57.64.48L11.5 21l2.86.82c.32.09.64-.15.64-.48v-.59a.48.48 0 0 0-.2-.4L13 19v-5.5l6.64 2.08c.68.21 1.36-.3 1.36-1z',
+  laptop: 'M20 18c1.1 0 1.99-.9 1.99-2L22 5c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2H0c0 1.1.9 2 2 2h20c1.1 0 2-.9 2-2h-4zM5 5h14c.55 0 1 .45 1 1v9c0 .55-.45 1-1 1H5c-.55 0-1-.45-1-1V6c0-.55.45-1 1-1zm7 14c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z',
+  store: 'M5 6h14c.55 0 1-.45 1-1s-.45-1-1-1H5c-.55 0-1 .45-1 1s.45 1 1 1zm15.16 1.8c-.09-.46-.5-.8-.98-.8H4.82c-.48 0-.89.34-.98.8l-1 5c-.12.62.35 1.2.98 1.2H4v5c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-5h4v5c0 .55.45 1 1 1s1-.45 1-1v-5h.18c.63 0 1.1-.58.98-1.2l-1-5zM12 18H6v-4h6v4z',
+  replay: 'M12 5V2.21c0-.45-.54-.67-.85-.35l-3.8 3.79c-.2.2-.2.51 0 .71l3.79 3.79c.32.31.86.09.86-.36V7c3.73 0 6.68 3.42 5.86 7.29-.47 2.27-2.31 4.1-4.57 4.57-3.57.75-6.75-1.7-7.23-5.01a1 1 0 0 0-.98-.85c-.6 0-1.08.53-1 1.13.62 4.39 4.8 7.64 9.53 6.72 3.12-.61 5.63-3.12 6.24-6.24C20.84 9.48 16.94 5 12 5z',
+  exchange: 'M12 23c5.7 0 10.39-4.34 10.95-9.9.06-.59-.41-1.1-1-1.1-.51 0-.94.38-.99.88C20.52 17.44 16.67 21 12 21c-3.12 0-5.87-1.59-7.48-4H6c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1v4c0 .55.45 1 1 1s1-.45 1-1v-1.67C4.99 21.15 8.28 23 12 23zm0-22C6.3 1 1.61 5.34 1.05 10.9c-.05.59.41 1.1 1 1.1.51 0 .94-.38.99-.88C3.48 6.56 7.33 3 12 3c3.12 0 5.87 1.59 7.48 4H18c-.55 0-1 .45-1 1s.45 1 1 1h4c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1s-1 .45-1 1v1.67A11.001 11.001 0 0 0 12 1z',
+  bin: 'M18.3 5.71a.996.996 0 0 0-1.41 0L12 10.59 7.11 5.7A.996.996 0 1 0 5.7 7.11L10.59 12 5.7 16.89a.996.996 0 1 0 1.41 1.41L12 13.41l4.89 4.89a.996.996 0 1 0 1.41-1.41L13.41 12l4.89-4.89c.38-.38.38-1.02 0-1.4z',
+};
+
+// Main category | Myanmar | icon | subs "English=Myanmar=own icon"
+const OUT = [
+  ['Food & Daily Living', 'စားသောက်နှင့် နေ့စဉ်သုံး', 'food', 'Groceries=စားသောက်ကုန်=cart;Restaurants=စားသောက်ဆိုင်=food;Fast Food=အမြန်စာ;Coffee & Snacks=ကော်ဖီနှင့် မုန့်=cafe;Alcohol=အရက်'],
+  ['Housing & Utilities', 'အိမ်ရာနှင့် မီတာခများ', 'home', 'Rent=အိမ်လခ=home;Mortgage=အိမ်ချေးငွေ;Electricity=မီးဖိုး=bolt;Water=ရေဖိုး;Gas=ဂက်စ်;Internet=အင်တာနက်;Mobile Phone=ဖုန်းဘေလ်=phone;Home Maintenance=အိမ် ပြုပြင်ထိန်းသိမ်းစရိတ်'],
+  ['Transportation', 'သွားလာရေး', 'bus', 'Fuel=ဓာတ်ဆီ=fuel;Public Transport=အများသုံး ယာဉ်;Taxi=တက္ကစီ=taxi;Vehicle Maintenance=ယာဉ် ပြုပြင်ထိန်းသိမ်းစရိတ်;Vehicle Insurance=ယာဉ် အာမခံ;Parking=ကားရပ်ခ;Toll Fees=လမ်းကြေး'],
+  ['Shopping & Lifestyle', 'ဈေးဝယ်နှင့် နေထိုင်မှု', 'bag', 'Clothing=အဝတ်အထည်;Footwear=ဖိနပ်;Accessories=အသုံးအဆောင်;Electronics=အီလက်ထရောနစ်;Home Supplies=အိမ်သုံးပစ္စည်း;Furniture=ပရိဘောဂ'],
+  ['Entertainment & Leisure', 'ဖျော်ဖြေရေးနှင့် အပန်းဖြေ', 'movie', 'Movies & Streaming=ရုပ်ရှင်နှင့် စထရီးမင်း;Games=ဂိမ်း;Music=ဂီတ;Events & Concerts=ပွဲများနှင့် ဖျော်ဖြေပွဲ;Hobbies=ဝါသနာ;Subscriptions=လစဉ်ကြေး'],
+  ['Health & Insurance', 'ကျန်းမာရေးနှင့် အာမခံ', 'heart', 'Doctor Visits=ဆရာဝန်ပြခ;Dental=သွားကုသခ;Pharmacy=ဆေးဝါး;Health Insurance=ကျန်းမာရေး အာမခံ;Mental Health=စိတ်ကျန်းမာရေး;Fitness & Gym=ကိုယ်လက်လေ့ကျင့်ခန်းနှင့် ဂျင်'],
+  ['Education & Self-Improvement', 'ပညာရေးနှင့် ကိုယ်ရည်သွေး', 'school', 'Tuition Fees=ကျောင်းလခ;Online Courses=အွန်လိုင်း သင်တန်း;Books=စာအုပ်;Professional Development=အလုပ်ကျွမ်းကျင်မှု မြှင့်တင်ရေး;Workshops=အလုပ်ရုံ ဆွေးနွေးပွဲ;Learning Subscriptions=သင်ယူမှု လစဉ်ကြေး'],
+  ['Travel & Vacation', 'ခရီးသွားနှင့် အားလပ်ရက်', 'flight', 'Flights=လေယာဉ်လက်မှတ်;Accommodation=တည်းခိုခ;Transport (Travel)=ခရီးစဉ် သွားလာခ;Food (Travel)=ခရီးစဉ် စားသောက်စရိတ်;Activities=ခရီးစဉ် လှုပ်ရှားမှု;Travel Insurance=ခရီးသွား အာမခံ'],
+  ['Financial Expenses', 'ငွေကြေးဆိုင်ရာ စရိတ်', 'bank', 'Bank Fees=ဘဏ် ဝန်ဆောင်ခ;Loan Repayment=ချေးငွေ ပြန်ဆပ်ခြင်း;Credit Card Payment=ခရက်ဒစ်ကတ် ပေးချေမှု;Interest Paid=ပေးရသော အတိုး;Taxes=အခွန်;Investment Fees=ရင်းနှီးမြှုပ်နှံမှု ဝန်ဆောင်ခ'],
+  ['Business Expenses', 'လုပ်ငန်း စရိတ်', 'work', 'Software & Tools=ဆော့ဖ်ဝဲနှင့် ကိရိယာ;Marketing & Ads=ဈေးကွက်ရှာဖွေရေးနှင့် ကြော်ငြာ;Office Supplies=ရုံးသုံးပစ္စည်း;Hosting & Domains=ဟို့စ်တင်းနှင့် ဒိုမိန်း;Business Travel=လုပ်ငန်းခရီး;Contractor Payments=ကန်ထရိုက်တာ ပေးငွေ'],
+  ['Other & Adjustments', 'အခြားနှင့် ချိန်ညှိမှု', 'apps', 'Currency Exchange Loss=ငွေလဲ ဆုံးရှုံးမှု;Correction / Adjustment=ပြင်ဆင်မှု / ချိန်ညှိမှု;Miscellaneous=အထွေထွေ;Emergency Expenses=အရေးပေါ် အသုံးစရိတ်;Other Expenses=အခြား အသုံးစရိတ်'],
+];
+const IN = [
+  ['Employment Income', 'အလုပ်ဝင်ငွေ', 'work', 'Salary=လစာ=work;Overtime Pay=အချိန်ပိုကြေး;Bonus=ဘောနပ်စ်=cash;Commission=ကော်မရှင်;Allowances=ထောက်ပံ့ကြေး;Pension=ပင်စင်'],
+  ['Self-Employment & Business', 'ကိုယ်ပိုင်အလုပ်နှင့် စီးပွားရေး', 'store', 'Freelance Income=ဖရီးလန်း ဝင်ငွေ=laptop;Business Income=လုပ်ငန်း ဝင်ငွေ=store;Side Hustle=အပိုအလုပ်;Royalties=မူပိုင်ခ'],
+  ['Investment Income', 'ရင်းနှီးမြှုပ်နှံမှု ဝင်ငွေ', 'trend', 'Dividends=အမြတ်ဝေစု;Interest Income=အတိုး ဝင်ငွေ=trend;Capital Gains=အရင်းအနှီး အမြတ်;Crypto Gains=ခရစ်ပ်တို အမြတ်;Rental Income=အငှား ဝင်ငွေ'],
+  ['Gifts & Support', 'လက်ဆောင်နှင့် ထောက်ပံ့ငွေ', 'gift', 'Gifts Received=ရရှိသော လက်ဆောင်=gift;Family Support=မိသားစု ထောက်ပံ့ငွေ=family;Wedding / Events=မင်္ဂလာဆောင် / ပွဲများ;Inheritance=အမွေ'],
+  ['Refunds & Reimbursements', 'ပြန်အမ်းငွေနှင့် ပြန်ရငွေ', 'replay', 'Tax Refund=အခွန် ပြန်အမ်းငွေ;Expense Reimbursement=ကုန်ကျစရိတ် ပြန်ရငွေ;Purchase Refund=ဝယ်ယူမှု ပြန်အမ်းငွေ;Insurance Claim=အာမခံ လျော်ကြေး;Cashback / Rewards=ကက်ရှ်ဘက် / ဆုလာဘ်'],
+  ['Other Income', 'အခြား ဝင်ငွေ', 'apps', 'Asset Sale=ပစ္စည်း ရောင်းရငွေ;Prize / Lottery=ဆုငွေ / ထီ;Correction / Adjustment=ပြင်ဆင်မှု / ချိန်ညှိမှု;Other Income=အခြား ဝင်ငွေ'],
+];
+const parse = (list) => list.map(([en, my, icon, subs]) => ({ en, my, icon, subs: subs.split(';').map((s) => {
+  const [e, m, i] = s.split('=');
+  return { en: e, my: m, icon: i || icon };
+}) }));
+const CATS = { out: parse(OUT), in: parse(IN) };
+const RECENT = {
+  out: ['Groceries', 'Restaurants', 'Taxi', 'Mobile Phone', 'Coffee & Snacks', 'Electricity', 'Fuel', 'Rent'],
+  in: ['Salary', 'Bonus', 'Freelance Income', 'Business Income', 'Gifts Received', 'Family Support', 'Interest Income', 'Other Income'],
+};
+// Every category has an icon of its own (Material rounded), the same in the tiles and in the full list.
+const OWN = {
+ "Groceries": "M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 3c0 .55.45 1 1 1h1l3.6 7.59-1.35 2.44C4.52 15.37 5.48 17 7 17h11c.55 0 1-.45 1-1s-.45-1-1-1H7l1.1-2h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A.996.996 0 0 0 20.01 4H5.21l-.67-1.43a.993.993 0 0 0-.9-.57H2c-.55 0-1 .45-1 1zm16 15c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z",
+ "Restaurants": "M16 6v6c0 1.1.9 2 2 2h1v7c0 .55.45 1 1 1s1-.45 1-1V3.13c0-.65-.61-1.13-1.24-.98C17.6 2.68 16 4.51 16 6zm-5 3H9V3c0-.55-.45-1-1-1s-1 .45-1 1v6H5V3c0-.55-.45-1-1-1s-1 .45-1 1v6c0 2.21 1.79 4 4 4v8c0 .55.45 1 1 1s1-.45 1-1v-8c2.21 0 4-1.79 4-4V3c0-.55-.45-1-1-1s-1 .45-1 1v6z",
+ "Fast Food": "M21.9 5H18V2c0-.55-.45-1-1-1s-1 .45-1 1v3h-3.9c-.59 0-1.05.51-1 1.1l.12 1.21C14.9 8.16 18 10.77 18 15l.02 8h1.7c.84 0 1.53-.65 1.63-1.47L22.89 6.1c.06-.59-.4-1.1-.99-1.1zM15 21H2c-.55 0-1 .45-1 1s.45 1 1 1h13c.55 0 1-.45 1-1s-.45-1-1-1zM2.1 15h12.8c.62 0 1.11-.56.99-1.16-.65-3.23-4.02-4.85-7.39-4.85s-6.73 1.62-7.39 4.85c-.12.6.38 1.16.99 1.16zM15 17H2c-.55 0-1 .45-1 1s.45 1 1 1h13c.55 0 1-.45 1-1s-.45-1-1-1z",
+ "Coffee & Snacks": "M20 3H6c-1.1 0-2 .9-2 2v8c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 5h-2V5h2v3zM3 21h16c.55 0 1-.45 1-1s-.45-1-1-1H3c-.55 0-1 .45-1 1s.45 1 1 1z",
+ "Alcohol": "M21 4.45c0-.8-.65-1.45-1.45-1.45H4.45C3.65 3 3 3.65 3 4.45c0 .35.13.7.37.96L11 14v5H7c-.55 0-1 .45-1 1s.45 1 1 1h10c.55 0 1-.45 1-1s-.45-1-1-1h-4v-5l7.63-8.59c.24-.26.37-.61.37-.96zM7.43 7 5.66 5h12.69l-1.78 2H7.43z",
+ "Rent": "M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z",
+ "Mortgage": "M3 22c1.1 0 2-.9 2-2v-7c0-1.1-.9-2-2-2s-2 .9-2 2v7c0 1.1.9 2 2 2zm8.37-5.57 1.47.51c.11.04.22.06.33.06H20c1.11 0 2 .89 2.01 2l-7.39 2.77c-.4.15-.84.17-1.25.05L7 20.02V11h1.6c.24 0 .48.04.7.13l6.93 2.59a1.182 1.182 0 0 1-.41 2.29h-2.63c-.12 0-.24-.02-.36-.07l-1.12-.43c-.26-.1-.55.04-.64.3-.09.25.04.53.3.62zM20.16 5.9l-5-3.57c-.7-.5-1.63-.5-2.32 0l-5 3.57c-.53.38-.84.98-.84 1.63V9h1.61c.25 0 .51.05.74.14l7.79 3.11C18.26 12.71 19 13.79 19 15h2V7.53c0-.65-.31-1.25-.84-1.63zM13 10c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zm0-2c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zm2 2c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zm0-2c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5z",
+ "Electricity": "M10.67 21c-.35 0-.62-.31-.57-.66L11 14H7.5c-.88 0-.33-.75-.31-.78 1.26-2.23 3.15-5.53 5.65-9.93a.577.577 0 0 1 1.07.37l-.9 6.34h3.51c.4 0 .62.19.4.66-3.29 5.74-5.2 9.09-5.75 10.05-.1.18-.29.29-.5.29z",
+ "Water": "M12.66 2.58c-.38-.33-.95-.33-1.33 0C6.45 6.88 4 10.62 4 13.8c0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.18-2.45-6.92-7.34-11.22zM7.83 14c.37 0 .67.26.74.62.41 2.22 2.28 2.98 3.64 2.87.43-.02.79.32.79.75 0 .4-.32.73-.72.75-2.13.13-4.62-1.09-5.19-4.12a.75.75 0 0 1 .74-.87z",
+ "Gas": "m12 12.9-2.03 2c-.46.46-.82 1.03-.93 1.67C8.74 18.41 10.18 20 12 20s3.26-1.59 2.96-3.42c-.11-.64-.46-1.22-.93-1.67L12 12.9z M15.56 6.55C14.38 8.02 12 7.19 12 5.3V3.77c0-.8-.89-1.28-1.55-.84C8.12 4.49 4 7.97 4 13c0 2.92 1.56 5.47 3.89 6.86a4.86 4.86 0 0 1-.81-3.68c.19-1.04.75-1.98 1.51-2.72l2.71-2.67c.39-.38 1.01-.38 1.4 0l2.73 2.69c.74.73 1.3 1.65 1.48 2.68.25 1.36-.07 2.64-.77 3.66 1.89-1.15 3.29-3.06 3.71-5.3.61-3.27-.81-6.37-3.22-8.1-.33-.25-.8-.2-1.07.13z",
+ "Internet": "M2.06 10.06c.51.51 1.32.56 1.87.1 4.67-3.84 11.45-3.84 16.13-.01.56.46 1.38.42 1.89-.09.59-.59.55-1.57-.1-2.1-5.71-4.67-13.97-4.67-19.69 0-.65.52-.7 1.5-.1 2.1zm7.76 7.76 1.47 1.47c.39.39 1.02.39 1.41 0l1.47-1.47c.47-.47.37-1.28-.23-1.59a4.28 4.28 0 0 0-3.91 0c-.57.31-.68 1.12-.21 1.59zm-3.73-3.73c.49.49 1.26.54 1.83.13a7.064 7.064 0 0 1 8.16 0c.57.4 1.34.36 1.83-.13l.01-.01c.6-.6.56-1.62-.13-2.11-3.44-2.49-8.13-2.49-11.58 0-.69.5-.73 1.51-.12 2.12z",
+ "Mobile Phone": "M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z",
+ "Home Maintenance": "m21.67 18.17-4.72-4.72c-.48-.48-.99-.59-1.58-.59l-2.54 2.54c0 .59.11 1.11.59 1.58l4.72 4.72c.39.39 1.02.39 1.41 0l2.12-2.12a.996.996 0 0 0 0-1.41z M16.63 9.49c.39.39 1.02.39 1.41 0l.71-.71 2.12 2.12a3 3 0 0 0 0-4.24l-2.83-2.83a.996.996 0 0 0-1.41 0l-.71.71V2c0-.62-.76-.95-1.21-.5l-2.54 2.54c-.45.45-.12 1.21.5 1.21h2.54l-.71.71a.996.996 0 0 0 0 1.41l.35.35-2.89 2.89-4.11-4.13v-1c0-.27-.11-.52-.29-.71L5.54 2.74a.996.996 0 0 0-1.41 0L2.71 4.16a.996.996 0 0 0 0 1.41L4.73 7.6c.19.19.44.29.71.29h1l4.13 4.13-.85.85h-1.3c-.53 0-1.04.21-1.41.59l-4.72 4.72a.996.996 0 0 0 0 1.41l2.12 2.12c.39.39 1.02.39 1.41 0l4.72-4.72c.38-.38.59-.88.59-1.41v-1.29l5.15-5.15.35.35z",
+ "Fuel": "m19.77 7.23.01-.01-3.19-3.19a.754.754 0 0 0-1.06 0c-.29.29-.29.77 0 1.06l1.58 1.58c-1.05.4-1.76 1.47-1.58 2.71.16 1.1 1.1 1.99 2.2 2.11.47.05.88-.03 1.27-.2v7.21c0 .55-.45 1-1 1s-1-.45-1-1V14c0-1.1-.9-2-2-2h-1V5c0-1.1-.9-2-2-2H6c-1.1 0-2 .9-2 2v15c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-6.5h1.5v4.86c0 1.31.94 2.5 2.24 2.63a2.5 2.5 0 0 0 2.76-2.49V9c0-.69-.28-1.32-.73-1.77zM12 10H6V6c0-.55.45-1 1-1h4c.55 0 1 .45 1 1v4zm6 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
+ "Public Transport": "M4 16c0 .88.39 1.67 1 2.22v1.28c0 .83.67 1.5 1.5 1.5S8 20.33 8 19.5V19h8v.5c0 .82.67 1.5 1.5 1.5.82 0 1.5-.67 1.5-1.5v-1.28c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z",
+ "Taxi": "M18.92 6.01C18.72 5.42 18.16 5 17.5 5H15V4c0-.55-.45-1-1-1h-4c-.55 0-1 .45-1 1v1H6.5c-.66 0-1.21.42-1.42 1.01l-1.97 5.67c-.07.21-.11.43-.11.66v7.16c0 .83.67 1.5 1.5 1.5S6 20.33 6 19.5V19h12v.5c0 .82.67 1.5 1.5 1.5.82 0 1.5-.67 1.5-1.5v-7.16c0-.22-.04-.45-.11-.66l-1.97-5.67zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z",
+ "Vehicle Maintenance": "M7 15v-1h10v1c0 .55.45 1 1 1s1-.45 1-1V8.69L17.44 4c-.05-.16-.12-.29-.19-.4-.02-.02-.03-.04-.05-.07-.38-.52-.92-.53-.92-.53H7.72s-.54.01-.92.54c-.02.02-.03.04-.05.06-.07.11-.14.24-.19.4L5 8.69V15c0 .55.45 1 1 1s1-.45 1-1zm2-3.5c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm6 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zM8.33 5h7.34l.23.69.43 1.31H7.67l.66-2zM4 18.01c0 .54.45.99.99.99H11v2.01c0 .55.45.99.99.99H12c.55 0 .99-.45.99-.99V19H19c.55 0 .99-.45.99-.99 0-.55-.45-.99-.99-.99H4.99a.986.986 0 0 0-.99.99z",
+ "Vehicle Insurance": "M18 1c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm0 6c-.28 0-.5-.22-.5-.5v-3c0-.28.22-.5.5-.5s.5.22.5.5v3c0 .28-.22.5-.5.5zm.5 1.5c0 .28-.22.5-.5.5s-.5-.22-.5-.5.22-.5.5-.5.5.22.5.5zm1 11.5c.82 0 1.5-.67 1.5-1.5v-6.18c-1.05.51-2.16.69-3.09.68.06.16.09.33.09.5 0 .83-.67 1.5-1.5 1.5s-1.5-.67-1.5-1.5c0-.39.15-.74.39-1.01A7.032 7.032 0 0 1 11.68 9H5.81l1.04-3H11c0-.69.1-1.37.29-2H6.5c-.66 0-1.21.42-1.42 1.01l-1.97 5.67c-.07.21-.11.43-.11.66v7.16c0 .83.67 1.5 1.5 1.5S6 19.33 6 18.5V18h12v.5c0 .83.68 1.5 1.5 1.5zm-12-5c-.83 0-1.5-.67-1.5-1.5S6.67 12 7.5 12s1.5.67 1.5 1.5S8.33 15 7.5 15z",
+ "Parking": "M12.79 3H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2s2-.9 2-2v-4h3c3.57 0 6.42-3.13 5.95-6.79C18.56 5.19 15.84 3 12.79 3zm.41 8H10V7h3.2c1.1 0 2 .9 2 2s-.9 2-2 2z",
+ "Toll Fees": "M15 4c-4.42 0-8 3.58-8 8s3.58 8 8 8 8-3.58 8-8-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6zM3 12c0-2.39 1.4-4.46 3.43-5.42.34-.16.57-.47.57-.84v-.19c0-.68-.71-1.11-1.32-.82C2.92 5.99 1 8.77 1 12s1.92 6.01 4.68 7.27c.61.28 1.32-.14 1.32-.82v-.18c0-.37-.23-.69-.57-.85A5.994 5.994 0 0 1 3 12z",
+ "Clothing": "M21.6 18.2 13 11.75v-.91a3.496 3.496 0 0 0-.18-6.75c-1.76-.4-3.37.53-4.02 1.98-.3.67.18 1.43.91 1.43.39 0 .75-.22.9-.57A1.5 1.5 0 0 1 12 6c.83 0 1.5.67 1.5 1.5 0 .84-.69 1.52-1.53 1.5-.54-.01-.97.45-.97.99v1.76L2.4 18.2c-.77.58-.36 1.8.6 1.8h18c.96 0 1.37-1.22.6-1.8zM6 18l6-4.5 6 4.5H6z",
+ "Footwear": "M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9 7.24 21.81c-.13.61.35 1.19.98 1.19h.08c.47 0 .87-.32.98-.78L10.9 15l2.1 2v5c0 .55.45 1 1 1s1-.45 1-1v-5.64c0-.55-.22-1.07-.62-1.45L12.9 13.5l.6-3a7.321 7.321 0 0 0 4.36 2.41c.6.09 1.14-.39 1.14-1 0-.49-.36-.9-.85-.98-1.52-.25-2.78-1.15-3.45-2.33l-1-1.6a2.145 2.145 0 0 0-2.65-.84L7.22 7.78A2.01 2.01 0 0 0 6 9.63V12c0 .55.45 1 1 1s1-.45 1-1V9.6l1.8-.7",
+ "Accessories": "M20 12c0-2.54-1.19-4.81-3.04-6.27l-.68-4.06C16.12.71 15.28 0 14.31 0H9.7c-.98 0-1.82.71-1.98 1.67l-.67 4.06C5.19 7.19 4 9.45 4 12s1.19 4.81 3.05 6.27l.67 4.06c.16.96 1 1.67 1.98 1.67h4.61c.98 0 1.81-.71 1.97-1.67l.68-4.06A7.976 7.976 0 0 0 20 12zM6 12c0-3.31 2.69-6 6-6s6 2.69 6 6-2.69 6-6 6-6-2.69-6-6z",
+ "Electronics": "M4 7c0-.55.45-1 1-1h16c.55 0 1-.45 1-1s-.45-1-1-1H4c-1.1 0-2 .9-2 2v11h-.5c-.83 0-1.5.67-1.5 1.5S.67 20 1.5 20H14v-3H4V7zm19 1h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z",
+ "Home Supplies": "M16 11h-1V4c0-1.66-1.34-3-3-3S9 2.34 9 4v7H8c-2.76 0-5 2.24-5 5v5c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-5c0-2.76-2.24-5-5-5zm3 10h-2v-3c0-.55-.45-1-1-1s-1 .45-1 1v3h-2v-3c0-.55-.45-1-1-1s-1 .45-1 1v3H9v-3c0-.55-.45-1-1-1s-1 .45-1 1v3H5v-5c0-1.65 1.35-3 3-3h8c1.65 0 3 1.35 3 3v5z",
+ "Furniture": "M21 9c-1.1 0-2 .9-2 2v4H5v-4c0-1.1-.9-2-2-2s-2 .9-2 2v5c0 1.65 1.35 3 3 3v1c0 .55.45 1 1 1s1-.45 1-1v-1h12v1c0 .55.45 1 1 1s1-.45 1-1v-1c1.65 0 3-1.35 3-3v-5c0-1.1-.9-2-2-2z M7 11v2h10v-2c0-1.86 1.28-3.41 3-3.86V6c0-1.65-1.35-3-3-3H7C5.35 3 4 4.35 4 6v1.14c1.72.45 3 2 3 3.86z",
+ "Movies & Streaming": "m18 4 1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L15 4h-2l1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L10 4H8l1.82 3.64c.08.16-.04.36-.22.36H7.62c-.38 0-.73-.21-.9-.55L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-.55-.45-1-1-1h-3z",
+ "Games": "m21.58 16.09-1.09-7.66A3.996 3.996 0 0 0 16.53 5H7.47C5.48 5 3.79 6.46 3.51 8.43l-1.09 7.66a2.545 2.545 0 0 0 4.32 2.16L9 16h6l2.25 2.25c.48.48 1.13.75 1.8.75 1.56 0 2.75-1.37 2.53-2.91zM11 11H9v2H8v-2H6v-1h2V8h1v2h2v1zm4-1c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm2 3c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
+ "Music": "M12 5v8.55c-.94-.54-2.1-.75-3.33-.32-1.34.48-2.37 1.67-2.61 3.07a4.007 4.007 0 0 0 4.59 4.65c1.96-.31 3.35-2.11 3.35-4.1V7h2c1.1 0 2-.9 2-2s-.9-2-2-2h-2c-1.1 0-2 .9-2 2z",
+ "Events & Concerts": "M22 8.54V6c0-1.1-.9-2-2-2H4c-1.1 0-1.99.89-1.99 2v2.54c0 .69.33 1.37.94 1.69C3.58 10.58 4 11.24 4 12s-.43 1.43-1.06 1.76c-.6.33-.94 1.01-.94 1.7V18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2v-2.54c0-.69-.34-1.37-.94-1.7-.63-.34-1.06-1-1.06-1.76s.43-1.42 1.06-1.76c.6-.33.94-1.01.94-1.7zm-9 8.96h-2v-2h2v2zm0-4.5h-2v-2h2v2zm0-4.5h-2v-2h2v2z",
+ "Hobbies": "M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10a2.5 2.5 0 0 0 2.5-2.5c0-.61-.23-1.2-.64-1.67a.528.528 0 0 1-.13-.33c0-.28.22-.5.5-.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9zm5.5 11c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm-3-4c-.83 0-1.5-.67-1.5-1.5S13.67 6 14.5 6s1.5.67 1.5 1.5S15.33 9 14.5 9zM5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S7.33 13 6.5 13 5 12.33 5 11.5zm6-4c0 .83-.67 1.5-1.5 1.5S8 8.33 8 7.5 8.67 6 9.5 6s1.5.67 1.5 1.5z",
+ "Subscriptions": "M19 8H5c-.55 0-1-.45-1-1s.45-1 1-1h14c.55 0 1 .45 1 1s-.45 1-1 1zm-2-6H7c-.55 0-1 .45-1 1s.45 1 1 1h10c.55 0 1-.45 1-1s-.45-1-1-1zm5 10v8c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2v-8c0-1.1.9-2 2-2h16c1.1 0 2 .9 2 2zm-6.81 3.56L10 12.73v6.53l5.19-2.82a.5.5 0 0 0 0-.88z",
+ "Doctor Visits": "M20 6h-4V4c0-1.1-.9-2-2-2h-4c-1.1 0-2 .9-2 2v2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zM10 4h4v2h-4V4zm5 11h-2v2c0 .55-.45 1-1 1s-1-.45-1-1v-2H9c-.55 0-1-.45-1-1s.45-1 1-1h2v-2c0-.55.45-1 1-1s1 .45 1 1v2h2c.55 0 1 .45 1 1s-.45 1-1 1z",
+ "Dental": "m8.88 9.94.53.53c.29.29.77.29 1.06 0 .29-.29.29-.77 0-1.06l-.88-.88a.996.996 0 0 0-1.41 0l-.89.88c-.29.29-.29.77 0 1.06.29.29.77.29 1.06 0l.53-.53zM12 17.5c2.03 0 3.8-1.11 4.75-2.75a.503.503 0 0 0-.44-.75H7.69c-.38 0-.63.42-.44.75A5.489 5.489 0 0 0 12 17.5zm1.53-7.03c.29.29.77.29 1.06 0l.53-.53.53.53c.29.29.77.29 1.06 0 .29-.29.29-.77 0-1.06l-.88-.88a.996.996 0 0 0-1.41 0l-.88.88c-.3.29-.3.77-.01 1.06zM11.99 2C6.47 2 2 6.47 2 12s4.47 10 9.99 10S22 17.53 22 12 17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z",
+ "Pharmacy": "M17 3H7c-.55 0-1 .45-1 1s.45 1 1 1h10c.55 0 1-.45 1-1s-.45-1-1-1zm0 3H7c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-2.5 9h-1v1c0 .83-.67 1.5-1.5 1.5s-1.5-.67-1.5-1.5v-1h-1c-.83 0-1.5-.67-1.5-1.5S8.67 12 9.5 12h1v-1c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5v1h1c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5z",
+ "Health Insurance": "M10.5 13h-1c-.83 0-1.5-.67-1.5-1.5S8.67 10 9.5 10h1V9c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5v1h1c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-1v1c0 .83-.67 1.5-1.5 1.5s-1.5-.67-1.5-1.5v-1zm.8-10.74-6 2.25C4.52 4.81 4 5.55 4 6.39v4.7c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91v-4.7a2 2 0 0 0-1.3-1.87l-6-2.25c-.45-.18-.95-.18-1.4-.01z",
+ "Mental Health": "M13 8.57a1.43 1.43 0 1 0 0 2.86 1.43 1.43 0 0 0 0-2.86z M13.21 3c-3.84-.11-7 2.87-7.19 6.64L4.1 12.2a.5.5 0 0 0 .4.8H6v3c0 1.1.9 2 2 2h1v2c0 .55.45 1 1 1h5c.55 0 1-.45 1-1v-3.68a7.004 7.004 0 0 0 4-6.58c-.14-3.62-3.18-6.63-6.79-6.74zM16 10c0 .13-.01.26-.02.39l.83.66c.08.06.1.16.05.25l-.8 1.39c-.05.09-.16.12-.24.09l-.99-.4c-.21.16-.43.29-.67.39L14 13.83c-.01.1-.1.17-.2.17h-1.6c-.1 0-.18-.07-.2-.17l-.15-1.06c-.25-.1-.47-.23-.68-.39l-.99.4c-.09.03-.2 0-.25-.09l-.8-1.39a.19.19 0 0 1 .05-.25l.84-.66c-.01-.13-.02-.26-.02-.39s.02-.27.04-.39l-.85-.66c-.08-.06-.1-.16-.05-.26l.8-1.38c.05-.09.15-.12.24-.09l1 .4c.2-.15.43-.29.67-.39L12 6.17c.02-.1.1-.17.2-.17h1.6c.1 0 .18.07.2.17l.15 1.06c.24.1.46.23.67.39l1-.4c.09-.03.2 0 .24.09l.8 1.38a.2.2 0 0 1-.05.26l-.85.66c.03.12.04.25.04.39z",
+ "Fitness & Gym": "m20.57 14.86.72-.72a.996.996 0 0 0 0-1.41l-.02-.02a.996.996 0 0 0-1.41 0L17 15.57 8.43 7l2.86-2.86a.996.996 0 0 0 0-1.41l-.02-.02a.996.996 0 0 0-1.41 0l-.72.72-.72-.72c-.39-.39-1.03-.39-1.42 0L5.57 4.14l-.72-.72a1.02 1.02 0 0 0-1.43 0 1.02 1.02 0 0 0 0 1.43l.72.72L2.71 7a.996.996 0 0 0 0 1.41l.72.72-.72.73a.996.996 0 0 0 0 1.41l.02.02c.39.39 1.02.39 1.41 0L7 8.43 15.57 17l-2.86 2.86a.996.996 0 0 0 0 1.41l.02.02c.39.39 1.02.39 1.41 0l.72-.72.72.72c.39.39 1.02.39 1.41 0l1.43-1.43.72.72c.39.39 1.04.39 1.43 0 .39-.39.39-1.04 0-1.43l-.72-.72L21.29 17a.996.996 0 0 0 0-1.41l-.72-.73z",
+ "Tuition Fees": "M5 13.18v2.81c0 .73.4 1.41 1.04 1.76l5 2.73c.6.33 1.32.33 1.92 0l5-2.73c.64-.35 1.04-1.03 1.04-1.76v-2.81l-6.04 3.3c-.6.33-1.32.33-1.92 0L5 13.18zm6.04-9.66-8.43 4.6c-.69.38-.69 1.38 0 1.76l8.43 4.6c.6.33 1.32.33 1.92 0L21 10.09V16c0 .55.45 1 1 1s1-.45 1-1V9.59c0-.37-.2-.7-.52-.88l-9.52-5.19a2.04 2.04 0 0 0-1.92 0z",
+ "Online Courses": "M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H1c-.55 0-1 .45-1 1s.45 1 1 1h22c.55 0 1-.45 1-1s-.45-1-1-1h-3zM5 6h14c.55 0 1 .45 1 1v8c0 .55-.45 1-1 1H5c-.55 0-1-.45-1-1V7c0-.55.45-1 1-1z",
+ "Books": "M17.5 4.5c-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5-1.45 0-2.99.22-4.28.79C1.49 5.62 1 6.33 1 7.14v11.28c0 1.3 1.22 2.26 2.48 1.94.98-.25 2.02-.36 3.02-.36 1.56 0 3.22.26 4.56.92.6.3 1.28.3 1.87 0 1.34-.67 3-.92 4.56-.92 1 0 2.04.11 3.02.36 1.26.33 2.48-.63 2.48-1.94V7.14c0-.81-.49-1.52-1.22-1.85-1.28-.57-2.82-.79-4.27-.79zM21 17.23c0 .63-.58 1.09-1.2.98-.75-.14-1.53-.2-2.3-.2-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5.92 0 1.83.09 2.7.28.46.1.8.51.8.98v9.47z M13.98 11.01c-.32 0-.61-.2-.71-.52-.13-.39.09-.82.48-.94 1.54-.5 3.53-.66 5.36-.45.41.05.71.42.66.83-.05.41-.42.71-.83.66-1.62-.19-3.39-.04-4.73.39-.08.01-.16.03-.23.03zm0 2.66c-.32 0-.61-.2-.71-.52-.13-.39.09-.82.48-.94 1.53-.5 3.53-.66 5.36-.45.41.05.71.42.66.83-.05.41-.42.71-.83.66-1.62-.19-3.39-.04-4.73.39a.97.97 0 0 1-.23.03zm0 2.66c-.32 0-.61-.2-.71-.52-.13-.39.09-.82.48-.94 1.53-.5 3.53-.66 5.36-.45.41.05.71.42.66.83-.05.41-.42.7-.83.66-1.62-.19-3.39-.04-4.73.39a.97.97 0 0 1-.23.03z",
+ "Professional Development": "m10.92 12.75 1.08-.82 1.07.81c.39.29.92-.08.78-.55l-.42-1.36 1.2-.95c.37-.28.16-.88-.32-.88h-1.4l-.43-1.34a.5.5 0 0 0-.95 0L11.09 9H9.68c-.47 0-.68.6-.31.89l1.19.95-.42 1.36c-.14.47.39.84.78.55zM6 21.61c0 .68.67 1.16 1.32.95L12 21l4.68 1.56a.998.998 0 0 0 1.32-.95v-6.33A7.96 7.96 0 0 0 20 10c0-4.42-3.58-8-8-8s-8 3.58-8 8c0 2.03.76 3.87 2 5.28v6.33zM12 4c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6 2.69-6 6-6z",
+ "Workshops": "M12 12.75c1.63 0 3.07.39 4.24.9 1.08.48 1.76 1.56 1.76 2.73V17c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-.61c0-1.18.68-2.26 1.76-2.73 1.17-.52 2.61-.91 4.24-.91zM4 13c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm1.13 1.1c-.37-.06-.74-.1-1.13-.1-.99 0-1.93.21-2.78.58A2.01 2.01 0 0 0 0 16.43V17c0 .55.45 1 1 1h3.5v-1.61c0-.83.23-1.61.63-2.29zM20 13c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm4 3.43c0-.81-.48-1.53-1.22-1.85A6.95 6.95 0 0 0 20 14c-.39 0-.76.04-1.13.1.4.68.63 1.46.63 2.29V18H23c.55 0 1-.45 1-1v-.57zM12 6c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z",
+ "Learning Subscriptions": "m19.2 8.56-4.22-2.3c-.3-.16-.66-.16-.96 0L9.8 8.56a.5.5 0 0 0 0 .88l4.22 2.3c.3.16.66.16.96 0l4.22-2.3c.34-.19.34-.69 0-.88zM21 3H3c-1.1 0-2 .9-2 2v2c0 .55.45 1 1 1s1-.45 1-1V6c0-.55.45-1 1-1h16c.55 0 1 .45 1 1v12c0 .55-.45 1-1 1h-5c-.55 0-1 .45-1 1s.45 1 1 1h6c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-6.98 9.74L11 11.09v1.41c0 .37.2.7.52.88l2.5 1.36c.3.16.66.16.96 0l2.5-1.36c.32-.18.52-.52.52-.88v-1.41l-3.02 1.65c-.3.16-.66.16-.96 0zM1 18v3h3c0-1.66-1.34-3-3-3zm1.14-3.91c-.6-.1-1.14.39-1.14 1 0 .49.36.9.85.98 2.08.36 3.72 2 4.08 4.08.08.49.49.85.98.85.61 0 1.09-.54 1-1.14a6.997 6.997 0 0 0-5.77-5.77zm-.04-4.04c-.59-.05-1.1.41-1.1 1 0 .51.38.94.88.99 4.27.41 7.67 3.81 8.08 8.08.05.5.48.87.99.87.6 0 1.06-.52 1-1.11-.53-5.19-4.66-9.31-9.85-9.83z",
+ "Flights": "M21 14.58c0-.36-.19-.69-.49-.89L13 9V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-7.51 4.69a1.05 1.05 0 0 0 .87 1.89L10 13.5V19l-1.8 1.35a.48.48 0 0 0-.2.4v.59c0 .33.32.57.64.48L11.5 21l2.86.82c.32.09.64-.15.64-.48v-.59a.48.48 0 0 0-.2-.4L13 19v-5.5l6.64 2.08c.68.21 1.36-.3 1.36-1z",
+ "Accommodation": "M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-6c-1.1 0-2 .9-2 2v5H3V6c0-.55-.45-1-1-1s-1 .45-1 1v13c0 .55.45 1 1 1s1-.45 1-1v-2h18v2c0 .55.45 1 1 1s1-.45 1-1v-8c0-2.21-1.79-4-4-4z",
+ "Transport (Travel)": "M12 4H5C3.34 4 2 5.34 2 7v8c0 1.66 1.34 3 3 3l-.77.77c-.28.28-.28.72 0 1s.72.28 1 0L7 18h2v-5H4.5c-.28 0-.5-.22-.5-.5v-6c0-.28.22-.5.5-.5h8c.28 0 .5.22.5.5V8h2V7c0-1.66-1.34-3-3-3zM5 14c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm15.57-4.34c-.14-.4-.52-.66-.97-.66h-7.19c-.46 0-.83.26-.98.66l-1.42 4.11v5.24c0 .55.45.99 1 .99s1-.45 1-1v-1h8v1a1 1 0 0 0 2 .01L22 13.77l-1.43-4.11zm-7.8.34h6.48c.21 0 .4.14.47.34l.69 2a.5.5 0 0 1-.47.66h-7.85a.5.5 0 0 1-.47-.66l.69-2c.05-.2.24-.34.46-.34zM12 16c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm8 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
+ "Food (Travel)": "M22 2.84c0-.45-.39-.79-.83-.75L4.89 3.9c-.51.05-.89.48-.89.99V12h-.92c-.6 0-1.08.53-1 1.13.44 3.2 2.75 5.87 5.92 7.12V21c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-.75c3.17-1.25 5.48-3.92 5.92-7.12.08-.6-.4-1.13-1-1.13H10.5V8h10.75c.41 0 .75-.34.75-.75s-.34-.75-.75-.75H10.5V4.78l10.83-1.19c.38-.05.67-.37.67-.75zM6.5 5.22V6.5h-1V5.34l1-.12zM5.5 8h1v4h-1V8zM9 12H8V8h1v4zm0-5.5H8V5.06l1-.11V6.5z",
+ "Activities": "M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM18.25 9c-.41 0-.75.34-.75.75v1.03c-1.23-.37-2.22-1.17-2.8-2.18l-1-1.6c-.41-.65-1.11-1-1.84-1-.78 0-1.59.5-1.78 1.44L7.25 21.76c-.13.64.36 1.24 1.02 1.24.49 0 .91-.34 1.02-.81L10.9 15l2.1 2v5c0 .55.45 1 1 1s1-.45 1-1v-5.64c0-.55-.22-1.07-.62-1.45L12.9 13.5l.6-3c1 1.15 2.41 2.01 4 2.34v9.41c0 .41.34.75.75.75s.75-.34.75-.75V9.75c0-.41-.34-.75-.75-.75zM7.43 13.13l-2.12-.41a.999.999 0 0 1-.79-1.17l.76-3.93a2 2 0 0 1 2.34-1.58l1.16.23-1.35 6.86z",
+ "Travel Insurance": "m13.13 14.56 1.43-1.43 5.73 5.73c.39.39.39 1.03 0 1.43-.39.39-1.03.39-1.43 0l-5.73-5.73zm4.29-5.73 1.27-1.27c.89-.89.77-2.43-.31-3.08a10.1 10.1 0 0 0-12.4 1.47c3.93-1.3 8.31-.25 11.44 2.88zM5.95 5.98c-3.36 3.37-3.85 8.51-1.48 12.4.66 1.08 2.19 1.21 3.08.31l1.27-1.27C5.7 14.29 4.65 9.91 5.95 5.98zm.02-.02-.01.01c-.38 3.01 1.17 6.88 4.3 10.02l5.73-5.73c-3.13-3.13-7.01-4.68-10.02-4.3z",
+ "Bank Fees": "M4 11.5v4c0 .83.67 1.5 1.5 1.5S7 16.33 7 15.5v-4c0-.83-.67-1.5-1.5-1.5S4 10.67 4 11.5zm6 0v4c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5zM3.5 22h16c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5h-16c-.83 0-1.5.67-1.5 1.5S2.67 22 3.5 22zM16 11.5v4c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5zM10.57 1.49l-7.9 4.16c-.41.21-.67.64-.67 1.1C2 7.44 2.56 8 3.25 8h16.51C20.44 8 21 7.44 21 6.75c0-.46-.26-.89-.67-1.1l-7.9-4.16c-.58-.31-1.28-.31-1.86 0z",
+ "Loan Repayment": "m19.41 7.41-4.83-4.83c-.37-.37-.88-.58-1.41-.58H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8.83c0-.53-.21-1.04-.59-1.42zM14 13c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1h-1c0 .55-.45 1-1 1s-1-.45-1-1h-1c-.55 0-1-.45-1-1s.45-1 1-1h3v-1h-3c-.55 0-1-.45-1-1v-3c0-.55.45-1 1-1h1c0-.55.45-1 1-1s1 .45 1 1h1c.55 0 1 .45 1 1s-.45 1-1 1h-3v1h3zm0-5c-.55 0-1-.45-1-1V3.5L17.5 8H14z",
+ "Credit Card Payment": "M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm-1 14H5c-.55 0-1-.45-1-1v-5h16v5c0 .55-.45 1-1 1zm1-10H4V6h16v2z",
+ "Interest Paid": "M7.5 4C5.57 4 4 5.57 4 7.5S5.57 11 7.5 11 11 9.43 11 7.5 9.43 4 7.5 4zm0 5C6.67 9 6 8.33 6 7.5S6.67 6 7.5 6 9 6.67 9 7.5 8.33 9 7.5 9zm9 4c-1.93 0-3.5 1.57-3.5 3.5s1.57 3.5 3.5 3.5 3.5-1.57 3.5-3.5-1.57-3.5-3.5-3.5zm0 5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm2.79-13.29c.39.39.39 1.02 0 1.41L6.12 19.29a.996.996 0 1 1-1.41-1.41L17.88 4.71a.996.996 0 0 1 1.41 0z",
+ "Taxes": "M14 9h-4c-.55 0-1-.45-1-1s.45-1 1-1h4c.55 0 1 .45 1 1s-.45 1-1 1zm0 3h-4c-.55 0-1-.45-1-1s.45-1 1-1h4c.55 0 1 .45 1 1s-.45 1-1 1z M19.5 3.5 18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2 7.5 3.5 6 2v14H4c-.55 0-1 .45-1 1v2c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V2l-1.5 1.5zM15 20H6c-.55 0-1-.45-1-1v-1h10v2zm4-1c0 .55-.45 1-1 1s-1-.45-1-1v-2c0-.55-.45-1-1-1H8V5h11v14z M16.0 8.0a1.0 1.0 0 1 0 2.0 0a1.0 1.0 0 1 0 -2.0 0z M16.0 11.0a1.0 1.0 0 1 0 2.0 0a1.0 1.0 0 1 0 -2.0 0z",
+ "Investment Fees": "M8 4c-.55 0-1 .45-1 1v1H6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h1v1c0 .55.45 1 1 1s1-.45 1-1v-1h1c.55 0 1-.45 1-1V7c0-.55-.45-1-1-1H9V5c0-.55-.45-1-1-1zm10 4h-1V5c0-.55-.45-1-1-1s-1 .45-1 1v3h-1c-.55 0-1 .45-1 1v5c0 .55.45 1 1 1h1v4c0 .55.45 1 1 1s1-.45 1-1v-4h1c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1z",
+ "Software & Tools": "M8.7 15.9 4.8 12l3.9-3.9a.984.984 0 0 0 0-1.4.984.984 0 0 0-1.4 0l-4.59 4.59a.996.996 0 0 0 0 1.41l4.59 4.6c.39.39 1.01.39 1.4 0a.984.984 0 0 0 0-1.4zm6.6 0 3.9-3.9-3.9-3.9a.984.984 0 0 1 0-1.4.984.984 0 0 1 1.4 0l4.59 4.59c.39.39.39 1.02 0 1.41l-4.59 4.6a.984.984 0 0 1-1.4 0 .984.984 0 0 1 0-1.4z",
+ "Marketing & Ads": "M18 12c0 .55.45 1 1 1h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1zm-1.41 4.82a.966.966 0 0 0 .2 1.37c.53.39 1.09.81 1.62 1.21.44.33 1.06.24 1.38-.2 0-.01.01-.01.01-.02a.978.978 0 0 0-.2-1.38c-.53-.4-1.09-.82-1.61-1.21a.993.993 0 0 0-1.39.21c0 .01-.01.02-.01.02zm3.22-12.01c0-.01-.01-.01-.01-.02a.98.98 0 0 0-1.38-.2c-.53.4-1.1.82-1.62 1.22-.44.33-.52.95-.19 1.38 0 .01.01.01.01.02.33.44.94.53 1.38.2.53-.39 1.09-.82 1.62-1.22.43-.32.51-.94.19-1.38zM8 9H4c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v3c0 .55.45 1 1 1s1-.45 1-1v-3h1l5 3V6L8 9zm7.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z",
+ "Office Supplies": "M16.5 6.75v10.58c0 2.09-1.53 3.95-3.61 4.15A3.993 3.993 0 0 1 8.5 17.5V5.14c0-1.31.94-2.5 2.24-2.63A2.5 2.5 0 0 1 13.5 5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6.75c0-.41-.34-.75-.75-.75s-.75.34-.75.75v8.61c0 1.31.94 2.5 2.24 2.63A2.5 2.5 0 0 0 15 15.5V5.17c0-2.09-1.53-3.95-3.61-4.15A3.998 3.998 0 0 0 7 5v12.27c0 2.87 2.1 5.44 4.96 5.71 3.29.3 6.04-2.26 6.04-5.48V6.75c0-.41-.34-.75-.75-.75s-.75.34-.75.75z",
+ "Hosting & Domains": "M19 13H5c-1.1 0-2 .9-2 2v4c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-4c0-1.1-.9-2-2-2zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM19 3H5c-1.1 0-2 .9-2 2v4c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z",
+ "Business Travel": "M13 16h-2c-.55 0-1-.45-1-1H3.01v4c0 1.1.9 2 2 2H19c1.1 0 2-.9 2-2v-4h-7c0 .55-.45 1-1 1zm7-9h-4c0-2.21-1.79-4-4-4S8 4.79 8 7H4c-1.1 0-2 .9-2 2v3c0 1.11.89 2 2 2h6v-1c0-.55.45-1 1-1h2c.55 0 1 .45 1 1v1h6c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM10 7c0-1.1.9-2 2-2s2 .9 2 2H9.99 10z",
+ "Contractor Payments": "M9 15c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4zM4.74 9h8.53c.27 0 .49-.22.49-.49v-.02a.49.49 0 0 0-.49-.49H13c0-1.48-.81-2.75-2-3.45v.95c0 .28-.22.5-.5.5s-.5-.22-.5-.5V4.14C9.68 4.06 9.35 4 9 4s-.68.06-1 .14V5.5c0 .28-.22.5-.5.5S7 5.78 7 5.5v-.95C5.81 5.25 5 6.52 5 8h-.26a.49.49 0 0 0-.49.49v.03c0 .26.22.48.49.48zM9 13c1.86 0 3.41-1.28 3.86-3H5.14c.45 1.72 2 3 3.86 3zm12.98-6.77.93-.83-.75-1.3-1.19.39c-.14-.11-.3-.2-.47-.27L20.25 3h-1.5l-.25 1.22c-.17.07-.33.16-.48.27l-1.18-.39-.75 1.3.93.83c-.02.17-.02.35 0 .52l-.93.85.75 1.3 1.2-.38c.13.1.28.18.43.25l.28 1.23h1.5l.27-1.22c.16-.07.3-.15.44-.25l1.19.38.75-1.3-.93-.85c.03-.19.02-.36.01-.53zM19.5 7.75a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm-.1 3.04-.85.28c-.1-.08-.21-.14-.33-.19l-.18-.88h-1.07l-.18.87c-.12.05-.24.12-.34.19l-.84-.28-.54.93.66.59c-.01.13-.01.25 0 .37l-.66.61.54.93.86-.27c.1.07.2.13.31.18l.18.88h1.07l.19-.87c.11-.05.22-.11.32-.18l.85.27.54-.93-.66-.61c.01-.13.01-.25 0-.37l.66-.59-.53-.93zm-1.9 2.6c-.49 0-.89-.4-.89-.89s.4-.89.89-.89.89.4.89.89-.4.89-.89.89z",
+ "Currency Exchange Loss": "M12 23c5.7 0 10.39-4.34 10.95-9.9.06-.59-.41-1.1-1-1.1-.51 0-.94.38-.99.88C20.52 17.44 16.67 21 12 21c-3.12 0-5.87-1.59-7.48-4H6c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1v4c0 .55.45 1 1 1s1-.45 1-1v-1.67C4.99 21.15 8.28 23 12 23zm0-22C6.3 1 1.61 5.34 1.05 10.9c-.05.59.41 1.1 1 1.1.51 0 .94-.38.99-.88C3.48 6.56 7.33 3 12 3c3.12 0 5.87 1.59 7.48 4H18c-.55 0-1 .45-1 1s.45 1 1 1h4c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1s-1 .45-1 1v1.67A11.001 11.001 0 0 0 12 1zm-.88 4.88c0-.49.4-.88.88-.88s.88.39.88.88v.37c1.07.19 1.75.76 2.16 1.3.34.44.16 1.08-.36 1.3-.36.15-.78.03-1.02-.28-.28-.38-.78-.77-1.6-.77-.7 0-1.81.37-1.81 1.39 0 .95.86 1.31 2.64 1.9 2.4.83 3.01 2.05 3.01 3.45 0 2.62-2.5 3.13-3.02 3.22v.37c0 .48-.39.88-.88.88s-.88-.39-.88-.88v-.42c-.63-.15-1.93-.61-2.69-2.1-.23-.44.03-1.02.49-1.2.41-.16.9-.01 1.11.38.32.61.95 1.37 2.12 1.37.93 0 1.98-.48 1.98-1.61 0-.96-.7-1.46-2.28-2.03-1.1-.39-3.35-1.03-3.35-3.31 0-.1.01-2.4 2.62-2.96v-.37z",
+ "Correction / Adjustment": "M3 18c0 .55.45 1 1 1h5v-2H4c-.55 0-1 .45-1 1zM3 6c0 .55.45 1 1 1h9V5H4c-.55 0-1 .45-1 1zm10 14v-1h7c.55 0 1-.45 1-1s-.45-1-1-1h-7v-1c0-.55-.45-1-1-1s-1 .45-1 1v4c0 .55.45 1 1 1s1-.45 1-1zM7 10v1H4c-.55 0-1 .45-1 1s.45 1 1 1h3v1c0 .55.45 1 1 1s1-.45 1-1v-4c0-.55-.45-1-1-1s-1 .45-1 1zm14 2c0-.55-.45-1-1-1h-9v2h9c.55 0 1-.45 1-1zm-5-3c.55 0 1-.45 1-1V7h3c.55 0 1-.45 1-1s-.45-1-1-1h-3V4c0-.55-.45-1-1-1s-1 .45-1 1v4c0 .55.45 1 1 1z",
+ "Miscellaneous": "M11.15 3.4 7.43 9.48c-.41.66.07 1.52.85 1.52h7.43c.78 0 1.26-.86.85-1.52L12.85 3.4a.993.993 0 0 0-1.7 0z M13.0 17.5a4.5 4.5 0 1 0 9.0 0a4.5 4.5 0 1 0 -9.0 0z M4 21.5h6c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1z",
+ "Emergency Expenses": "m20.29 8.37-1-1.73a1.01 1.01 0 0 0-1.37-.37L14 8.54V4c0-.55-.45-1-1-1h-2c-.55 0-1 .45-1 1v4.54L6.07 6.27a.993.993 0 0 0-1.36.36l-1 1.73c-.28.48-.12 1.1.36 1.37L8 12l-3.93 2.27c-.48.28-.64.89-.37 1.37l1 1.73c.28.48.89.64 1.37.37L10 15.46V20c0 .55.45 1 1 1h2c.55 0 1-.45 1-1v-4.54l3.93 2.27c.48.28 1.09.11 1.37-.37l1-1.73c.28-.48.11-1.09-.37-1.37L16 12l3.93-2.27c.48-.27.64-.89.36-1.36z",
+ "Other Expenses": "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",
+ "Salary": "M20 6h-4V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-6 0h-4V4h4v2z",
+ "Overtime Pay": "M10.75 8c-.41 0-.75.34-.75.75v4.69c0 .35.18.67.47.85l3.64 2.24a.713.713 0 1 0 .74-1.22L11.5 13.3V8.75c0-.41-.34-.75-.75-.75z M17.92 12A6.957 6.957 0 0 1 11 20c-3.9 0-7-3.1-7-7s3.1-7 7-7c.7 0 1.37.1 2 .29V4.23c-.64-.15-1.31-.23-2-.23-5 0-9 4-9 9s4 9 9 9a8.963 8.963 0 0 0 8.94-10h-2.02z M22 5h-2V3c0-.55-.45-1-1-1s-1 .45-1 1v2h-2c-.55 0-1 .45-1 1s.45 1 1 1h2v2c0 .55.45 1 1 1s1-.45 1-1V7h2c.55 0 1-.45 1-1s-.45-1-1-1z",
+ "Bonus": "M23 8v10c0 1.1-.9 2-2 2H5c-.55 0-1-.45-1-1s.45-1 1-1h16V8c0-.55.45-1 1-1s1 .45 1 1zM4 16c-1.66 0-3-1.34-3-3V7c0-1.66 1.34-3 3-3h12c1.66 0 3 1.34 3 3v7c0 1.1-.9 2-2 2H4zm3-6c0 1.66 1.34 3 3 3s3-1.34 3-3-1.34-3-3-3-3 1.34-3 3z",
+ "Commission": "M16.48 10.41c-.39.39-1.04.39-1.43 0l-4.47-4.46-7.05 7.04-.66-.63a3 3 0 0 1 0-4.24l4.24-4.24a3 3 0 0 1 4.24 0L16.48 9c.39.39.39 1.02 0 1.41zm.7-2.12c.78.78.78 2.05 0 2.83-1.27 1.27-2.61.22-2.83 0l-3.76-3.76-5.57 5.57a.996.996 0 0 0 0 1.41c.39.39 1.02.39 1.42 0l4.62-4.62.71.71-4.62 4.62a.996.996 0 0 0 0 1.41c.39.39 1.02.39 1.42 0l4.62-4.62.71.71-4.62 4.62a.996.996 0 1 0 1.41 1.41l4.62-4.62.71.71-4.62 4.62a.996.996 0 1 0 1.41 1.41l8.32-8.34a3 3 0 0 0 0-4.24l-4.24-4.24a3.001 3.001 0 0 0-4.18-.06l4.47 4.47z",
+ "Allowances": "M10 16V8a2 2 0 0 1 2-2h9V5c0-1.1-.9-2-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-1h-9a2 2 0 0 1-2-2zm3-8c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h9V8h-9zm3 5.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z",
+ "Pension": "M11.5 3.5c0-1.1.9-2 2-2s2 .9 2 2-.9 2-2 2-2-.9-2-2zm7.03 7.5c-1.57.01-2.94-.9-3.6-2.21l-.79-1.67c-.17-.35-.44-.65-.8-.85a2 2 0 0 0-1.94-.03v-.01l-4.39 2.5C6.39 9.08 6 9.74 6 10.46V13c0 .55.45 1 1 1s1-.45 1-1v-2.54l1.5-.85C9.18 10.71 9 11.85 9 13v5.33L7 21c-.33.44-.24 1.07.2 1.4.44.33 1.07.24 1.4-.2l2.04-2.72c.23-.31.37-.69.4-1.08l.18-2.94L13 18v4c0 .55.45 1 1 1s1-.45 1-1v-4.87c0-.41-.13-.81-.36-1.15l-1.6-2.29v-.01c-.11-1.16.07-2.32.46-3.4a6.02 6.02 0 0 0 3.51 2.52v.2c0 .28.22.5.5.5s.49-.22.49-.5v-.5c0-.28.22-.5.5-.5s.5.22.5.5v10c0 .28.22.5.5.5s.5-.22.5-.5v-10c0-.82-.66-1.51-1.47-1.5z",
+ "Freelance Income": "M20 18c1.1 0 1.99-.9 1.99-2L22 5c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2H0c0 1.1.9 2 2 2h20c1.1 0 2-.9 2-2h-4zM5 5h14c.55 0 1 .45 1 1v9c0 .55-.45 1-1 1H5c-.55 0-1-.45-1-1V6c0-.55.45-1 1-1zm7 14c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
+ "Business Income": "M5 6h14c.55 0 1-.45 1-1s-.45-1-1-1H5c-.55 0-1 .45-1 1s.45 1 1 1zm15.16 1.8c-.09-.46-.5-.8-.98-.8H4.82c-.48 0-.89.34-.98.8l-1 5c-.12.62.35 1.2.98 1.2H4v5c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-5h4v5c0 .55.45 1 1 1s1-.45 1-1v-5h.18c.63 0 1.1-.58.98-1.2l-1-5zM12 18H6v-4h6v4z",
+ "Side Hustle": "M20 11c-.18 0-.36.03-.53.05L17.41 9H19c.55 0 1-.45 1-1v-.38c0-.74-.78-1.23-1.45-.89l-2.28 1.14L13.7 5.3A.976.976 0 0 0 13 5h-3c-.55 0-1 .45-1 1s.45 1 1 1h2.17c.27 0 .52.11.71.29L14.59 9h-3.35c-.16 0-.31.04-.45.11l-3.14 1.57a.99.99 0 0 1-1.15-.19l-1.2-1.2C5.11 9.11 4.85 9 4.59 9H1c-.55 0-1 .45-1 1s.45 1 1 1h3a4 4 0 0 0-3.89 4.94 3.96 3.96 0 0 0 2.95 2.95A4 4 0 0 0 8 15l1.41 1.41c.38.38.89.59 1.42.59h1.01c.72 0 1.38-.38 1.74-1.01l2.91-5.09 1.01 1.01a3.974 3.974 0 0 0-1.38 4.05c.34 1.44 1.51 2.61 2.95 2.94A4.01 4.01 0 0 0 24 15c0-2.21-1.79-4-4-4zM4 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm16 0c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z",
+ "Royalties": "M10.08 10.86c.05-.33.16-.62.3-.87s.34-.46.59-.62c.24-.15.54-.22.91-.23.23.01.44.05.63.13.2.09.38.21.52.36s.25.33.34.53.13.42.14.64h1.79c-.02-.47-.11-.9-.28-1.29s-.4-.73-.7-1.01-.66-.5-1.08-.66-.88-.23-1.39-.23c-.65 0-1.22.11-1.7.34s-.88.53-1.2.92-.56.84-.71 1.36S8 11.29 8 11.87v.27c0 .58.08 1.12.23 1.64s.39.97.71 1.35.72.69 1.2.91c.48.22 1.05.34 1.7.34.47 0 .91-.08 1.32-.23s.77-.36 1.08-.63.56-.58.74-.94.29-.74.3-1.15h-1.79c-.01.21-.06.4-.15.58s-.21.33-.36.46-.32.23-.52.3c-.19.07-.39.09-.6.1-.36-.01-.66-.08-.89-.23-.25-.16-.45-.37-.59-.62s-.25-.55-.3-.88-.08-.67-.08-1v-.27c0-.35.03-.68.08-1.01zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z",
+ "Dividends": "M11 3.18v17.64c0 .64-.59 1.12-1.21.98C5.32 20.8 2 16.79 2 12s3.32-8.8 7.79-9.8a.998.998 0 0 1 1.21.98zm2.03 0v6.81c0 .55.45 1 1 1h6.79c.64 0 1.12-.59.98-1.22-.85-3.76-3.8-6.72-7.55-7.57-.63-.14-1.22.34-1.22.98zm0 10.83v6.81c0 .64.59 1.12 1.22.98 3.76-.85 6.71-3.82 7.56-7.58.14-.62-.35-1.22-.98-1.22h-6.79c-.56.01-1.01.46-1.01 1.01z",
+ "Interest Income": "m16.85 6.85 1.44 1.44-4.88 4.88-3.29-3.29a.996.996 0 0 0-1.41 0l-6 6.01a.996.996 0 1 0 1.41 1.41L9.41 12l3.29 3.29c.39.39 1.02.39 1.41 0l5.59-5.58 1.44 1.44a.5.5 0 0 0 .85-.35V6.5a.48.48 0 0 0-.49-.5h-4.29a.5.5 0 0 0-.36.85z",
+ "Capital Gains": "m4.2 17.78 5.3-5.3 3.25 3.25c.41.41 1.07.39 1.45-.04l7.17-8.07c.35-.39.33-.99-.04-1.37a1 1 0 0 0-1.45.04l-6.39 7.18-3.29-3.29a.996.996 0 0 0-1.41 0l-6.09 6.1a.996.996 0 0 0 0 1.41l.09.09c.39.39 1.03.39 1.41 0z",
+ "Crypto Gains": "M10 7h4c1.1 0 2 .9 2 2s-.9 2-2 2h-4V7zm5 10h-5v-4h5c1.1 0 2 .9 2 2s-.9 2-2 2zm0-13c0-.55-.45-1-1-1s-1 .45-1 1v1h-2V4c0-.55-.45-1-1-1s-1 .45-1 1v1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v10H7c-.55 0-1 .45-1 1s.45 1 1 1h2v1c0 .55.45 1 1 1s1-.45 1-1v-1h2v1c0 .55.45 1 1 1s1-.45 1-1v-1c2.21 0 4-1.79 4-4 0-1.45-.78-2.73-1.94-3.43.59-.69.94-1.59.94-2.57 0-1.86-1.27-3.43-3-3.87V4z",
+ "Rental Income": "M17 11V5c0-1.1-.9-2-2-2H9c-1.1 0-2 .9-2 2v2H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h5c.55 0 1-.45 1-1v-3h2v3c0 .55.45 1 1 1h5c1.1 0 2-.9 2-2v-6c0-1.1-.9-2-2-2h-2zM7 19H5v-2h2v2zm0-4H5v-2h2v2zm0-4H5V9h2v2zm4 4H9v-2h2v2zm0-4H9V9h2v2zm0-4H9V5h2v2zm4 8h-2v-2h2v2zm0-4h-2V9h2v2zm0-4h-2V5h2v2zm4 12h-2v-2h2v2zm0-4h-2v-2h2v2z",
+ "Gifts Received": "M20 6h-2.18c.11-.31.18-.65.18-1a2.996 2.996 0 0 0-5.5-1.65l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V9c0-.55.45-1 1-1h4.08L7.6 10.02a.995.995 0 0 0 .22 1.4c.44.32 1.07.22 1.39-.22L12 7.4l2.79 3.8c.32.44.95.54 1.39.22.45-.32.55-.95.22-1.4L14.92 8H19c.55 0 1 .45 1 1v5z",
+ "Family Support": "M16 4c0-1.11.89-2 2-2s2 .89 2 2-.89 2-2 2-2-.89-2-2zm4 17v-5h1.11c.68 0 1.16-.67.95-1.32l-2.1-6.31A2.01 2.01 0 0 0 18.06 7h-.12a2 2 0 0 0-1.9 1.37l-.86 2.58c1.08.6 1.82 1.73 1.82 3.05v8h2c.55 0 1-.45 1-1zm-7.5-9.5c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5S11 9.17 11 10s.67 1.5 1.5 1.5zM5.5 6c1.11 0 2-.89 2-2s-.89-2-2-2-2 .89-2 2 .89 2 2 2zm2 15v-6H8c.55 0 1-.45 1-1V9c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v5c0 .55.45 1 1 1h.5v6c0 .55.45 1 1 1h2c.55 0 1-.45 1-1zm2.5-7v3c0 .55.45 1 1 1v3c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-3c.55 0 1-.45 1-1v-3c0-.82-.68-1.5-1.5-1.5h-2c-.82 0-1.5.68-1.5 1.5",
+ "Wedding / Events": "M13.35 20.13c-.76.69-1.93.69-2.69-.01l-.11-.1C5.3 15.27 1.87 12.16 2 8.28c.06-1.7.93-3.33 2.34-4.29 2.64-1.8 5.9-.96 7.66 1.1 1.76-2.06 5.02-2.91 7.66-1.1 1.41.96 2.28 2.59 2.34 4.29.14 3.88-3.3 6.99-8.55 11.76l-.1.09z",
+ "Inheritance": "M12.16 3h-.32L9.21 8.25h5.58zm4.3 5.25h5.16l-2.07-4.14A2 2 0 0 0 17.76 3h-3.93l2.63 5.25zm4.92 1.5h-8.63V20.1zM11.25 20.1V9.75H2.62zM7.54 8.25 10.16 3H6.24a2 2 0 0 0-1.79 1.11L2.38 8.25h5.16z",
+ "Tax Refund": "M21 2.21a.47.47 0 0 0-.35.15l-.79.79c-.2.2-.51.2-.71 0l-.79-.79c-.2-.2-.51-.2-.71 0l-.79.79c-.2.2-.51.2-.71 0l-.79-.79c-.2-.2-.51-.2-.71 0l-.79.79c-.2.2-.51.2-.71 0l-.79-.79c-.2-.2-.51-.2-.71 0l-.79.79c-.2.2-.51.2-.71 0l-.8-.8c-.2-.2-.51-.2-.71 0l-.79.8c-.2.2-.51.2-.71 0l-.79-.8c-.2-.2-.51-.2-.71 0l-.79.8c-.2.2-.51.2-.71 0l-.79-.8A.5.5 0 0 0 3 2.21V21.8c.13 0 .26-.05.35-.15l.79-.79c.2-.2.51-.2.71 0l.79.79c.2.2.51.2.71 0l.79-.79c.2-.2.51-.2.71 0l.79.79c.2.2.51.2.71 0l.79-.79c.2-.2.51-.2.71 0l.79.79c.2.2.51.2.71 0l.79-.79c.2-.2.51-.2.71 0l.79.79c.2.2.51.2.71 0l.79-.79c.2-.2.51-.2.71 0l.79.79c.2.2.51.2.71 0l.79-.79c.2-.2.51-.2.71 0l.79.79c.1.1.23.15.35.15V2.21zM17 17H7c-.55 0-1-.45-1-1s.45-1 1-1h10c.55 0 1 .45 1 1s-.45 1-1 1zm0-4H7c-.55 0-1-.45-1-1s.45-1 1-1h10c.55 0 1 .45 1 1s-.45 1-1 1zm0-4H7c-.55 0-1-.45-1-1s.45-1 1-1h10c.55 0 1 .45 1 1s-.45 1-1 1z",
+ "Expense Reimbursement": "M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm4 12h-4v3l-4.65-4.65c-.2-.2-.2-.51 0-.71L12 8v3h4v4z",
+ "Purchase Refund": "M12 5V2.21c0-.45-.54-.67-.85-.35l-3.8 3.79c-.2.2-.2.51 0 .71l3.79 3.79c.32.31.86.09.86-.36V7c3.73 0 6.68 3.42 5.86 7.29-.47 2.27-2.31 4.1-4.57 4.57-3.57.75-6.75-1.7-7.23-5.01a1 1 0 0 0-.98-.85c-.6 0-1.08.53-1 1.13.62 4.39 4.8 7.64 9.53 6.72 3.12-.61 5.63-3.12 6.24-6.24C20.84 9.48 16.94 5 12 5z",
+ "Insurance Claim": "m11.3 2.26-6 2.25C4.52 4.81 4 5.55 4 6.39v4.7c0 4.83 3.13 9.37 7.43 10.75.37.12.77.12 1.14 0 4.3-1.38 7.43-5.91 7.43-10.75v-4.7a2 2 0 0 0-1.3-1.87l-6-2.25c-.45-.18-.95-.18-1.4-.01z",
+ "Cashback / Rewards": "m19.83 7.5-2.27-2.27c.07-.42.18-.81.32-1.15.11-.26.15-.56.09-.87-.13-.72-.83-1.22-1.57-1.21-1.59.03-3 .81-3.9 2h-5C4.46 4 2 6.46 2 9.5c0 2.25 1.37 7.48 2.08 10.04.24.86 1.03 1.46 1.93 1.46H8c1.1 0 2-.9 2-2h2c0 1.1.9 2 2 2h2.01c.88 0 1.66-.58 1.92-1.43l1.25-4.16 2.14-.72a1 1 0 0 0 .68-.95V8.5c0-.55-.45-1-1-1h-1.17zM12 9H9c-.55 0-1-.45-1-1s.45-1 1-1h3c.55 0 1 .45 1 1s-.45 1-1 1zm4 2c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
+ "Asset Sale": "m21.41 11.41-8.83-8.83c-.37-.37-.88-.58-1.41-.58H4c-1.1 0-2 .9-2 2v7.17c0 .53.21 1.04.59 1.41l8.83 8.83c.78.78 2.05.78 2.83 0l7.17-7.17c.78-.78.78-2.04-.01-2.83zM6.5 8C5.67 8 5 7.33 5 6.5S5.67 5 6.5 5 8 5.67 8 6.5 7.33 8 6.5 8z",
+ "Prize / Lottery": "M19 5h-2V4c0-.55-.45-1-1-1H8c-.55 0-1 .45-1 1v1H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H8c-.55 0-1 .45-1 1s.45 1 1 1h8c.55 0 1-.45 1-1s-.45-1-1-1h-3v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z",
+ "Other Income": "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4 11h-3v3c0 .55-.45 1-1 1s-1-.45-1-1v-3H8c-.55 0-1-.45-1-1s.45-1 1-1h3V8c0-.55.45-1 1-1s1 .45 1 1v3h3c.55 0 1 .45 1 1s-.45 1-1 1z"
+};
+for (const g of CATS.out.concat(CATS.in)) for (const x of g.subs) if (OWN[x.en]) { I['own ' + x.en] = OWN[x.en]; x.icon = 'own ' + x.en; }
+const findSub = (type, en) => {
+  for (const g of CATS[type]) for (const s of g.subs) if (s.en === en) return s;
+  return null;
+};
+
+const COPY = {
+  en: { title: 'New entry', close: 'Close', out: 'Outflow', in: 'Inflow', speak: 'Speak it', scan: 'Scan Receipt', currency: 'Currency', convert: 'Convert Currency', category: 'Category', more: 'More', pickCat: 'Pick a category', searchCat: 'Search categories', noCat: 'No categories', paid: 'Paid from', received: 'Received into', date: 'Date', today: 'Today', yesterday: 'Yesterday', pickDate: 'Pick a date', repeat: 'Repeat', off: 'Off', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly', note: 'Note', noteHint: 'Add a note', whom: 'For whom', whomTitle: 'Who was it for?', whole: 'Whole family', wallet: 'Family wallet', cash: 'Cash', addingTo: 'Adding to: {b}', personal: 'Personal', famName: 'Aung family', another: 'Add another', save: 'Save', saveN: 'Save {n} entries', entries: '{n} entries', done: 'Done', needAmount: 'Please enter an amount', needCat: 'Choose a category', saved: 'Transaction added successfully!', savedN: 'Successfully saved {n} transactions', del: 'Delete the last digit', addedTitle: 'Entries', "repeatOn": "Repeat On", "dayOfMonth": "Day of Month", "endDate": "End Date (Optional)", "never": "Never ends", "next5": "Next 5 Occurrences", "readOnly": "This family is read-only: the owner's plan has ended.", "noMatch": "Nothing matches \"{text}\"", "walletWhy": "You chose {account}, but several entries at once can only use the Family wallet. To use {account}, save each entry on its own.", "days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], editTitle: 'Edit Transaction', draftTitle: 'Edit details', back: 'Back', split: 'Split', update: 'Update', part: 'Part of a repeat', delTitle: 'Delete Transaction', delText: 'Are you sure you want to delete this transaction? This action cannot be undone.', delRepeat: 'The repeat keeps going. You can stop it in Repeats.', del2: 'Delete', keep: 'Keep it', failed: 'An error occurred', again: 'Try Again', addAcc: 'Add account', locked: 'Only the person who added this entry can change it.', updated: 'Changes saved', deleted: 'Deleted', addedBy: 'Added by Daw Mya', opens: '{x} opens here, as it does today.' },
+  my: { title: 'ငွေစာရင်းသွင်းရန်', close: 'ပိတ်ရန်', out: 'ထွက်ငွေ', in: 'ဝင်ငွေ', speak: 'အသံဖြင့် ပြောပါ', scan: 'ဘောက်ချာ စကင်ဖတ်ရန်', currency: 'ငွေကြေးအမျိုးအစား', convert: 'ငွေကြေး ပြောင်းလဲရန်', category: 'အမျိုးအစား', more: 'ပိုကြည့်ရန်', pickCat: 'အမျိုးအစား ရွေးချယ်ပါ', searchCat: 'အမျိုးအစား ရှာရန်', noCat: 'အမျိုးအစားများ မရှိပါ', paid: 'ပေးချေသည့်အကောင့်', received: 'ငွေဝင်သည့်အကောင့်', date: 'ရက်စွဲ', today: 'ယနေ့', yesterday: 'မနေ့က', pickDate: 'ရက်စွဲ ရွေးရန်', repeat: 'ထပ်တလဲလဲ', off: 'ပိတ်ထားသည်', daily: 'နေ့စဉ်', weekly: 'အပတ်စဉ်', monthly: 'လစဉ်', yearly: 'နှစ်စဉ်', note: 'မှတ်စု', noteHint: 'မှတ်စု ထည့်ရန်', whom: 'ဘယ်သူ့အတွက်', whomTitle: 'ဘယ်သူ့အတွက်လဲ', whole: 'မိသားစုတစ်ခုလုံး', wallet: 'မိသားစု ပိုက်ဆံအိတ်', cash: 'ငွေသား', addingTo: '{b} စာရင်းထဲ ထည့်မည်', personal: 'ကိုယ်ပိုင်', famName: 'အောင် မိသားစု', another: 'နောက်ထပ်', save: 'သိမ်းဆည်းရန်', saveN: 'စာရင်း {n} ခု သိမ်းရန်', entries: 'စာရင်း {n} ခု', done: 'ပြီးပါပြီ', needAmount: 'ပမာဏ ထည့်ပါ', needCat: 'အမျိုးအစားတစ်ခု ရွေးပါ', saved: 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ', savedN: 'ငွေစာရင်း {n} ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', del: 'နောက်ဆုံးဂဏန်းကို ဖျက်ရန်', addedTitle: 'စာရင်းများ', "repeatOn": "ထပ်တလဲလဲ ပြုလုပ်မည့်နေ့", "dayOfMonth": "လစဉ် ရက်စွဲ", "endDate": "ပြီးဆုံးမည့်ရက် (မဖြစ်မနေမဟုတ်)", "never": "ရပ်တန့်မည့်အချိန်မရှိပါ", "next5": "နောက်ထပ် ၅ ကြိမ် ဖြစ်ပေါ်မည့်ရက်များ", "readOnly": "ပိုင်ရှင်၏ အစီအစဉ် ကုန်ဆုံးသွားသဖြင့် ဒီမိသားစုစာရင်းကို ကြည့်ရုံသာ ကြည့်နိုင်ပါတယ်။", "noMatch": "\"{text}\" နှင့် ကိုက်ညီသော အမျိုးအစား မရှိပါ", "walletWhy": "{account} ကို ရွေးထားသော်လည်း စာရင်းများစွာကို တစ်ခါတည်း ထည့်ရာတွင် မိသားစု ပိုက်ဆံအိတ်ကိုသာ သုံးနိုင်ပါသည်။ {account} ကို သုံးလိုပါက စာရင်းတစ်ခုချင်းစီ သိမ်းပါ။", "days": ["တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ", "တနင်္ဂနွေ"], editTitle: 'ငွေစာရင်းသွင်းမှု ပြင်ဆင်ရန်', draftTitle: 'အသေးစိတ် ပြင်ရန်', back: 'နောက်သို့', split: 'ခွဲရန်', update: 'ပြင်မည်', part: 'ထပ်တလဲလဲ ပေးချေမှု၏ အစိတ်အပိုင်း', delTitle: 'ငွေစာရင်းသွင်းမှု ဖျက်ရန်', delText: 'ဤငွေစာရင်းသွင်းမှုကို ဖျက်ရန် သေချာပါသလား? ဤလုပ်ဆောင်ချက်ကို ပြန်ဖျက်၍ မရပါ', delRepeat: 'ထပ်တလဲလဲ ပေးချေမှုသည် ဆက်လက်ရှိနေမည်။ ၎င်းကို ထပ်တလဲလဲများ တွင် ရပ်နိုင်သည်။', del2: 'ဖျက်ရန်', keep: 'ဆက်ထားမည်', failed: 'အမှားတစ်ခု ဖြစ်ပွားခဲ့သည်', again: 'ထပ်ကြိုးစားပါ', addAcc: 'အကောင့်ထည့်ရန်', locked: 'ဒီစာရင်းကို ထည့်ခဲ့သူသာ ပြင်နိုင်ပါတယ်။', updated: 'သိမ်းဆည်းပြီးပါပြီ', deleted: 'ဖျက်ပြီးပါပြီ', addedBy: 'Daw Mya ထည့်ခဲ့သည်', opens: '{x}' },
+};
+
+const LIGHT = { bg: '#F6FAF8', card: '#FFFFFF', ink: '#101815', muted: '#5A655F', outline: '#C6D0CB', divider: '#EEF2F0', track: '#E6EBE8', key: '#EEF4F1', primary: '#0B6B54', accent: '#0B6B54', tonal: '#DCEFE8', onTonal: '#0B6B54', err: '#B3261E', errInk: '#FFFFFF', errBg: '#FBE3E0', onErr: '#5C1712', gold: '#6E5411', goldBg: '#FBF3DE', onGold: '#4A3A0C' };
+const DARK = { bg: '#0F1412', card: '#171E1B', ink: '#E4EAE6', muted: '#A9B4AE', outline: '#3B453F', divider: '#2A3B34', track: '#2A3B34', key: '#222C27', primary: '#0A7A5E', accent: '#7FD9BE', tonal: '#00513F', onTonal: '#C6F7E6', err: '#F2B8B5', errInk: '#601410', errBg: '#4E1512', onErr: '#F2B8B5', gold: '#F6DE9C', goldBg: '#38321A', onGold: '#F5EFDF' };
+const CUR = [{ id: 'MMK', sym: 'Ks', dec: 0 }, { id: 'USD', sym: '$', dec: 2 }, { id: 'THB', sym: '฿', dec: 2 }];
+const ACC = [{ id: 'cash', icon: 'cash' }, { id: 'KBZPay', icon: 'phone' }, { id: 'WavePay', icon: 'phone' }, { id: 'AYA Bank', icon: 'bank' }];
+const MEMBERS = ['Daw Mya', 'Ko Aung', 'Su Su'];
+const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const dayBefore = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+
+const START = {
+  empty: {},
+  filled: { amount: '4500', cat: 'Groceries' },
+  other: { amount: '4500', cat: 'Pharmacy' },
+  category: { amount: '4500', sheet: 'cat' },
+  family: { amount: '28000', cat: 'Electricity', book: 'family', acc: 'wallet' },
+  edit: { mode: 'edit', part: true, amount: '36000', cat: 'Mobile Phone', acc: 'KBZPay', date: dayBefore(1), note: 'Phone and home internet' },
+  remove: { mode: 'edit', part: true, amount: '36000', cat: 'Mobile Phone', acc: 'KBZPay', date: dayBefore(1), note: 'Phone and home internet', sheet: 'del' },
+  draft: { mode: 'draft', amount: '12500', cat: 'Restaurants', note: 'Lunch with friends' },
+  locked: { mode: 'locked', amount: '28000', cat: 'Electricity', book: 'family', acc: 'wallet', date: dayBefore(1), note: 'Meter bill' },
+  inflow: { type: 'in', amount: '800000', cat: 'Salary', acc: 'AYA Bank' },
+  when: { amount: '350000', cat: 'Rent', sheet: 'when' },
+  repeat: { amount: '350000', cat: 'Rent', sheet: 'repeat', repeat: 'monthly', rDate: 1 },
+  weekly: { amount: '20000', cat: 'Fuel', sheet: 'repeat', repeat: 'weekly', rDay: 0 },
+  noamount: { cat: 'Groceries', err: 'amount' },
+  note: { amount: '4500', cat: 'Groceries', sheet: 'note', note: 'Rice and eggs' },
+  saving: { amount: '4500', cat: 'Groceries', saving: true },
+  loading: { amount: '4500', loading: true },
+  search: { amount: '4500', sheet: 'cat', query: 'gym' },
+  nomatch: { amount: '4500', sheet: 'cat', query: 'gold' },
+  readonly: { amount: '28000', cat: 'Electricity', book: 'family', acc: 'wallet', readOnly: true },
+  walletonly: { amount: '3000', cat: 'Taxi', book: 'family', acc: 'KBZPay', sheet: 'acc', added: [{ type: 'out', amount: 4500, cat: 'Groceries', cur: 'MMK' }] },
+  repeating: { amount: '350000', cat: 'Rent', repeat: 'monthly' },
+  account: { amount: '4500', cat: 'Groceries', sheet: 'acc' },
+  currency: { amount: '4500', cat: 'Groceries', sheet: 'cur' },
+  missing: { amount: '4500', err: 'cat' },
+  failed: { amount: '4500', cat: 'Groceries', fail: true },
+  first: { acc: null },
+  list: { amount: '3000', cat: 'Taxi', sheet: 'added', added: [{ type: 'out', amount: 4500, cat: 'Groceries', cur: 'MMK' }, { type: 'out', amount: 2500, cat: 'Coffee & Snacks', cur: 'MMK' }] },
+  whom: { amount: '28000', cat: 'Electricity', book: 'family', acc: 'wallet', whom: ['Daw Mya', 'Su Su'], sheet: 'whom' },
+  several: { amount: '3000', cat: 'Taxi', added: [{ type: 'out', amount: 4500, cat: 'Groceries', cur: 'MMK' }, { type: 'out', amount: 2500, cat: 'Coffee & Snacks', cur: 'MMK' }] },
+};
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = Object.assign({ type: 'out', amount: '', cat: null, cur: 'MMK', acc: 'cash', date: dayBefore(0), repeat: 'off', note: '', book: 'personal', whom: [], added: [], sheet: null, query: '', err: null, toast: '', mode: 'new', loading: false, saving: false, readOnly: false, rDay: (new Date().getDay() + 6) % 7, rDate: new Date().getDate(), rMonth: new Date().getMonth(), rEnd: '', part: false, fail: false }, START[props.start] || {});
+  }
+  componentWillUnmount() { clearTimeout(this.timer); }
+  say(toast) {
+    clearTimeout(this.timer);
+    this.setState({ toast });
+    this.timer = setTimeout(() => this.setState({ toast: '' }), 2400);
+  }
+  press(key) {
+    const s = this.state;
+    const dec = CUR.find((c) => c.id === s.cur).dec;
+    let a = s.amount;
+    if (key === 'back') a = a.slice(0, -1);
+    else if (key === '.') { if (!a.includes('.')) a = (a || '0') + '.'; }
+    else {
+      if (a.includes('.') && a.split('.')[1].length >= dec) return;
+      if ((a + key).replace('.', '').length > 12) return;
+      a = a === '0' || a === '' ? (/^0+$/.test(key) ? '0' : key) : a + key;
+    }
+    this.setState({ amount: a, err: null });
+  }
+  problem() {
+    if (!(parseFloat(this.state.amount) > 0)) return 'amount';
+    return this.state.cat ? null : 'cat';
+  }
+  clear() { return { amount: '', cat: null, note: '', err: null, fail: false }; }
+  render_money(n, cur) {
+    const c = CUR.find((x) => x.id === cur);
+    return c.sym + n.toLocaleString('en-US', { minimumFractionDigits: c.dec, maximumFractionDigits: c.dec });
+  }
+  renderVals() {
+    const s = this.state;
+    const p = this.props;
+    const lang = p.lang === 'my' ? 'my' : 'en';
+    const my = lang === 'my';
+    const t = COPY[lang];
+    const dark = p.dark === true;
+    const c = dark ? DARK : LIGHT;
+    const small = p.compact === true;
+    const hasFamily = p.family === true;
+    const inFamily = hasFamily && s.book === 'family';
+    const set = (patch) => () => this.setState(patch);
+    const name = (x) => (my ? x.my : x.en);
+    const cur = CUR.find((x) => x.id === s.cur);
+    const isEdit = s.mode === 'edit';
+    const isDraft = s.mode === 'draft';
+    const isLocked = s.mode === 'locked';
+    const chosen = s.cat ? findSub(s.type, s.cat) : null;
+
+    const pickCat = (en) => set({ cat: en, sheet: null, query: '', err: null });
+    const strip = (s.readOnly && inFamily) || s.added.length > 0 || s.part || s.fail;
+    const tight = strip || hasFamily;
+    const room = small || inFamily || (strip && hasFamily) ? 3 : 7;
+    let shown = RECENT[s.type].slice(0, room);
+    if (s.cat && !shown.includes(s.cat)) shown = shown.slice(0, room - 1).concat(s.cat);
+    const peek = (s.type === 'out' ? ['home', 'bag', 'heart', 'school'] : ['trend', 'gift', 'replay', 'store']).map((k) => ({ icon: I[k] }));
+    const tiles = shown.map((en) => {
+      const sub = findSub(s.type, en);
+      const on = s.cat === en;
+      return { label: name(sub), icon: I[sub.icon], on, pick: pickCat(en), bg: on ? c.primary : c.card, fg: on ? '#FFFFFF' : c.ink, ic: on ? '#FFFFFF' : c.accent, line: on ? c.primary : c.outline, one: true, more: false };
+    });
+    if (s.loading) tiles.forEach((x) => Object.assign(x, { label: '', one: false, on: false, pick: undefined, bg: c.track }));
+    tiles.push({ label: t.more, icon: I.apps, on: false, pick: set({ sheet: 'cat', query: '' }), bg: c.tonal, fg: c.onTonal, ic: c.onTonal, one: false, more: true });
+
+    const accName = (id) => (id === 'cash' ? t.cash : id === 'wallet' ? t.wallet : id);
+    const walletOnly = inFamily && (s.type === 'in' || s.added.length > 0);
+    const acc = walletOnly ? 'wallet' : s.acc;
+    const isToday = s.date === dayBefore(0);
+    const d = new Date(s.date + 'T12:00:00');
+    const day = isToday ? t.today : s.date === dayBefore(1) ? t.yesterday : d.toLocaleDateString(my ? 'my-MM' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const canRepeat = s.added.length === 0 && s.mode === 'new' && !(s.readOnly && inFamily);
+    const line = '1px solid ' + c.divider;
+    const cells = [
+      { icon: I.wallet, label: s.type === 'in' ? t.received : t.paid, value: accName(acc), open: set({ sheet: 'acc' }), span: 'auto', top: '0', left: '0', fg: c.ink },
+      { icon: I.event, label: t.date, value: day, open: set({ sheet: 'when' }), span: 'auto', top: '0', left: line, fg: c.ink },
+    ];
+    const forced = inFamily && s.added.length > 0 && s.acc && s.acc !== 'wallet';
+    if (forced) cells[0].fg = c.gold;
+    if (!acc) Object.assign(cells[0], { value: t.addAcc, fg: c.accent, open: () => this.say(t.opens.replace('{x}', t.addAcc)) });
+    if (isDraft) {
+      cells.shift(); // its review screen has the account
+      Object.assign(cells[0], { span: '1 / -1', left: '0' });
+    }
+    const noteCell = { icon: I.notes, label: t.note, value: s.note || t.noteHint, open: set({ sheet: 'note' }), fg: s.note ? c.ink : c.muted };
+    const repeatCell = { icon: 'M12 6v1.79c0 .45.54.67.85.35l2.79-2.79c.2-.2.2-.51 0-.71l-2.79-2.79a.5.5 0 0 0-.85.36V4c-4.42 0-8 3.58-8 8 0 1.04.2 2.04.57 2.95.27.67 1.13.85 1.64.34.27-.27.38-.68.23-1.04C6.15 13.56 6 12.79 6 12c0-3.31 2.69-6 6-6zm5.79 2.71c-.27.27-.38.69-.23 1.04.28.7.44 1.46.44 2.25 0 3.31-2.69 6-6 6v-1.79c0-.45-.54-.67-.85-.35l-2.79 2.79c-.2.2-.2.51 0 .71l2.79 2.79a.5.5 0 0 0 .85-.35V20c4.42 0 8-3.58 8-8 0-1.04-.2-2.04-.57-2.95-.27-.67-1.13-.85-1.64-.34z', label: t.repeat, value: t[s.repeat], open: set({ sheet: 'repeat' }), fg: s.repeat === 'off' ? c.muted : c.ink };
+    const whomCell = { icon: I.groups, label: t.whom, value: s.whom.length ? s.whom.join(', ') : t.whole, open: set({ sheet: 'whom' }), fg: c.ink };
+    const rest = inFamily ? (canRepeat ? [whomCell, repeatCell, noteCell] : [whomCell, noteCell]) : canRepeat ? [noteCell, repeatCell] : [noteCell];
+    rest.forEach((x, k) => cells.push(Object.assign(x, { top: line, left: k % 2 ? line : '0', span: k === rest.length - 1 && k % 2 === 0 ? '1 / -1' : 'auto' })));
+
+    if (isLocked) {
+      cells.forEach((x) => { x.open = undefined; if (x.top === '0') x.top = line; });
+      cells.unshift({ icon: I[chosen.icon], label: t.category, value: name(chosen), open: undefined, span: '1 / -1', top: '0', left: '0', fg: c.ink });
+    }
+
+    const [whole, frac] = s.amount.split('.');
+    const amountText = Number(whole || 0).toLocaleString('en-US') + (frac === undefined ? '' : '.' + frac);
+    const n = amountText.length;
+    const amountSize = (n > 12 ? 28 : small ? 36 : n > 9 ? 38 : tight ? 44 : 54) + 'px';
+
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', cur.dec ? '.' : '000', '0', 'back'].map((k) => ({ text: k === 'back' ? '' : k, name: k === 'back' ? t.del : k, back: k === 'back', press: () => this.press(k) }));
+
+    const used = s.amount !== '' || !!s.cat || s.note !== '';
+    const ready = !(s.readOnly && inFamily) && !this.problem() || (s.added.length > 0 && !used);
+    const count = s.added.length + (used || !s.added.length ? 1 : 0);
+    const totals = {};
+    s.added.forEach((e) => { totals[e.cur] = (totals[e.cur] || 0) + (e.type === 'out' ? -e.amount : e.amount); });
+
+    // The rows of the simple sheets.
+    let rows = [];
+    if (s.sheet === 'acc') {
+      const list = (inFamily ? [{ id: 'wallet', icon: 'family' }] : []).concat(walletOnly ? [] : ACC);
+      rows = list.map((a) => ({ icon: I[a.icon], label: accName(a.id), side: '', on: acc === a.id, pick: set({ acc: a.id, sheet: null }) }));
+    } else if (s.sheet === 'cur') {
+      rows = CUR.map((x) => ({ icon: I.cash, label: x.sym + '  ' + x.id, side: '', on: x.id === s.cur, pick: set({ cur: x.id, sheet: null, amount: x.dec ? s.amount : s.amount.split('.')[0] }) }));
+      rows.push({ icon: I.exchange, label: t.convert, side: '', on: false, pick: () => { this.setState({ sheet: null }); this.say(t.opens.replace('{x}', t.convert)); } });
+    } else if (s.sheet === 'when') {
+      rows = [[t.today, 0], [t.yesterday, 1]].map(([label, ago]) => ({ icon: I.event, label, side: '', on: s.date === dayBefore(ago), pick: set({ date: dayBefore(ago) }) }));
+    } else if (s.sheet === 'whom') {
+      rows = [{ icon: I.groups, label: t.whole, side: '', on: !s.whom.length, pick: set({ whom: [] }) }].concat(MEMBERS.map((m) => ({ icon: I.person, label: m, side: '', on: s.whom.includes(m), pick: set({ whom: s.whom.includes(m) ? s.whom.filter((x) => x !== m) : s.whom.concat(m) }) })));
+    } else if (s.sheet === 'added') {
+      rows = s.added.map((e, i) => {
+        const sub = findSub(e.type, e.cat);
+        return { icon: I[sub.icon], label: name(sub), side: this.render_money(e.amount, e.cur), on: false, pick: () => this.setState({ added: s.added.filter((_, j) => j !== i), type: e.type, amount: String(e.amount), cat: e.cat, cur: e.cur, sheet: null, err: null }) };
+      });
+    }
+    rows = rows.map((r, i) => Object.assign(r, { top: i ? line : '0' }));
+
+    const q = s.query.trim().toLowerCase();
+    const groups = CATS[s.type].map((g) => ({
+      label: name(g), icon: I[g.icon],
+      subs: g.subs.filter((x) => !q || (x.en + ' ' + x.my + ' ' + g.en + ' ' + g.my).toLowerCase().includes(q)).map((x) => ({ label: name(x), icon: I[x.icon], ic: s.cat === x.en ? '#FFFFFF' : c.accent, on: s.cat === x.en, pick: pickCat(x.en), bg: s.cat === x.en ? c.primary : c.card, fg: s.cat === x.en ? '#FFFFFF' : c.ink })),
+    })).filter((g) => g.subs.length);
+
+    const titles = { cat: t.pickCat, acc: s.type === 'in' ? t.received : t.paid, cur: t.currency, when: t.date, repeat: t.repeat, note: t.note, whom: t.whomTitle, added: t.addedTitle, del: t.delTitle };
+    const chip = (on, label, pick) => ({ on, label, pick, bg: on ? c.primary : c.card, fg: on ? '#FFFFFF' : c.ink });
+    const loc = my ? 'my-MM' : 'en-GB';
+    const next = [];
+    for (let k = 1, at = new Date(s.date + 'T12:00:00'); next.length < 5 && k < 2300 && s.repeat !== 'off'; k += 1) {
+      at = new Date(at.getTime() + 864e5);
+      const last = new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate();
+      const onDay = at.getDate() === Math.min(s.rDate, last);
+      const hit = s.repeat === 'daily' || (s.repeat === 'weekly' && (at.getDay() + 6) % 7 === s.rDay) || (s.repeat === 'monthly' && onDay) || (s.repeat === 'yearly' && onDay && at.getMonth() === s.rMonth);
+      if (hit && (!s.rEnd || iso(at) <= s.rEnd)) next.push(at.toLocaleDateString(loc, s.repeat === 'yearly' ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }));
+    }
+    const errText = s.err === 'amount' ? t.needAmount : s.err === 'cat' ? t.needCat : '';
+
+    return {
+      t, c, lang, tiles, cells, keys, rows, groups, amountText, amountSize,
+      w: small ? '360px' : '390px', h: small ? '568px' : '844px',
+      heading: isEdit || isLocked ? t.editTitle : isDraft ? t.draftTitle : t.title,
+      barH: small ? '48px' : '56px', togH: small ? '36px' : '44px', togGap: small ? '4px' : '0',
+      tileH: small ? '64px' : tight ? '70px' : '76px',
+      roomy: !small && !isLocked, peek,
+      isTiles: !isLocked,
+      tileLine: my ? '18px' : '15px',
+      tileFont: my || small ? '11px' : '12px',
+      cellH: small ? '46px' : '54px',
+      cellLabelLine: my ? '18px' : '15px',
+      cardMargin: small ? '8px 16px' : '12px 16px',
+      dockPad: small ? '8px 12px' : '12px 12px 16px',
+      dockGap: small ? '8px' : '12px',
+      keyH: small ? '42px' : '48px',
+      keyGap: small ? '6px' : '8px',
+      saveH: small ? '48px' : '52px',
+      sym: cur.sym,
+      amountInk: s.amount === '' ? c.muted : s.type === 'in' ? c.accent : c.err,
+      types: ['out', 'in'].map((ty) => ({ label: t[ty], on: s.type === ty, bg: s.type === ty ? c.card : 'transparent', fg: s.type === ty ? c.ink : c.muted, pick: () => !isLocked && s.type !== ty && this.setState({ type: ty, cat: null, err: null }) })),
+      showAi: s.added.length === 0 && s.mode === 'new',
+      isLocked, isOpen: !isLocked, canDelete: isEdit, isDel: s.sheet === 'del', isFail: s.fail, isPart: s.part,
+      partText: t.part + ' · ' + t.monthly,
+      openPart: () => this.say(t.opens.replace('{x}', t.repeat)),
+      openDelete: set({ sheet: 'del' }),
+      doDelete: () => { this.setState({ sheet: null }); this.say(t.deleted); },
+      leadLabel: isEdit || isLocked ? t.back : t.close,
+      leadIcon: isEdit || isLocked ? 'M19 11H7.83l4.88-4.88c.39-.39.39-1.03 0-1.42a.996.996 0 0 0-1.41 0l-6.59 6.59a.996.996 0 0 0 0 1.41l6.59 6.59a.996.996 0 1 0 1.41-1.41L7.83 13H19c.55 0 1-.45 1-1s-.45-1-1-1z' : I.bin,
+      sideText: isEdit ? t.split : t.another,
+      sideIcon: isEdit ? 'm14.85 4.85 1.44 1.44-2.88 2.88 1.42 1.42 2.88-2.88 1.44 1.44a.5.5 0 0 0 .85-.36V4.5c0-.28-.22-.5-.5-.5h-4.29a.5.5 0 0 0-.36.85zM8.79 4H4.5c-.28 0-.5.22-.5.5v4.29c0 .45.54.67.85.35L6.29 7.7 11 12.4V19c0 .55.45 1 1 1s1-.45 1-1v-7c0-.26-.11-.52-.29-.71l-5-5.01 1.44-1.44c.31-.3.09-.84-.36-.84z' : 'M18 13h-5v5c0 .55-.45 1-1 1s-1-.45-1-1v-5H6c-.55 0-1-.45-1-1s.45-1 1-1h5V6c0-.55.45-1 1-1s1 .45 1 1v5h5c.55 0 1 .45 1 1s-.45 1-1 1z',
+      onVoice: () => this.say(t.opens.replace('{x}', t.speak)),
+      onScan: () => this.say(t.opens.replace('{x}', t.scan)),
+      onClose: () => s.mode === 'new' && this.setState(Object.assign(this.clear(), { added: [] })),
+      hasFamily: hasFamily && s.mode === 'new',
+      bookText: t.addingTo.replace('{b}', inFamily ? t.famName : t.personal),
+      bookIcon: inFamily ? I.family : I.person,
+      bookBg: inFamily ? c.tonal : c.track,
+      bookFg: inFamily ? c.onTonal : c.ink,
+      flipBook: () => { if (!s.added.length && s.mode === 'new') this.setState({ book: inFamily ? 'personal' : 'family', acc: inFamily ? 'cash' : 'wallet', whom: [] }); },
+      topError: s.err === 'amount' || small ? errText : '',
+      catError: s.err === 'cat' ? errText : '',
+      isRepeat: s.sheet === 'repeat', repeats: s.repeat !== 'off', isWeekly: s.repeat === 'weekly', isYearly: s.repeat === 'yearly', hasDays: s.repeat === 'monthly' || s.repeat === 'yearly',
+      freqs: ['off', 'daily', 'weekly', 'monthly', 'yearly'].map((k) => chip(s.repeat === k, t[k], set({ repeat: k }))),
+      weekdays: t.days.map((d, k) => chip(s.rDay === k, d, set({ rDay: k }))),
+      months: Array.from({ length: 12 }, (_, k) => chip(s.rMonth === k, new Date(2026, k, 1).toLocaleDateString(loc, { month: my ? 'long' : 'short' }), set({ rMonth: k }))),
+      monthDays: Array.from({ length: 31 }, (_, k) => chip(s.rDate === k + 1, String(k + 1), set({ rDate: k + 1 }))),
+      rEnd: s.rEnd, onEnd: (e) => this.setState({ rEnd: e.target.value }), nextDates: next.join(', '),
+      whyWallet: s.sheet === 'acc' && forced ? t.walletWhy.split('{account}').join(accName(s.acc)) : '',
+      isReadOnly: s.readOnly && inFamily, isSaving: s.saving, notSaving: !s.saving,
+      openCurrency: isLocked ? undefined : set({ sheet: 'cur' }),
+      canAdd: s.repeat === 'off' && !isDraft && !(s.readOnly && inFamily),
+      hasAdded: s.added.length > 0,
+      addedText: !my && s.added.length === 1 ? '1 entry' : t.entries.replace('{n}', s.added.length),
+      addedTotal: Object.keys(totals).map((k) => (totals[k] < 0 ? '-' : '') + this.render_money(Math.abs(totals[k]), k)).join(' · '),
+      openAdded: set({ sheet: 'added' }),
+      sideTap: () => {
+        if (isEdit) return this.say(t.opens.replace('{x}', t.split));
+        const err = this.problem();
+        if (err) return this.setState({ err });
+        this.setState(Object.assign(this.clear(), { added: s.added.concat({ type: s.type, amount: parseFloat(s.amount), cat: s.cat, cur: s.cur }), repeat: 'off' }));
+      },
+      save: () => {
+        if (s.saving || (s.readOnly && inFamily)) return;
+        if (!ready) return this.setState({ err: this.problem() });
+        if (s.mode !== 'new') return this.say(t.updated);
+        this.setState(Object.assign(this.clear(), { added: [], repeat: 'off' }));
+        this.say(count > 1 ? t.savedN.replace('{n}', count) : t.saved);
+      },
+      saveText: isDraft ? t.update : count > 1 ? t.saveN.replace('{n}', count) : t.save,
+      saveBg: ready ? c.primary : c.tonal,
+      saveFg: ready ? '#FFFFFF' : c.onTonal,
+      toast: s.toast,
+      sheetOpen: !!s.sheet,
+      sheetTitle: titles[s.sheet] || '',
+      closeSheet: set({ sheet: null, query: '' }),
+      isCat: s.sheet === 'cat', isNote: s.sheet === 'note', isWhen: s.sheet === 'when',
+      hasRows: rows.length > 0,
+      hasDone: s.sheet === 'repeat' || s.sheet === 'note' || s.sheet === 'when' || s.sheet === 'whom',
+      doneTop: s.sheet === 'whom' ? '16px' : '0',
+      noGroups: groups.length === 0, noCatText: s.query ? t.noMatch.replace('{text}', s.query.trim()) : t.noCat,
+      query: s.query, onQuery: (e) => this.setState({ query: e.target.value }),
+      note: s.note, onNote: (e) => this.setState({ note: e.target.value }),
+      dateValue: s.date, onDate: (e) => e.target.value && this.setState({ date: e.target.value }),
+      scheme: dark ? 'dark' : 'light',
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -4,22 +4,25 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 
-/// "Spent | Received" at the top of an entry form.
+/// "Outflow | Inflow" at the top of an entry form.
 class EntryTypeToggle extends StatelessWidget {
-  const EntryTypeToggle({super.key, required this.selected, required this.onChanged});
+  const EntryTypeToggle({super.key, required this.selected, required this.onChanged, this.height = 44});
 
   final TransactionType selected;
 
   /// Called with the other type only, not when the chosen one is tapped.
   final ValueChanged<TransactionType> onChanged;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(12)),
+      height: height,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(14)),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: _segment(context, l.outflow, TransactionType.outflow)),
           Expanded(child: _segment(context, l.inflow, TransactionType.inflow)),
@@ -31,24 +34,32 @@ class EntryTypeToggle extends StatelessWidget {
   Widget _segment(BuildContext context, String label, TransactionType type) {
     final isSelected = selected == type;
     final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: () {
-        if (!isSelected) onChanged(type);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? Theme.of(context).cardTheme.color : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: isSelected ? [BoxShadow(color: const Color(0x14101815), blurRadius: 2)] : null,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: isSelected ? scheme.onSurface : scheme.onSurfaceVariant,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (!isSelected) onChanged(type);
+        },
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: isSelected ? Theme.of(context).cardTheme.color : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: isSelected ? scheme.onSurface : scheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
       ),

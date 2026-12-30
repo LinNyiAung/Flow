@@ -4,6 +4,8 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:provider/provider.dart';
 
 /// What the app sends in place of an account id for the family's wallet: the
@@ -53,6 +55,8 @@ class AccountPickerField extends StatefulWidget {
     required this.label,
     this.isIncome = false,
     this.walletOnly = false,
+    this.asCell = false,
+    this.whyWallet,
   });
 
   static const Key fieldKey = ValueKey('account-picker');
@@ -76,6 +80,13 @@ class AccountPickerField extends StatefulWidget {
   /// type, for a save that cannot pay a bill from an own account (voice
   /// review's batch save makes no family payments, Ruling F-I1).
   final bool walletOnly;
+
+  /// Drawn as an [EntryCell] of an entry form's details.
+  final bool asCell;
+
+  /// Why the Family wallet is used and not the account that was picked: said in
+  /// the list, and the wallet stands out.
+  final String? whyWallet;
 
   /// Family book and only the wallet can take it (income, or [walletOnly]).
   static bool _walletOnly(bool isFamilyBook, bool isIncome, bool walletOnly) =>
@@ -192,26 +203,35 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
       await AccountEditSheet.show(context, currency: widget.currency);
       return;
     }
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: ListView(
-            shrinkWrap: true,
+    final why = widget.whyWallet;
+    final picked = await showEntrySheet<String>(
+      context,
+      title: widget.label,
+      builder: (sheetContext) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetOptions(
             children: [
               for (final c in choices)
-                ListTile(
+                SheetOption(
                   key: AccountPickerField.choiceKey(c.id),
-                  leading: Icon(c.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(c.kind ?? 'other')),
-                  title: Text(c.name),
-                  trailing: c.id == current ? Icon(Icons.check_rounded, color: AppTheme.accentFor(sheetContext)) : null,
+                  icon: c.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(c.kind ?? 'other'),
+                  label: c.name,
+                  selected: c.id == current,
                   onTap: () => Navigator.pop(sheetContext, c.id),
                 ),
             ],
           ),
-        );
-      },
+          if (why != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+              child: Text(
+                why,
+                style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(sheetContext).colorScheme.tertiary),
+              ),
+            ),
+        ],
+      ),
     );
     if (picked != null) widget.onChanged(picked);
   }
@@ -225,6 +245,18 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
     // Until the accounts are read the field has nothing true to say: it shows
     // the label with a spinner (or, after a failed read, a tap to try again);
     // Save then lets the server pick the account.
+    if (!provider.loaded && widget.asCell) {
+      return EntryCell(
+        key: AccountPickerField.fieldKey,
+        icon: Icons.account_balance_wallet_rounded,
+        label: widget.label,
+        value: '',
+        trailing: provider.isLoading
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : Icon(Icons.refresh_rounded, size: 20, color: scheme.onSurfaceVariant),
+        onTap: provider.isLoading ? null : provider.load,
+      );
+    }
     if (!provider.loaded) {
       return InkWell(
         key: AccountPickerField.fieldKey,
@@ -268,6 +300,20 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
         walletOnly: widget.walletOnly);
     final chosen = choices.where((c) => c.id == current).firstOrNull;
     final empty = chosen == null;
+    if (widget.asCell) {
+      return EntryCell(
+        key: AccountPickerField.fieldKey,
+        icon: Icons.account_balance_wallet_rounded,
+        label: widget.label,
+        value: empty ? l.accountAdd : chosen.name,
+        valueColor: empty
+            ? AppTheme.accentFor(context)
+            : widget.whyWallet != null
+                ? scheme.tertiary
+                : null,
+        onTap: () => _open(choices, current),
+      );
+    }
     return InkWell(
       key: AccountPickerField.fieldKey,
       onTap: () => _open(choices, current),

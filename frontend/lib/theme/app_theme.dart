@@ -26,6 +26,7 @@ class AppTheme {
   static const outline = Color(0xFFC6D0CB);
   static const divider = Color(0xFFEEF2F0);
   static const track = Color(0xFFE6EBE8);
+  static const key = Color(0xFFEEF4F1);
   static const danger = Color(0xFFB3261E);
   static const dangerContainer = Color(0xFFFBE3E0);
   static const onDangerContainer = Color(0xFF5C1712);
@@ -58,6 +59,8 @@ class AppTheme {
   /// linearTrackColor, so this stays consistent with the built-in progress
   /// bars rather than picking a new value.
   static Color trackFor(BuildContext context) => _isDark(context) ? darkDivider : track;
+  /// A key of the keypad that lies on a card-coloured panel.
+  static Color keyFor(BuildContext context) => _isDark(context) ? darkKey : key;
   /// A card that is not ticked: it sinks back behind the ticked ones. In dark
   /// [trackFor] is brighter than a card and looks like the chosen one.
   static Color offCardFor(BuildContext context) => _isDark(context) ? darkSurface : track;
@@ -90,6 +93,7 @@ class AppTheme {
   static const darkInkMuted = Color(0xFFA9B4AE);
   static const darkOutline = Color(0xFF3B453F);
   static const darkDivider = Color(0xFF2A3B34);
+  static const darkKey = Color(0xFF222C27);
   static const darkError = Color(0xFFF2B8B5);
   static const darkErrorContainer = Color(0xFF4E1512);
   static const darkGold = Color(0xFFF6DE9C);
