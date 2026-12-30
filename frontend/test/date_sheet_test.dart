@@ -71,6 +71,20 @@ void main() {
     expect(answers.single, DateTime(2026, 3, 17));
   });
 
+  for (final (name, held) in [
+    ('more than a year ahead', DateTime(now.year + 2, 5, 14, 9, 30)),
+    ('before 2000', DateTime(1998, 5, 14, 9, 30)),
+  ]) {
+    testWidgets('a day $name is not moved by the calendar', (tester) async {
+      final answers = await _open(tester, held);
+      await tester.tap(find.text(_en.pickDateLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(answers.single, held);
+    });
+  }
+
   testWidgets('leaving the calendar or the panel answers nothing', (tester) async {
     final answers = await _open(tester, earlier);
     await tester.tap(find.text(_en.pickDateLabel));

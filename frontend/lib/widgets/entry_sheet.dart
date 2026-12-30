@@ -6,7 +6,8 @@ import 'package:frontend/theme/app_theme.dart';
 /// gives under it. That scrolls when it is higher than the room there is;
 /// [scrolls] false: it does so itself, and fills [heightFactor] of the page.
 /// [footer] stays under what scrolls. With the keyboard open the panel may take
-/// all the room over it.
+/// all the room over it. [draggable] false: a swipe down doesn't close it, so
+/// that what was typed in it isn't lost that way.
 Future<T?> showEntrySheet<T>(
   BuildContext context, {
   required String title,
@@ -14,12 +15,14 @@ Future<T?> showEntrySheet<T>(
   bool scrolls = true,
   double heightFactor = 0.86,
   WidgetBuilder? footer,
+  bool draggable = true,
 }) =>
     showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
       useSafeArea: true,
+      enableDrag: draggable,
       builder: (context) {
         final media = MediaQuery.of(context);
         final keyboard = media.viewInsets.bottom;

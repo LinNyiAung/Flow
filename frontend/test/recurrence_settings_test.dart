@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:http/http.dart' as http;
@@ -208,9 +209,74 @@ void main() {
   testWidgets('the next dates come from the server, for the choice that shows', (tester) async {
     await _openSheet(tester, initial: _weekly());
     expect(_asked.single['frequency'], 'weekly');
-    expect(find.text('5 Dec, 5 Jan 2027'), findsOneWidget, skip: DateTime.now().year != 2026);
-    expect(find.byKey(const ValueKey('repeat-next-dates')), findsOneWidget);
+    // A date breaks nowhere inside itself.
+    final expected = [DateTime(2026, 12, 5), DateTime(2027, 1, 5)]
+        .map((d) => AppDates.compactDayIn(d, locale: 'en').replaceAll(' ', '\u00a0'))
+        .join(', ');
+    expect(tester.widget<Text>(find.byKey(const ValueKey('repeat-next-dates'))).data, expected);
   });
+
+  testWidgets('nothing moves while the dates are read', (tester) async {
+    await _openSheet(tester, initial: _weekly());
+    final before = tester.getTopLeft(_chip('Fri'));
+    final slow = Completer<List<String>>();
+    _answer = (_) => slow.future;
+    await tester.tap(_chip('Fri'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(tester.getTopLeft(_chip('Fri')), before);
+    slow.complete(['2026-12-04T00:00:00', '2027-01-01T00:00:00']);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(_chip('Fri')), before);
+  });
+
+  testWidgets('dates that could not be read leave none of the choice before', (tester) async {
+    await _openSheet(tester, initial: _weekly());
+    expect(find.byKey(const ValueKey('repeat-next-dates')), findsOneWidget);
+    _answer = (_) async => throw Exception('no');
+    await _tap(tester, _chip('Daily'));
+    expect(find.byKey(const ValueKey('repeat-next-dates')), findsNothing);
+    expect(find.text(_en.noUpcomingOccurrences), findsOneWidget);
+  });
+
+  testWidgets('another frequency for a saved schedule has its day chosen and sent', (tester) async {
+    final changes = await _openSheet(tester, initial: _weekly(), canBeOff: false);
+    await _tap(tester, _chip('Monthly'));
+    expect(_chosen(tester), ['Monthly', '5']);
+    expect(changes.last!.config!.dayOfMonth, 5);
+    expect(_asked.last['day_of_month'], 5);
+    await _tap(tester, _chip('Yearly'));
+    expect(_chosen(tester), ['Yearly', 'Nov', '5']);
+    expect((changes.last!.config!.month, changes.last!.config!.dayOfYear), (11, 5));
+    expect((_asked.last['month'], _asked.last['day_of_year']), (11, 5));
+  });
+
+  testWidgets('a monthly schedule turned weekly takes the weekday of the date', (tester) async {
+    final changes = await _openSheet(
+      tester,
+      initial: TransactionRecurrence(
+        enabled: true,
+        config: RecurrenceConfig(frequency: RecurrenceFrequency.monthly, dayOfMonth: 20),
+      ),
+      canBeOff: false,
+    );
+    await _tap(tester, _chip('Weekly'));
+    expect(_chosen(tester), ['Weekly', 'Thu']);
+    expect(changes.last!.config!.dayOfWeek, 3);
+  });
+
+  for (final width in [320.0, 360.0, 390.0]) {
+    testWidgets('day and weekday chips are at least 44 wide on a phone of $width', (tester) async {
+      tester.view.physicalSize = Size(width, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _openSheet(tester);
+      for (final (frequency, chip) in [('Monthly', '31'), ('Weekly', 'Sun')]) {
+        await _tap(tester, _chip(frequency));
+        expect(tester.getSize(_chip(chip)).width, greaterThanOrEqualTo(44), reason: frequency);
+      }
+    });
+  }
 
   testWidgets('a late answer for an earlier choice is not shown', (tester) async {
     final slow = Completer<List<String>>();

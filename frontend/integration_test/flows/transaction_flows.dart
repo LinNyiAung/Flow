@@ -375,7 +375,7 @@ void transactionFlows() {
       await tap(find.byIcon(Icons.notes_rounded));
       await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), '');
       await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
-      check(!hasText(note), 'Note still shown after clearing it in the dialog');
+      check(!hasText(note), 'Note still shown after clearing it in the panel');
       await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
       await waitFor(find.byType(TransactionsListScreen));
       await settle(2000);

@@ -1593,6 +1593,7 @@ class AppLocalizations {
       'yesterdayLabel': 'Yesterday',
       'pickDateLabel': 'Pick a date',
       'searchCategories': 'Search categories',
+      'categoryNoMatch': 'Nothing matches "{text}"',
       // Daily reminder
       'dailyReminder': 'Daily reminder',
       'dailyReminderDesc': 'Asks once a day whether you spent anything',
@@ -3136,6 +3137,7 @@ class AppLocalizations {
       'yesterdayLabel': 'မနေ့က', // needs native review
       'pickDateLabel': 'ရက်စွဲ ရွေးရန်', // needs native review
       'searchCategories': 'အမျိုးအစား ရှာရန်', // needs native review
+      'categoryNoMatch': '"{text}" နှင့် ကိုက်ညီသော အမျိုးအစား မရှိပါ', // needs native review
       // Daily reminder
       'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
       'dailyReminderDesc': 'ယနေ့ ငွေသုံးခဲ့သလားဟု တစ်နေ့တစ်ကြိမ် မေးပေးမည်', // needs native review
@@ -4860,6 +4862,7 @@ class AppLocalizations {
   String get yesterdayLabel => translate('yesterdayLabel');
   String get pickDateLabel => translate('pickDateLabel');
   String get searchCategories => translate('searchCategories');
+  String categoryNoMatch(String text) => translate('categoryNoMatch').replaceAll('{text}', text);
 
   // Daily reminder
   String get dailyReminder => translate('dailyReminder');

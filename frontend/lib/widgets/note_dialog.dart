@@ -9,6 +9,7 @@ Future<String?> showNoteDialog(BuildContext context, String note) => showEntrySh
       context,
       title: AppLocalizations.of(context).noteLabel,
       builder: (_) => _NotePanel(note),
+      draggable: false,
     );
 
 class _NotePanel extends StatefulWidget {

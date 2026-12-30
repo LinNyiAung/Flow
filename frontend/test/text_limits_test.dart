@@ -84,6 +84,15 @@ void main() {
     expect(answers.single, isNull);
   });
 
+  testWidgets('a swipe down does not close the panel and lose the text', (tester) async {
+    final answers = await _openNote(tester, '');
+    await tester.enterText(find.byType(TextField), 'typed');
+    await tester.fling(find.text(_en.noteLabel), const Offset(0, 300), 1500);
+    await tester.pumpAndSettle();
+    expect(answers, isEmpty);
+    expect(_typed(tester), 'typed');
+  });
+
   testWidgets('the panel is titled Note, with the field and Save above the keyboard', (tester) async {
     smallPhone(tester, keyboard: 280);
     await _openNote(tester, '');

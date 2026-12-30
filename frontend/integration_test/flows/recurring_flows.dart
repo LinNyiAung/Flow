@@ -29,11 +29,12 @@ void recurringFlows() {
       check(hasText(L.dayOfMonth), 'Monthly recurrence: no day-of-month selector');
       await scrollTo(find.text(L.next5Occurrences),
           scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
-      final gotPreview = await waitFor(find.byIcon(Icons.circle), timeout: const Duration(seconds: 10), orNull: true);
+      final preview = find.byKey(const ValueKey('repeat-next-dates'));
+      final gotPreview = await waitFor(preview, timeout: const Duration(seconds: 10), orNull: true);
       check(gotPreview, 'Recurrence preview did not list upcoming occurrences');
       if (gotPreview) {
-        check(find.byIcon(Icons.circle).evaluate().length == 5,
-            'Recurrence preview shows ${find.byIcon(Icons.circle).evaluate().length} dates instead of 5');
+        final dates = T.widget<Text>(preview).data!.split(', ');
+        check(dates.length == 5, 'Recurrence preview shows ${dates.length} dates instead of 5');
       }
       step('done');
       await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)));
