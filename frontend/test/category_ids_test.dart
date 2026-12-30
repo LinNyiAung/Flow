@@ -459,7 +459,6 @@ void main() {
       );
     }
 
-    final en = AppLocalizations(const Locale('en'));
     final visibleList = [
       {
         'id': 'main-bus',
