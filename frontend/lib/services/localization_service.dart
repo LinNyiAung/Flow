@@ -1537,6 +1537,9 @@ class AppLocalizations {
       'voiceMoveAccountsLoadFailed': "Couldn't load your accounts.",
       // Names of icon-only buttons, for screen readers and as tooltips.
       'openMenu': 'Open menu',
+      'menuMoney': 'Your money',
+      'menuAiHelper': 'AI helper',
+      'menuAnalysis': 'Analysis',
       'goBack': 'Back',
       'notificationsUnread': 'Notifications, {count} unread',
       'showPassword': 'Show password',
@@ -3078,6 +3081,9 @@ class AppLocalizations {
       'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
       'voiceMoveAccountsLoadFailed': 'အကောင့်တွေကို မရယူနိုင်ပါ။',
       'openMenu': 'မီနူး ဖွင့်ရန်',
+      'menuMoney': 'သင့်ငွေ', // needs native review
+      'menuAiHelper': 'AI အကူ', // needs native review
+      'menuAnalysis': 'ခွဲခြမ်းစိတ်ဖြာမှု', // needs native review
       'goBack': 'နောက်သို့',
       'notificationsUnread': 'အကြောင်းကြားချက်များ၊ မဖတ်ရသေးသည် {count} ခု',
       'showPassword': 'စကားဝှက်ကို ပြရန်',
@@ -3608,6 +3614,9 @@ class AppLocalizations {
   String get accountPreviousPeriod => translate('accountPreviousPeriod');
   String get accountNextPeriod => translate('accountNextPeriod');
   String get openMenu => translate('openMenu');
+  String get menuMoney => translate('menuMoney');
+  String get menuAiHelper => translate('menuAiHelper');
+  String get menuAnalysis => translate('menuAnalysis');
   String get goBack => translate('goBack');
 
   /// The bell: "Notifications", with how many are unread.
