@@ -14,7 +14,7 @@ import sys
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import dotenv
 
@@ -51,12 +51,12 @@ def _account(name, kind="mobile_wallet"):
                             moved_out=0, paid_for_family=0, end_balance=5, income_count=1, spending_count=1)
 
 
-def _pdf(currency, categories=("Food > Lunch",), goals=("Trip",), user="Someone", accounts=()):
+def _pdf(currency, categories=("Food > Lunch",), goals=("Trip",), user="Someone", accounts=(), days=1, end=WHEN):
     report = FinancialReport(
-        period="month", start_date=WHEN, end_date=WHEN, total_inflow=300, total_outflow=1234.5, net_balance=-934.5,
+        period="month", start_date=WHEN, end_date=end, total_inflow=300, total_outflow=1234.5, net_balance=-934.5,
         inflow_by_category=[_category(n) for n in categories], outflow_by_category=[_category(n) for n in categories],
         goals=[_goal(n, currency) for n in goals], total_allocated_to_goals=0, total_transactions=4, inflow_count=2,
-        outflow_count=2, average_daily_inflow=10, average_daily_outflow=20, currency=currency, generated_at=WHEN,
+        outflow_count=2, average_daily_inflow=10, average_daily_outflow=20, days_counted=days, currency=currency, generated_at=WHEN,
         by_account=[_account(n) for n in accounts])
     return generate_financial_report_pdf(report, user, timezone.utc).getvalue()
 
@@ -129,6 +129,16 @@ def _too_wide(drawn, words, width):
 
 def _baht_sign(sign):
     currency_list._set(replace(i, symbol=sign) if i.code == "thb" else i for i in currency_list.all())
+
+
+def averages():
+    month_end = WHEN + timedelta(days=30, hours=23)
+    for days, end, heading in ((31, month_end, "Daily Averages"), (1, WHEN, "Daily Averages"),
+                               (12, month_end, "Daily Averages (12 days so far)"),
+                               (1, month_end, "Daily Averages (1 day so far)")):
+        drawn = _drawn(_pdf("usd", days=days, end=end))
+        check(heading in [d[3].strip() for d in drawn], f"averages: {days} days counted: '{heading}'",
+              [d[3] for d in drawn if "Average" in d[3]])
 
 
 def signs():
@@ -234,7 +244,7 @@ def myanmar():
     check(not wrong, "myanmar: 60 reports made by 8 threads at once all have the right letters", wrong)
 
 
-SECTIONS = {"signs": signs, "names": names, "myanmar": myanmar}
+SECTIONS = {"averages": averages, "signs": signs, "names": names, "myanmar": myanmar}
 
 if __name__ == "__main__":
     for section in sys.argv[1:] or SECTIONS:

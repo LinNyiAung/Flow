@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// The month report as the backend sends it: Nov 1 00:00 – Nov 30 23:59:59,
 /// averages divided by the 30 days.
-FinancialReport _novemberReport() => FinancialReport(
+FinancialReport _novemberReport({int? daysCounted}) => FinancialReport(
       period: ReportPeriod.month,
       startDate: DateTime(2026, 11, 1),
       endDate: DateTime(2026, 11, 30, 23, 59, 59),
@@ -27,8 +27,9 @@ FinancialReport _novemberReport() => FinancialReport(
       totalTransactions: 12,
       inflowCount: 2,
       outflowCount: 10,
-      averageDailyInflow: 3840 / 30,
-      averageDailyOutflow: 387.25 / 30,
+      averageDailyInflow: 3840 / (daysCounted ?? 30),
+      averageDailyOutflow: 387.25 / (daysCounted ?? 30),
+      daysCounted: daysCounted,
       generatedAt: DateTime(2026, 11, 11),
       currency: Currency.usd,
     );
@@ -57,6 +58,19 @@ void main() {
 
     test('the report getter uses it', () {
       expect(_novemberReport().daysCovered, 30);
+    });
+
+    test('a month that is still running: the days the server counted', () {
+      expect(_novemberReport(daysCounted: 11).daysCovered, 11);
+      Map<String, dynamic> json(Map<String, dynamic> more) => {
+            'period': 'month', 'start_date': '2026-11-01T00:00:00', 'end_date': '2026-11-30T23:59:59.999999',
+            'total_inflow': 0, 'total_outflow': 0, 'net_balance': 0, 'inflow_by_category': [],
+            'outflow_by_category': [], 'goals': [], 'total_allocated_to_goals': 0, 'total_transactions': 0,
+            'inflow_count': 0, 'outflow_count': 0, 'average_daily_inflow': 0, 'average_daily_outflow': 0,
+            'generated_at': '2026-11-11T00:00:00Z', 'currency': 'usd', ...more, //
+          };
+      expect(FinancialReport.fromJson(json({'days_counted': 11})).daysCovered, 11);
+      expect(FinancialReport.fromJson(json({})).daysCovered, 30, reason: 'an older server does not say');
     });
   });
 

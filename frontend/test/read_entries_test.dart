@@ -16,6 +16,7 @@ import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/transactions/voice_move_card.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entries_save.dart';
@@ -82,11 +83,14 @@ Widget _scan([Map<String, dynamic>? item]) => TickerMode(
 final List<String> _recorder = [];
 final Map<String, Completer<void>> _recorderWaits = {};
 
-/// Lets the system read a file, outside the test's own clock.
+/// Lets the system read a file, outside the test's own clock: at least 20
+/// turns, and on a busy computer more, until every waiting answer was asked for.
 Future<void> _load(WidgetTester tester) async {
-  for (var i = 0; i < 20; i++) {
+  bool asked() => _readings.values.every((answers) => answers.isEmpty);
+  for (var i = 0, after = 0; i < 20 || (after < 5 && i < 500); i++) {
+    if (asked()) after++;
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(i < 20 ? const Duration(milliseconds: 100) : Duration.zero);
   }
   await tester.pumpAndSettle();
 }
@@ -1021,6 +1025,24 @@ void main() {
       });
     }
   }
+
+  testWidgets('in dark mode the card that is not ticked sinks behind the ticked ones', (tester) async {
+    final dark = ThemeData.dark().copyWith(cardTheme: const CardThemeData(color: AppTheme.darkCard));
+    await openScreen(tester, _voice([_item(100), _item(200), _item(50, kind: 'move')]), theme: dark);
+    Color? paper(Finder card) => (tester
+            .widgetList<Ink>(find.descendant(of: card, matching: find.byType(Ink)))
+            .first
+            .decoration as BoxDecoration?)
+        ?.color;
+    final move = find.byKey(VoiceMoveCard.cardKey(2));
+    expect([paper(_card(0)), paper(_card(1)), paper(move)], List.filled(3, AppTheme.darkCard));
+    await tapOn(tester, _tick(0));
+    await tapOn(tester, find.byKey(VoiceMoveCard.tickKey(2)));
+    expect(paper(_card(1)), AppTheme.darkCard);
+    for (final off in [_card(0), move]) {
+      expect(paper(off)!.computeLuminance(), lessThan(AppTheme.darkCard.computeLuminance()));
+    }
+  });
 
   testWidgets('a move shows that its amount and date can be corrected', (tester) async {
     await openScreen(tester, _voice([_item(100, kind: 'move')]));

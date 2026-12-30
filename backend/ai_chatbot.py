@@ -545,6 +545,12 @@ class FinancialDataProcessor:
                 lines.append(f"  - {who} moved {amount} out of the family wallet into one of their accounts")
         return "\n".join(lines)
 
+    async def get_adder_names(self) -> Dict[str, str]:
+        """{member id: name} of a family book's members, former ones too, to say who added an entry; {} for a personal
+        book. A changed name makes the cached documents stale (sql.families)."""
+        family = await families_db.family_for_book(self.book_id)
+        return {m["id"]: m["display_name"] for m in await families_db.list_members(family["id"])} if family else {}
+
     # [FIX] Changed to async
     async def create_financial_documents(self) -> List[Document]:
         """Create optimized documents for GPT-4 with multi-currency support"""
@@ -553,7 +559,11 @@ class FinancialDataProcessor:
         goals = await self.get_user_goals()
         budgets = await self.get_user_budgets()
         summary = await self.get_financial_summary()
+        adders = await self.get_adder_names()
         documents = []
+
+        def added_by(t: Dict) -> Optional[str]:
+            return adders.get(t.get("added_by_member_id"))
 
         # === FINANCIAL GOALS OVERVIEW (MULTI-CURRENCY) ===
         if goals:
@@ -731,6 +741,8 @@ class FinancialDataProcessor:
             chronological_text += f"Category: {t['main_category']} > {t['sub_category']}\n"
             if t.get("description"):
                 chronological_text += f"Description: {t['description']}\n"
+            if added_by(t):
+                chronological_text += f"Added by: {added_by(t)}\n"
             chronological_text += "\n"
 
         if len(transactions) > 25:
@@ -998,6 +1010,8 @@ class FinancialDataProcessor:
                 daily_text += f"  - {t['type'].title()}: {_money(currency, t['amount'])} - {t['main_category']} > {t['sub_category']}"
                 if t.get("description"):
                     daily_text += f" ({t['description']})"
+                if added_by(t):
+                    daily_text += f" [added by {added_by(t)}]"
                 daily_text += "\n"
 
             documents.append(Document(
@@ -1046,6 +1060,8 @@ class FinancialDataProcessor:
                     category_text += f"  - {date_obj.strftime('%b %d, %Y')}: {currency_list.format_amount(t['amount'], currency)}"
                     if t.get("description"):
                         category_text += f" - {t['description']}"
+                    if added_by(t):
+                        category_text += f" [added by {added_by(t)}]"
                     category_text += "\n"
 
                 documents.append(Document(
@@ -1157,6 +1173,7 @@ class FinancialChatbot:
 - You are answering about the user's family book (shared household money), not their personal money.
 - All the financial data you are given is the family book's: the household's shared wallet, budgets and goals. You never see any member's personal money; if asked about it, say that in Family mode you can only see the family book.
 - "We", "us" and "our" mean the family. Use the FAMILY section for the members and for spending per person (counted by who it was for, not who added it).
+- Entries say who added them ("Added by"): use it when asked who added or entered something. It doesn't say who the entry was for. An entry without it: say it isn't recorded.
 - Moves between accounts and the family wallet are not income or spending: never count them as either.
 - You only see the family wallet's balance. A member who paid a family bill from their own account just made a family expense; you never know which account."""
 

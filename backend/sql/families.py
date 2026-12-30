@@ -160,15 +160,26 @@ async def count_active(family_id: str, kind: str) -> int:
         fm.c.family_id == family_id, fm.c.kind == kind, fm.c.status == "active")))
 
 
+async def _names_changed(*whose: Any) -> None:
+    """Ko Toe Pwar's cached view of a family book names who added each entry: out of date once a name changes."""
+    await execute(update(bk).where(bk.c.family_id.in_(select(fm.c.family_id).where(*whose))).values(ai_data_stale=True))
+
+
 async def update_member(member_id: str, **fields: Any) -> int:
-    return await execute(update(fm).where(fm.c.id == member_id).values(**fields))
+    changed = await execute(update(fm).where(fm.c.id == member_id).values(**fields))
+    if changed and "display_name" in fields:
+        await _names_changed(fm.c.id == member_id)
+    return changed
 
 
 async def rename_account_member(user_id: str, display_name: str) -> int:
     """The person's family name follows their profile name: their active account member row takes `display_name`.
     Former rows keep the name they had (history). Returns the rows changed (0 or 1)."""
-    return await execute(update(fm).where(fm.c.user_id == user_id, fm.c.status == "active", fm.c.kind == "account")
-                         .values(display_name=display_name))
+    theirs = (fm.c.user_id == user_id, fm.c.status == "active", fm.c.kind == "account")
+    changed = await execute(update(fm).where(*theirs).values(display_name=display_name))
+    if changed:
+        await _names_changed(*theirs)
+    return changed
 
 
 async def set_former(member_id: str, now: datetime) -> bool:
@@ -195,10 +206,13 @@ async def claim_member(member_id: str, user_id: str, now: datetime, display_name
     """A placeholder or former member row becomes the person's active account member (role member; id and tags kept)
     under `display_name`, the person's own name (an active account member's name is their own, and follows their
     profile). False when the row is gone or is an active account member now."""
-    return await execute(update(fm).where(
+    claimed = await execute(update(fm).where(
         fm.c.id == member_id, or_(fm.c.kind == "placeholder", fm.c.status == "former"))
         .values(kind="account", user_id=user_id, role="member", status="active", joined_at=now, left_at=None,
                 display_name=display_name)) == 1
+    if claimed:
+        await _names_changed(fm.c.id == member_id)
+    return claimed
 
 
 async def delete_member(member_id: str) -> int:

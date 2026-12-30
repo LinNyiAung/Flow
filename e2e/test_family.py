@@ -2698,6 +2698,37 @@ def section_ai():
         check(f"FAMGROCER{tag}" in docs and f"MUMSECRET{tag}" not in docs and f"DADSECRET{tag}" not in docs
               and f"DADPAY{tag}" not in docs,
               "ai: the family book's context has the family entries and none of Mum's or Dad's personal ones", docs[:300])
+        # ---- who added an entry ----
+        timeline = docs[max(docs.find("Description: FAMGROCER"), 0):][:120].splitlines()
+        check(timeline[1:2] == ["Added by: Mum"] and f"(FAMGROCER{tag}) [added by Mum]" in docs
+              and f"- FAMGROCER{tag} [added by Mum]" in docs,
+              "ai: the family book's entries say who added them (the timeline, the day and the category)", timeline)
+
+        async def own_docs():
+            from ai_chatbot import FinancialDataProcessor
+            from tz_utils import default_zone
+            return "\n".join(d.page_content for d in
+                             await FinancialDataProcessor(M["book"], default_zone()).create_financial_documents())
+        mine_docs = _backend_async(own_docs)
+        check(f"MUMSECRET{tag}" in mine_docs and "dded by" not in mine_docs,
+              "ai: a personal book's entries do not say who added them", mine_docs[:300])
+
+        def stale(reset=False):
+            if reset:
+                db.sql("UPDATE books SET ai_data_stale = false WHERE id = ANY(%s)", [book, M["book"]])
+            return [db.sql("SELECT ai_data_stale s FROM books WHERE id = %s", b)[0]["s"] for b in (book, M["book"])]
+        stale(reset=True)
+        r = c.put("/api/auth/profile", headers=M["h"], json={"name": "Mummy"})
+        check(r.status_code == 200 and stale() == [True, False],
+              "ai: a member's new name makes what he knows of the family book out of date, no personal book", (r.status_code, stale()))
+        renamed = _backend_async(context)[0]
+        check(f"(FAMGROCER{tag}) [added by Mummy]" in renamed, "ai: ... and the entries then say the new name", renamed[:300])
+        stale(reset=True)
+        c.put("/api/auth/profile", headers=M["h"], json={"name": "Mum"})
+        stale(reset=True)
+        r = c.patch(f"/api/family/members/{gm}", headers=M["h"], json={"display_name": grandma})
+        check(r.status_code == 200 and stale() == [True, False],
+              "ai: so does a new name an admin gives to someone without the app", (r.status_code, r.text[:200], stale()))
         lines = family.splitlines()
         gm_line = next((x for x in lines if grandma in x and "30" in x), None)
         move_line = next((x for x in lines if "Dad" in x and "250" in x), None)
@@ -2744,6 +2775,7 @@ def section_ai():
         check("family book (shared household money), not their personal money" in sys_p + user_p
               and "FAMILY" in user_p and grandma in user_p,
               "ai: the family chat prompt says it is about the family book and carries the FAMILY section", sys_p[-400:])
+        check('Entries say who added them ("Added by")' in sys_p, "ai: ... and says what 'Added by' means", sys_p[-900:])
         check(all(s not in user_p for s in (f"MUMSECRET{tag}", f"DADSECRET{tag}", f"DADPAY{tag}")),
               "ai: the family chat prompt has none of Mum's or Dad's personal entries", user_p[:300])
 

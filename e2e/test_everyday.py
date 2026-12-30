@@ -114,8 +114,9 @@ def section_search():
         w = fd._setup(c, tag, made)
         mum, dad = w["mum"], w["dad"]
         h = mum["h"]
-        bank = fd._account(c, mum, f"Blue Bank {tag}")["id"]
-        cash = fd._account(c, mum, f"Purse {tag}")["id"]
+        # No random code in these names: it can hold the digits searched for.
+        bank = fd._account(c, mum, "Blue Bank")["id"]
+        cash = fd._account(c, mum, "Purse")["id"]
         ids = {
             "tea": _post(c, h, 4500, "Tea at Shwe Pu Zun", account_id=cash),
             "pct": _post(c, h, 700, "100% juice", account_id=cash),
@@ -423,7 +424,11 @@ def section_split():
                 conn.execute("SELECT 1 FROM books WHERE id = %s FOR UPDATE", (mum["book"],))
                 fut = ex.submit(lambda: httpx.post(f"{tf.BASE}/api/transactions/{tid}/split", headers=h, json=content,
                                                    timeout=60))
-                time.sleep(3)
+                for _ in range(300):  # until the split waits for the book, however slow the computer is
+                    if _one("SELECT 1 AS x FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
+                            conn.info.backend_pid):
+                        break
+                    time.sleep(0.1)
                 conn.execute("UPDATE transactions SET amount = 900, updated_at = now() WHERE id = %s", (tid,))
             r = fut.result(timeout=60)
         check(_code_of(r) == (409, "entry_changed") and float(_rows(mum["book"])[tid]["amount"]) == 900,

@@ -65,6 +65,14 @@ Future<void> _openChat(
 }
 
 void main() {
+  test('the start of an answer in a small card has no Markdown signs and no empty lines', () {
+    expect(markdownPreview('You spent **Ks 5,000** on *food*.\n\n- **Rice**: Ks 3,000\n* Oil\n\n---\n## Next'),
+        'You spent Ks 5,000 on food.\nRice: Ks 3,000\nOil\nNext');
+    expect(markdownPreview('- -Ks 500 left'), '-Ks 500 left', reason: 'a minus stays');
+    expect(markdownPreview('သင် **Ks 5,000** သုံးထားပါတယ်'), 'သင် Ks 5,000 သုံးထားပါတယ်');
+    expect(markdownPreview(''), '');
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({'access_token': 'tok'}));
 
   testWidgets('an assistant reply renders headings, bold and lists without the symbols', (tester) async {

@@ -112,6 +112,9 @@ class FinancialReport {
   final String? topExpenseCategory;
   final double averageDailyInflow;
   final double averageDailyOutflow;
+  /// The days the averages are divided by, as the server counted them: only
+  /// those so far while the period is running. Null from an older server.
+  final int? daysCounted;
   final DateTime generatedAt;
   final Currency currency; // NEW
   final List<AccountBreakdown> byAccount;
@@ -134,6 +137,7 @@ class FinancialReport {
     this.topExpenseCategory,
     required this.averageDailyInflow,
     required this.averageDailyOutflow,
+    this.daysCounted,
     required this.generatedAt,
     required this.currency, // NEW
     this.byAccount = const [],
@@ -164,6 +168,7 @@ class FinancialReport {
       topExpenseCategory: json['top_expense_category'],
       averageDailyInflow: json['average_daily_inflow'].toDouble(),
       averageDailyOutflow: json['average_daily_outflow'].toDouble(),
+      daysCounted: json['days_counted'] as int?,
       generatedAt: parseInstant(json['generated_at']),
       currency: Currency.fromString(json['currency'] ?? 'usd'), // NEW
       byAccount: AccountBreakdown.listFrom(json['by_account']),
@@ -176,8 +181,8 @@ class FinancialReport {
   }
 
   /// Calendar days the report covers, both ends included (Nov 1 – Nov 30 is
-  /// 30). The backend divides by the same count for the daily averages.
-  int get daysCovered => inclusiveCalendarDays(startDate, endDate);
+  /// 30, and 11 on Nov 11): what the daily averages are divided by.
+  int get daysCovered => daysCounted ?? inclusiveCalendarDays(startDate, endDate);
 }
 
 /// Number of calendar days from [start]'s date to [end]'s date, both

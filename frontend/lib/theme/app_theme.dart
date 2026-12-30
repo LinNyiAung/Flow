@@ -58,6 +58,9 @@ class AppTheme {
   /// linearTrackColor, so this stays consistent with the built-in progress
   /// bars rather than picking a new value.
   static Color trackFor(BuildContext context) => _isDark(context) ? darkDivider : track;
+  /// A card that is not ticked: it sinks back behind the ticked ones. In dark
+  /// [trackFor] is brighter than a card and looks like the chosen one.
+  static Color offCardFor(BuildContext context) => _isDark(context) ? darkSurface : track;
   /// Label/supporting text meant to sit on a primaryContainer tint — a
   /// shade distinct from onPrimaryContainer. No ColorScheme slot either.
   static Color jadeLabelFor(BuildContext context) => _isDark(context) ? darkJadeLabel : jadeLabel;

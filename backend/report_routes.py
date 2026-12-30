@@ -68,8 +68,17 @@ def calculate_report_dates(
     return start, end
 
 
-def generate_currency_report(transactions, currency, start_date, end_date, by_account=()):
-    """Generate report for a specific currency"""
+def days_counted(start: datetime, end: datetime, today: date, last_entry=None) -> int:
+    """The days the daily averages are divided by: the whole period, or for one that is still running the days so far
+    (up to `today`, or to `last_entry`, the newest entry in it, when that is dated later: its amount is in the total)."""
+    first, last = start.date(), end.date()
+    if first <= today < last:
+        last = min(last, max(today, as_calendar_date(last_entry) or today))
+    return (last - first).days + 1
+
+
+def generate_currency_report(transactions, currency, start_date, end_date, today, by_account=()):
+    """Generate report for a specific currency. today: the person's (days_counted)"""
     inflows = [t for t in transactions if t["type"] == "inflow"]
     outflows = [t for t in transactions if t["type"] == "outflow"]
 
@@ -105,9 +114,7 @@ def generate_currency_report(transactions, currency, start_date, end_date, by_ac
     outflow_by_category.sort(key=lambda x: x.amount, reverse=True)
 
     # Calculate daily averages
-    days_in_period = (end_date - start_date).days + 1
-    avg_daily_inflow = total_inflow / days_in_period if days_in_period > 0 else 0
-    avg_daily_outflow = total_outflow / days_in_period if days_in_period > 0 else 0
+    days = days_counted(start_date, end_date, today, max((t["date"] for t in transactions), default=None))
 
     return CurrencyReport(
         currency=currency,
@@ -119,8 +126,9 @@ def generate_currency_report(transactions, currency, start_date, end_date, by_ac
         total_transactions=len(transactions),
         inflow_count=len(inflows),
         outflow_count=len(outflows),
-        average_daily_inflow=avg_daily_inflow,
-        average_daily_outflow=avg_daily_outflow,
+        average_daily_inflow=total_inflow / days,
+        average_daily_outflow=total_outflow / days,
+        days_counted=days,
         by_account=list(by_account)
     )
 
@@ -132,6 +140,7 @@ async def generate_report(
 ):
     """Generate a financial report for a specific currency"""
     try:
+        today = local_today(user_zone(book.person))
         start_date, end_date = calculate_report_dates(
             report_request.period,
             report_request.start_date,
@@ -152,7 +161,8 @@ async def generate_report(
         result = [{
             "totals": [
                 {"total_inflow": s["total_inflow"], "total_outflow": s["total_outflow"],
-                 "inflow_count": s["inflow_count"], "outflow_count": s["outflow_count"], "total_count": s["count"]}
+                 "inflow_count": s["inflow_count"], "outflow_count": s["outflow_count"], "total_count": s["count"],
+                 "last_entry": s["max_date"]}
                 for s in totals
             ],
             **{
@@ -203,6 +213,7 @@ async def generate_report(
                 top_expense_category=None,
                 average_daily_inflow=0,
                 average_daily_outflow=0,
+                days_counted=days_counted(start_date, end_date, today),
                 currency=currency,
                 generated_at=datetime.now(UTC),
                 by_account=by_account
@@ -229,9 +240,7 @@ async def generate_report(
         ]
 
         # Calculate daily averages
-        days_in_period = (end_date - start_date).days + 1
-        avg_daily_inflow = total_inflow / days_in_period if days_in_period > 0 else 0
-        avg_daily_outflow = total_outflow / days_in_period if days_in_period > 0 else 0
+        days = days_counted(start_date, end_date, today, totals["last_entry"])
 
         # [FIX] Async find for goals (second occurrence)
         goals = await goals_db.list_goals(book.id, currency=currency)
@@ -271,8 +280,9 @@ async def generate_report(
             outflow_count=outflow_count,
             top_income_category=top_income,
             top_expense_category=top_expense,
-            average_daily_inflow=avg_daily_inflow,
-            average_daily_outflow=avg_daily_outflow,
+            average_daily_inflow=total_inflow / days,
+            average_daily_outflow=total_outflow / days,
+            days_counted=days,
             currency=currency,
             generated_at=datetime.now(UTC),
             by_account=by_account
@@ -323,7 +333,7 @@ async def generate_multi_currency_report(
         currency_reports = []
         for currency_str, transactions in transactions_by_currency.items():
             report = generate_currency_report(transactions, currency_str, start_date, end_date,
-                                              accounts.get(currency_str, []))
+                                              local_today(user_zone(book.person)), accounts.get(currency_str, []))
             currency_reports.append(report)
 
         # [FIX] Async fetch all goals
@@ -401,7 +411,7 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
 
         accounts = await accounts_by_currency(book.id, start_date, end_date)
         currency_report = generate_currency_report(transactions, currency, start_date, end_date,
-                                                   accounts.get(currency, []))
+                                                   local_today(user_zone(book.person)), accounts.get(currency, []))
 
         # [FIX] Async fetch goals
         goals = await goals_db.list_goals(book.id, currency=currency)
@@ -442,6 +452,7 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
             top_expense_category=top_expense,
             average_daily_inflow=currency_report.average_daily_inflow,
             average_daily_outflow=currency_report.average_daily_outflow,
+            days_counted=currency_report.days_counted,
             currency=currency,
             generated_at=datetime.now(UTC),
             by_account=currency_report.by_account
