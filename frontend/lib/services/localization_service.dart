@@ -213,7 +213,6 @@ class AppLocalizations {
       'tapToAddImagePlaceholder': 'Tap to add a receipt or payment screenshot',
       'cameraOrGalleryPlaceholder': 'Camera or Gallery',
       'chooseDifferentImageButton': 'Choose Different Image',
-      'analyzingReceipt': 'Reading your photo...',
       'extractedTransactionTitle': 'Extracted Transaction',
       'dataLabelType': 'Type',
       'dataLabelAmount': 'Amount',
@@ -241,7 +240,6 @@ class AppLocalizations {
       'errorStartRecording': 'Failed to start recording:',
       'microphoneAccessDenied': 'Microphone access is blocked. Allow it in your browser settings and try again.',
       'errorStopRecording': 'Failed to stop recording:',
-      'analyzingTransactions': 'Analyzing transactions...',
 
       // Additions for Transactions List Screen
       'allTransactionsTitle': 'All Transactions',
@@ -445,7 +443,6 @@ class AppLocalizations {
       'aiBudgetSuggestion': 'Budget ideas from Ko Toe Pwar',
       'budgetIdeasFailed': "Ko Toe Pwar couldn't get your budget ideas. Please try again.",
       'analysisDetails': 'Analysis Details',
-      'failedToGenerateSuggestion': 'Failed to Generate Suggestion',
       'tryAgain': 'Try Again',
       'dataConfidence': 'Data Confidence',
       'highConfidence': 'High confidence based on your data',
@@ -471,7 +468,6 @@ class AppLocalizations {
       'stopResponse': 'Stop response',
       'changeResponseStyle': 'Change response style',
       'clearHistory': 'Clear History',
-      'loadingChatHistory': 'Loading chat history...',
       'upgradePlan': 'Upgrade your plan',
       'unlockFullCapabilities': 'Unlock full AI chat capabilities',
       'upgrade': 'Upgrade',
@@ -515,11 +511,8 @@ class AppLocalizations {
       'financialHealthScore': 'Financial health score',
       'savingsOpportunities': 'Savings opportunities',
       'budgetOptimizationTips': 'Budget optimization tips',
-      'analyzingYourFinancialData': 'Analyzing your financial data...',
       'thisMayTakeFewSeconds': 'This may take a few seconds',
       'failedToLoadInsights': 'Failed to load insights',
-      'noInsightsAvailable': 'No insights available',
-      'addTransactionsGoalsToGenerateInsights': 'Add transactions and goals to generate insights',
       'aiGeneratedInsights': 'Ko Toe Pwar\'s insights',
       'normal': 'Normal',
       'concise': 'Concise',
@@ -1093,8 +1086,6 @@ class AppLocalizations {
       'alreadyHaveMoreSpent': 'already have more spent than the new cap allows.',
       'alreadyHasMoreSpent': 'already has more spent than the new cap allows.',
       'totalCapLabel': 'TOTAL CAP',
-      'analyzingYourPrefix': 'Analyzing your',
-      'spendingPatternsSuffix': 'spending patterns...',
       'genericErrorOccurred': 'An error occurred',
       'savedTowardsGoals': 'Saved towards goals',
       'failedToLoadBalances': 'Failed to load balances:',
@@ -1775,7 +1766,6 @@ class AppLocalizations {
       'tapToAddImagePlaceholder': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန် နှိပ်ပါ', // needs native review
       'cameraOrGalleryPlaceholder': 'ကင်မရာ သို့မဟုတ် ဓာတ်ပုံပြခန်း',
       'chooseDifferentImageButton': 'အခြားပုံကို ရွေးပါ',
-      'analyzingReceipt': 'သင့်ပုံကို ဖတ်နေသည်...', // needs native review
       'extractedTransactionTitle': 'ထုတ်ယူထားသော ငွေစာရင်းသွင်းမှု',
       'dataLabelType': 'အမျိုးအစား',
       'dataLabelAmount': 'ပမာဏ',
@@ -1803,7 +1793,6 @@ class AppLocalizations {
       'errorStartRecording': 'အသံသွင်းခြင်း စတင်ရန် မအောင်မြင်ပါ:',
       'microphoneAccessDenied': 'မိုက်ခရိုဖုန်း အသုံးပြုခွင့်ကို ပိတ်ထားပါသည်။ ဘရောက်ဇာဆက်တင်တွင် ခွင့်ပြုပြီး ထပ်မံကြိုးစားပါ။',
       'errorStopRecording': 'အသံသွင်းခြင်း ရပ်ရန် မအောင်မြင်ပါ:',
-      'analyzingTransactions': 'ငွေစာရင်းသွင်းမှုများကို ခွဲခြမ်းစိတ်ဖြာနေသည်...',
 
       // Additions for Transactions List Screen
       'allTransactionsTitle': 'ငွေစာရင်းသွင်းမှုများ အားလုံး',
@@ -2002,7 +1991,6 @@ class AppLocalizations {
       'aiBudgetSuggestion': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်',
       'budgetIdeasFailed': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်များကို ရယူ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
       'analysisDetails': 'ခွဲခြမ်းစိတ်ဖြာချက် အသေးစိတ်',
-      'failedToGenerateSuggestion': 'အကြံပြုချက် ထုတ်လုပ်ရန် မအောင်မြင်ပါ',
       'tryAgain': 'ထပ်ကြိုးစားပါ',
       'dataConfidence': 'ဒေတာ ယုံကြည်စိတ်ချရမှု',
       'highConfidence': 'သင့်ဒေတာအပေါ် အခြေခံ၍ ယုံကြည်စိတ်ချရမှု မြင့်မားသည်',
@@ -2027,7 +2015,6 @@ class AppLocalizations {
       'stopResponse': 'တုံ့ပြန်မှုကို ရပ်ရန်',
       'changeResponseStyle': 'တုံ့ပြန်မှု ပုံစံကို ပြောင်းရန်',
       'clearHistory': 'မှတ်တမ်း ရှင်းလင်းရန်',
-      'loadingChatHistory': 'ပြောဆိုမှုမှတ်တမ်းများ ဖော်ပြရန် စောင့်ဆိုင်းနေပါ....',
       'upgradePlan': 'သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ',
       'unlockFullCapabilities': 'AI နှင့် ပြောဆိုနိုင်သည့် စွမ်းရည်အပြည့်ကို ရယူပါ',
       'upgrade': 'အဆင့်မြှင့်ရန်',
@@ -2071,11 +2058,8 @@ class AppLocalizations {
       'financialHealthScore': 'ငွေကြေးဆိုင်ရာ ကျန်းမာမှု အခြေအနေ',
       'savingsOpportunities': 'ငွေပိုစုနိုင်မည့် အခွင့်အလမ်းများ',
       'budgetOptimizationTips': 'ဘတ်ဂျက်ကို အကောင်းဆုံးဖြစ်အောင် လုပ်ဆောင်ရန် အကြံပြုချက်များ',
-      'analyzingYourFinancialData': 'သင့်ငွေကြေး ဒေတာကို ခွဲခြမ်းစိတ်ဖြာနေသည်...',
       'thisMayTakeFewSeconds': '၎င်းသည် စက္ကန့်အနည်းငယ် ကြာနိုင်သည်',
       'failedToLoadInsights': 'သုံးသပ်ချက်များ ဖော်ပြ၍ မရပါ',
-      'noInsightsAvailable': 'သုံးသပ်ချက်များ မရရှိနိုင်ပါ',
-      'addTransactionsGoalsToGenerateInsights': 'သုံးသပ်ချက်များ ပြုလုပ်ရန် ငွေစာရင်းသွင်းမှုများနှင့် ရည်မှန်းချက်များကို ထည့်ပါ',
       'aiGeneratedInsights': 'ကိုတိုးပွား၏ သုံးသပ်ချက်များ',
       'normal': 'ပုံမှန်',
       'concise': 'ကျစ်လျစ်သော',
@@ -2641,8 +2625,6 @@ class AppLocalizations {
       'alreadyHaveMoreSpent': 'ကန့်သတ်ပမာဏအသစ်ထက် ပိုသုံးထားပြီးဖြစ်သည်။',
       'alreadyHasMoreSpent': 'ကန့်သတ်ပမာဏအသစ်ထက် ပိုသုံးထားပြီးဖြစ်သည်။',
       'totalCapLabel': 'စုစုပေါင်း ကန့်သတ်ပမာဏ',
-      'analyzingYourPrefix': 'သင့်',
-      'spendingPatternsSuffix': 'သုံးစွဲမှု ပုံစံများကို ခွဲခြမ်းစိတ်ဖြာနေသည်...',
       'genericErrorOccurred': 'အမှားတစ်ခု ဖြစ်ပွားခဲ့သည်',
       'savedTowardsGoals': 'ရည်မှန်းချက်များအတွက် စုဆောင်းထားသည်',
       'failedToLoadBalances': 'လက်ကျန်ငွေများ ဖော်ပြရန် မအောင်မြင်ပါ:',
@@ -3337,7 +3319,6 @@ class AppLocalizations {
   String get tapToAddImagePlaceholder => translate('tapToAddImagePlaceholder');
   String get cameraOrGalleryPlaceholder => translate('cameraOrGalleryPlaceholder');
   String get chooseDifferentImageButton => translate('chooseDifferentImageButton');
-  String get analyzingReceipt => translate('analyzingReceipt');
   String get extractedTransactionTitle => translate('extractedTransactionTitle');
   String get dataLabelType => translate('dataLabelType');
   String get dataLabelAmount => translate('dataLabelAmount');
@@ -3367,7 +3348,6 @@ class AppLocalizations {
   String get errorStartRecording => translate('errorStartRecording');
   String get microphoneAccessDenied => translate('microphoneAccessDenied');
   String get errorStopRecording => translate('errorStopRecording');
-  String get analyzingTransactions => translate('analyzingTransactions');
 
 
   // Transactions List Screen Getters
@@ -3587,7 +3567,6 @@ class AppLocalizations {
   String get aiBudgetSuggestion => translate('aiBudgetSuggestion');
   String get budgetIdeasFailed => translate('budgetIdeasFailed');
   String get analysisDetails => translate('analysisDetails');
-  String get failedToGenerateSuggestion => translate('failedToGenerateSuggestion');
   String get tryAgain => translate('tryAgain');
   String get maintenanceTitle => translate('maintenanceTitle');
   String maintenanceBackBy(String time) => translate('maintenanceBackBy').replaceAll('{time}', time);
@@ -3682,7 +3661,6 @@ class AppLocalizations {
   String get stopResponse => translate('stopResponse');
   String get changeResponseStyle => translate('changeResponseStyle');
   String get clearHistory => translate('clearHistory');
-  String get loadingChatHistory => translate('loadingChatHistory');
   String get upgradePlan => translate('upgradePlan');
   String get unlockFullCapabilities => translate('unlockFullCapabilities');
   String get upgrade => translate('upgrade');
@@ -3728,11 +3706,8 @@ class AppLocalizations {
   String get financialHealthScore => translate('financialHealthScore');
   String get savingsOpportunities => translate('savingsOpportunities');
   String get budgetOptimizationTips => translate('budgetOptimizationTips');
-  String get analyzingYourFinancialData => translate('analyzingYourFinancialData');
   String get thisMayTakeFewSeconds => translate('thisMayTakeFewSeconds');
   String get failedToLoadInsights => translate('failedToLoadInsights');
-  String get noInsightsAvailable => translate('noInsightsAvailable');
-  String get addTransactionsGoalsToGenerateInsights => translate('addTransactionsGoalsToGenerateInsights');
   String get aiGeneratedInsights => translate('aiGeneratedInsights');
   String get normal => translate('normal');
   String get concise => translate('concise');
@@ -4332,8 +4307,6 @@ class AppLocalizations {
   String get alreadyHaveMoreSpent => translate('alreadyHaveMoreSpent');
   String get alreadyHasMoreSpent => translate('alreadyHasMoreSpent');
   String get totalCapLabel => translate('totalCapLabel');
-  String get analyzingYourPrefix => translate('analyzingYourPrefix');
-  String get spendingPatternsSuffix => translate('spendingPatternsSuffix');
   String get genericErrorOccurred => translate('genericErrorOccurred');
   String get savedTowardsGoals => translate('savedTowardsGoals');
   String get failedToLoadBalances => translate('failedToLoadBalances');
