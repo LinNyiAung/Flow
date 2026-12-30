@@ -486,7 +486,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen> with SaveGuard, Ent
               if (entryLocked && !hasResults) _buildLockedUpsell(localizations),
 
               if (!entryLocked || hasResults) ...[
-                const PlanUsageLine(feature: PlanFeature.entry),
+                PlanUsageLine(feature: PlanFeature.entry, tappable: !_isBusy),
                 SizedBox(height: 16),
                 hasResults ? _buildExtractedResults(localizations) : _buildRecordingArea(localizations),
               ],

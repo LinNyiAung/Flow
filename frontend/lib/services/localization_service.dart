@@ -1191,6 +1191,8 @@ class AppLocalizations {
       'planFeature_entry': 'Receipt, text and voice entry',
       'planFeature_budget_suggestion': 'Ko Toe Pwar budget ideas',
       'planFeature_reports': 'PDF and Excel reports',
+      'aiUsageTitle': 'Your AI usage',
+      'aiUsageStartsAgain': 'Starts again {date}',
       'planFamilyRow': 'Family book',
       'planFamilyJoin': 'Join',
       'planFamilyPeople': 'people',
@@ -2733,6 +2735,8 @@ class AppLocalizations {
       'planFeature_entry': 'ပြေစာ၊ စာသားနှင့် အသံဖြင့် စာရင်းသွင်းခြင်း',
       'planFeature_budget_suggestion': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်',
       'planFeature_reports': 'PDF နှင့် Excel အစီရင်ခံစာ', // needs native review
+      'aiUsageTitle': 'သင့် AI အသုံးပြုမှု', // needs native review
+      'aiUsageStartsAgain': '{date} တွင် ပြန်လည်ရရှိမည်', // needs native review
       'planFamilyRow': 'မိသားစုစာရင်း',
       'planFamilyJoin': 'ဝင်နိုင်သည်',
       'planFamilyPeople': 'ဦး',
@@ -4431,6 +4435,8 @@ class AppLocalizations {
   String get planFamilyPeople => translate('planFamilyPeople');
   String planFamilyNames(int n) => translate('planFamilyNames').replaceAll('{n}', '$n');
   String get planIncluded => translate('planIncluded');
+  String get aiUsageTitle => translate('aiUsageTitle');
+  String aiUsageStartsAgain(String date) => translate('aiUsageStartsAgain').replaceAll('{date}', date);
   String get planNotIncluded => translate('planNotIncluded');
   String get planContactTitle => translate('planContactTitle');
   String get planDetailsUnavailable => translate('planDetailsUnavailable');

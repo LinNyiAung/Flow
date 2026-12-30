@@ -10,16 +10,19 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/utils/contact_details.dart';
 import 'package:frontend/widgets/accepted_payments.dart';
+import 'package:frontend/widgets/ai_usage_card.dart';
 import 'package:frontend/widgets/app_drawer.dart';
 import 'package:frontend/widgets/owner_contact_block.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_badge.dart';
+import 'package:frontend/widgets/plan_usage_line.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 
 import '../../services/localization_service.dart';
 
-/// The Upgrade screen: the user's current plan and a Free / Plus / Pro
+/// The Upgrade screen: the user's current plan, what is left of each AI
+/// feature (shown first when opened from a [PlanUsageLine]) and a Free / Plus / Pro
 /// comparison built from the limits the server reports (`GET /api/plan`), so
 /// no number lives in the app, plus an "Upgrade to Plus / Pro" button for each
 /// higher plan and a "Renew" button for a paid plan with an end date (upgrades
@@ -33,6 +36,7 @@ class SubscriptionScreen extends StatefulWidget {
 
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
   bool _isClaiming = false;
+  final _usageKey = GlobalKey();
 
   @override
   void initState() {
@@ -40,7 +44,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     // The owner may have changed the limits or the contact message since the
     // plan was last loaded.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Provider.of<PlanProvider>(context, listen: false).refresh();
+      if (!mounted) return;
+      Provider.of<PlanProvider>(context, listen: false).refresh();
+      final usage = _usageKey.currentContext;
+      if (usage != null && ModalRoute.of(context)?.settings.arguments == PlanUsageLine.showUsage) {
+        Scrollable.ensureVisible(usage);
+      }
     });
   }
 
@@ -229,6 +238,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                           // ── Free-month offer (leads, per redesign) ──
                           if (!isPaid && !hasClaimedTrial) ...[
                             _buildOfferHero(context, scheme),
+                            const SizedBox(height: 28),
+                          ],
+
+                          // ── What is left of each AI feature ──
+                          if (planProvider.status case final status? when status.features.isNotEmpty) ...[
+                            AiUsageCard(key: _usageKey, features: status.features),
                             const SizedBox(height: 28),
                           ],
 
