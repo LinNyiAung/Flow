@@ -60,13 +60,12 @@ class ForWhomPicker extends StatelessWidget {
 }
 
 /// "For whom" as a cell of an entry form's details: who it is for now ("Whole
-/// family", or the names). Tapping it opens the picker; [onChanged] null: it can't
-/// be changed.
+/// family", or the names). Tapping it opens the picker.
 class ForWhomCell extends StatelessWidget {
   const ForWhomCell({super.key = ForWhomPicker.rowKey, required this.selected, required this.onChanged});
 
   final List<String> selected;
-  final ValueChanged<List<String>>? onChanged;
+  final ValueChanged<List<String>> onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -75,13 +74,10 @@ class ForWhomCell extends StatelessWidget {
       icon: Icons.groups_rounded,
       label: l.forWhomLabel,
       value: forWhomSummary(l, selected, Provider.of<FamilyProvider?>(context)),
-      wraps: onChanged == null,
-      onTap: onChanged == null
-          ? null
-          : () async {
-              final picked = await showForWhomSheet(context, selected: selected);
-              if (picked != null) onChanged!(picked);
-            },
+      onTap: () async {
+        final picked = await showForWhomSheet(context, selected: selected);
+        if (picked != null) onChanged(picked);
+      },
     );
   }
 }

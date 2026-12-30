@@ -358,48 +358,28 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
 /// "Paid from: Family wallet" of another member's entry, whose account the
 /// person may not change: a cell of an entry form without a tap. [locked]: nothing
 /// of the entry can be changed, so it needs no sign of its own.
-class WalletLine extends StatelessWidget {
-  const WalletLine({super.key = lineKey, required this.label, this.locked = false});
+class WalletLine extends EntryCell {
+  WalletLine(AppLocalizations l, {super.key = lineKey, required super.label, bool locked = false})
+      : super(icon: _fixedIcon(locked), value: l.accountFamilyWallet, wraps: true, onTap: null);
 
   static const Key lineKey = ValueKey('wallet-line');
-
-  final String label;
-  final bool locked;
-
-  @override
-  Widget build(BuildContext context) =>
-      _FixedAccount(label: label, value: AppLocalizations.of(context).accountFamilyWallet, locked: locked);
 }
 
-/// The same for an entry a family member paid from their own account: "Paid by
-/// Aye". The account itself is theirs alone and never shown.
-class PaidByLine extends StatelessWidget {
-  const PaidByLine({super.key = lineKey, required this.label, required this.name, this.locked = false});
+/// The same for an entry a family member paid from their own account: who paid,
+/// also when the form is switched to an inflow. The account itself is theirs
+/// alone and never shown. Read aloud as "Paid by Aye".
+class PaidByLine extends EntryCell {
+  PaidByLine(AppLocalizations l, {super.key = lineKey, required String name, bool locked = false})
+      : _spoken = l.accountPaidBy(name),
+        super(icon: _fixedIcon(locked), label: l.accountPaidFrom, value: name, wraps: true, onTap: null);
 
   static const Key lineKey = ValueKey('paid-by-line');
 
-  final String label;
-  final String name;
-  final bool locked;
+  final String _spoken;
 
   @override
   Widget build(BuildContext context) =>
-      _FixedAccount(label: label, value: AppLocalizations.of(context).accountPaidBy(name), locked: locked);
+      Semantics(label: _spoken, excludeSemantics: true, child: super.build(context));
 }
 
-class _FixedAccount extends StatelessWidget {
-  const _FixedAccount({required this.label, required this.value, required this.locked});
-
-  final String label;
-  final String value;
-  final bool locked;
-
-  @override
-  Widget build(BuildContext context) => EntryCell(
-        icon: locked ? Icons.account_balance_wallet_rounded : Icons.lock_outline_rounded,
-        label: label,
-        value: value,
-        wraps: locked,
-        onTap: null,
-      );
-}
+IconData _fixedIcon(bool locked) => locked ? Icons.account_balance_wallet_rounded : Icons.lock_outline_rounded;

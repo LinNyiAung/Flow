@@ -339,7 +339,7 @@ void _expectForm(WidgetTester tester, {required bool allowed}) {
   for (final what in [find.byKey(EntryFormPage.saveKey), delete, find.byType(AmountKeypad), find.text(_en.inflow)]) {
     expect(what, allowed ? findsOneWidget : findsNothing, reason: '$what');
   }
-  for (final cell in tester.widgetList<EntryCell>(find.byType(EntryCell))) {
+  for (final cell in tester.widgetList<EntryCell>(find.byWidgetPredicate((w) => w is EntryCell))) {
     if (!allowed) expect(cell.onTap, isNull, reason: cell.label);
   }
 }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -151,6 +153,46 @@ void main() {
           _expectInSight(tester, find.text(l.validationAmountRequired), where);
         });
 
+        testWidgets('$where: a member who left paid it; the names are whole', (tester) async {
+          for (final name in ['Su Su', 'Ko Aung', 'Maximiliana Wintherbottom of the Riverside Family Homestead 1']) {
+            for (final paid in [true, false]) {
+              await openScreen(
+                tester,
+                EditTransactionScreen(
+                    transaction: _entry({
+                  'added_by': {'member_id': 'm3', 'display_name': name},
+                  if (paid) 'paid_by_move_id': 'mv',
+                })),
+                size: size,
+                locale: Locale(language),
+                text: text,
+                family: AdminFamily(name),
+                mode: BookMode.family,
+              );
+              for (final key in [paid ? PaidByLine.lineKey : WalletLine.lineKey, const ValueKey('entry-added-by')]) {
+                final cell = find.byKey(key);
+                await tester.ensureVisible(cell);
+                await tester.pumpAndSettle();
+                final value = tester.widget<EntryCell>(cell).value;
+                final shown = find.descendant(
+                    of: cell, matching: find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == value));
+                expect(shown, findsOneWidget, reason: value);
+                expect(tester.widget<Text>(shown).data!.replaceAll('\n', ' '), value);
+                expect(tester.renderObject<RenderParagraph>(find.descendant(of: shown, matching: find.byType(RichText)))
+                    .didExceedMaxLines, isFalse);
+                final box = tester.getRect(cell), words = tester.getRect(shown);
+                expect(words.top >= box.top && words.bottom <= box.bottom, isTrue, reason: '$value: $words in $box');
+              }
+              expect(tester.takeException(), isNull);
+              // Without the longest name there is still room for all of it.
+              if (together && size.height > 700 && name.length < 10) _expectSeenTogether(tester, where);
+              await tester.ensureVisible(saveButton);
+              await tester.pumpAndSettle();
+              _expectInSight(tester, saveButton, where);
+            }
+          }
+        });
+
         testWidgets('$where: an entry that is locked', (tester) async {
           final note = 'Meter bill of the flat and the shop, two months together ' * 2;
           await openScreen(
@@ -170,6 +212,8 @@ void main() {
           }
           // All of the note can be read, as it can't be opened.
           final shown = find.text(note.trim(), skipOffstage: false);
+          expect(tester.widget<EntryCell>(find.widgetWithText(EntryCell, l.categoryLabel)).value,
+              language == 'my' ? 'အစားအသောက် · နေ့လယ်စာ' : 'Food · Lunch');
           for (final what in [shown, _repeat, find.text(l.addedByName('Mum')), find.text(l.entryNotYoursReason)]) {
             await tester.scrollUntilVisible(what, 100, scrollable: find.byType(Scrollable).last);
             await tester.pumpAndSettle();

@@ -417,12 +417,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     if (familyBook) {
       if (_stored.paidByMoveId != null && _stored.paidFromAccountId == null && _stored.addedBy != null) {
         final name = memberRefName(l, _stored.addedBy!, Provider.of<FamilyProvider?>(context));
-        return PaidByLine(label: label, name: name, locked: locked);
+        return PaidByLine(l, name: name, locked: locked);
       }
       if (locked || !_mayPickFamilyAccount()) {
         // Someone else's entry on the wallet: show where it was paid from.
         final onWallet = _stored.paidFromAccountId == null && _stored.paidByMoveId == null;
-        return onWallet ? WalletLine(label: label, locked: locked) : null;
+        return onWallet ? WalletLine(l, label: label, locked: locked) : null;
       }
     }
     return AccountPickerField(
@@ -569,9 +569,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final forWhom = ForWhomCell(selected: _forWhom, onChanged: (picked) => _change(() => _forWhom = picked));
     if (addedBy == null) return [first, [forWhom, note]];
     final adder = EntryCell(
+      key: const ValueKey('entry-added-by'),
       icon: Icons.person_rounded,
       label: localizations.addedByLabel,
       value: addedBy,
+      wraps: true,
       onTap: null,
     );
     return [first, [forWhom, adder], [note]];
@@ -593,7 +595,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           EntryCell(
             icon: iconForCategory(category.icon, category.main),
             label: localizations.categoryLabel,
-            value: categoryLabel(context, category.sub, category.subMy),
+            // There are no tiles or list to see the main category in.
+            value: '${categoryLabel(context, category.main, category.mainMy)} · '
+                '${categoryLabel(context, category.sub, category.subMy)}',
             wraps: true,
             onTap: null,
           ),
@@ -609,7 +613,15 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           ),
         ],
         [
-          if (_inFamilyBook()) ForWhomCell(selected: _stored.forWhom, onChanged: null),
+          if (_inFamilyBook())
+            EntryCell(
+              key: ForWhomPicker.rowKey,
+              icon: Icons.groups_rounded,
+              label: localizations.forWhomLabel,
+              value: forWhomSummary(localizations, _stored.forWhom, Provider.of<FamilyProvider?>(context)),
+              wraps: true,
+              onTap: null,
+            ),
           if (note.isNotEmpty)
             EntryCell(
               icon: Icons.notes_rounded,

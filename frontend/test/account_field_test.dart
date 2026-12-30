@@ -467,7 +467,9 @@ void main() {
         familyMode: true,
       );
       expect(find.byKey(PaidByLine.lineKey), findsOneWidget);
-      expect(find.text(_en.accountPaidBy('Mum')), findsOneWidget);
+      final paid = tester.widget<PaidByLine>(find.byKey(PaidByLine.lineKey));
+      expect((paid.label, paid.value), (_en.accountPaidFrom, 'Mum'));
+      expect(find.bySemanticsLabel(_en.accountPaidBy('Mum')), findsOneWidget, reason: 'read aloud in one');
       expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
     });
 

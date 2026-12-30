@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -217,6 +219,82 @@ void main() {
     expect(closedWith, isTrue);
   });
 
+  for (final deletes in [false, true]) {
+    testWidgets('a keyboard goes on after a ${deletes ? 'delete' : 'save'} that took a while and failed', (tester) async {
+      await _open(tester);
+      final answer = Completer<void>();
+      final serve = ApiService.httpClientOverride!;
+      ApiService.httpClientOverride = MockClient((request) async {
+        if (request.method == 'GET') return http.Response.fromStream(await serve.send(http.Request('GET', request.url)));
+        await answer.future;
+        return refusal(422, 'x');
+      });
+      if (deletes) {
+        await tapOn(tester, _delete);
+        await tester.tap(inPanel(find.text(en.delete)));
+      } else {
+        await tester.tap(saveButton);
+      }
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+      answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('server says x'), findsOneWidget);
+      expect(amountShown(tester), '10,000', reason: 'nothing is typed meanwhile');
+
+      ApiService.httpClientOverride = serve;
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
+      await tester.pumpAndSettle();
+      expect(amountShown(tester), '100,006');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect((_writes.single.method, bodyOf(_writes.single)['amount']), ('PUT', 100006));
+      expect(closedWith, isTrue);
+    });
+  }
+
+  group("an admin changes a former member's entry", () {
+    const byMay = {'member_id': 'm3', 'display_name': 'Su Su'};
+
+    testWidgets('that they paid themselves: who paid stays, there is no account to pick or send', (tester) async {
+      await openScreen(tester, EditTransactionScreen(transaction: _entry({'added_by': byMay, 'paid_by_move_id': 'mv'})),
+          family: AdminFamily(), mode: BookMode.family);
+      final name = en.familyFormerName('Su Su');
+      void expectPaid() {
+        final paid = tester.widget<EntryCell>(find.byKey(PaidByLine.lineKey));
+        expect((paid.label, paid.value, paid.onTap), (en.accountPaidFrom, name, null));
+      }
+
+      expectPaid();
+      expect(_cell(tester, en.addedByLabel).value, name);
+      expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      expect(find.byKey(EditTransactionScreen.splitKey), findsNothing);
+      await tapOn(tester, find.text(en.inflow));
+      expectPaid();
+      await tapOn(tester, find.text(en.outflow));
+      await chooseCategory(tester, 'Groceries');
+      await tapSave(tester);
+      final sent = bodyOf(_writes.single);
+      expect(sent['category_id'], 'c-groc');
+      expect(sent.containsKey('account_id'), isFalse);
+      expect(closedWith, isTrue);
+    });
+
+    testWidgets('on the wallet: the wallet stays', (tester) async {
+      await openScreen(tester, EditTransactionScreen(transaction: _entry({'added_by': byMay})),
+          family: AdminFamily(), mode: BookMode.family);
+      expect(tester.widget<EntryCell>(find.byKey(WalletLine.lineKey)).value, en.accountFamilyWallet);
+      expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      await press(tester, '5');
+      await tapSave(tester);
+      final sent = bodyOf(_writes.single);
+      expect(sent['amount'], 100005);
+      expect(sent.containsKey('account_id'), isFalse);
+    });
+  });
+
   testWidgets('leaving with changes asks first', (tester) async {
     await _open(tester);
     await press(tester, '5');
@@ -245,8 +323,8 @@ void main() {
           mode: BookMode.family,
         );
         expect(amountShown(tester), '10,000');
-        expect({for (final cell in tester.widgetList<EntryCell>(find.byType(EntryCell))) cell.label: cell.value}, {
-          en.categoryLabel: 'Lunch',
+        expect({for (final cell in tester.widgetList<EntryCell>(find.byWidgetPredicate((w) => w is EntryCell))) cell.label: cell.value}, {
+          en.categoryLabel: 'Food · Lunch',
           en.accountPaidFrom: en.accountFamilyWallet,
           en.dateLabel: _cell(tester, en.dateLabel).value,
           en.forWhomLabel: 'Dad',
