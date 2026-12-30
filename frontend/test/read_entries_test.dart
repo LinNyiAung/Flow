@@ -6,6 +6,7 @@ import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/book_mode_provider.dart';

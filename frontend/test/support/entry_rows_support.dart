@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -323,13 +324,10 @@ Future<void> pick(WidgetTester tester, int row, String main, String sub) async {
   await tester.pumpAndSettle();
   await tester.tap(categoryOf(row));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, main));
+  expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(main)), findsWidgets);
+  await tester.ensureVisible(find.widgetWithText(SheetChip, sub));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, main));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, sub));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, sub));
+  await tester.tap(find.widgetWithText(SheetChip, sub));
   await tester.pumpAndSettle();
 }
 

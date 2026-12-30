@@ -31,12 +31,16 @@ Future<T?> showEntrySheet<T>(
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: Text(
-                    title,
-                    // Where there is little height, the room is for the panel.
-                    maxLines: height < 360 ? 1 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 20, fontWeight: FontWeight.w700),
+                  // As in an app bar, the title grows less than the rest: the
+                  // room is for the panel.
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.34,
+                    child: Text(
+                      title,
+                      maxLines: height < 360 ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 20, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
               ),
@@ -234,17 +238,32 @@ class SheetChip extends StatelessWidget {
   }
 }
 
+/// The button under a panel, at least 52 high; larger text makes it higher.
+class SheetButton extends StatelessWidget {
+  const SheetButton({super.key, required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(64, 52),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          ),
+          onPressed: onPressed,
+          child: Text(label, textAlign: TextAlign.center),
+        ),
+      );
+}
+
 /// The button that closes a panel in which every choice counts at once.
 class SheetDoneButton extends StatelessWidget {
   const SheetDoneButton({super.key});
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        height: 52,
-        child: FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(AppLocalizations.of(context).doneLabel),
-        ),
-      );
+  Widget build(BuildContext context) =>
+      SheetButton(label: AppLocalizations.of(context).doneLabel, onPressed: () => Navigator.pop(context));
 }
