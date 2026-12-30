@@ -175,8 +175,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       _error = null;
       reading.error = null;
     });
-    // Not away from the entries that it is to replace.
-    if (entries.isEmpty || reading.replaces.isEmpty) showOnScreen(_readingKey);
+    showOnScreen(_readingKey);
 
     try {
       // Can take up to 90 s.
@@ -307,7 +306,10 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
                   if (photo == null) _buildEmptyCapture(localizations),
                   if (photo != null) _buildImagePreview(localizations, photo, only),
                   if (entries.isEmpty && _isProcessing) _buildScanningPlaceholder(localizations),
-                  if (only != null) _buildExtractedResult(localizations, only),
+                  if (only != null) ...[
+                    if (_buildReplacing(localizations, [only]) case final replacing?) replacing,
+                    _buildExtractedResult(localizations, only),
+                  ],
                 ] else
                   _buildList(localizations),
               ],
@@ -343,9 +345,22 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   /// being read or could not be.
   Widget _buildAddAnother(AppLocalizations localizations) {
     final reading = _reading;
-    if (reading == null) {
-      return AddAnotherButton(onPressed: isSaving || _isProcessing ? null : () => addAnother(_photoChoices()));
-    }
+    if (reading != null && reading.replaces.isEmpty) return _buildReading(localizations, reading);
+    return AddAnotherButton(
+      onPressed: isSaving || _isProcessing || reading != null ? null : () => addAnother(_photoChoices()),
+    );
+  }
+
+  /// The photo that takes the place of [read], under the button that was tapped
+  /// for it; null when there is none.
+  Widget? _buildReplacing(AppLocalizations localizations, List<HeldEntry> read) {
+    final reading = _reading;
+    if (reading == null || !reading.replaces.contains(read.first)) return null;
+    return Padding(padding: const EdgeInsets.only(top: 10), child: _buildReading(localizations, reading));
+  }
+
+  /// A photo that is being read, or could not be, beside what was read before.
+  Widget _buildReading(AppLocalizations localizations, _Reading reading) {
     final error = _isProcessing ? null : reading.error;
     return Container(
       key: _readingKey,
@@ -451,17 +466,22 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
 
   /// The photo that [read] were read from, the first of which is entry [index],
   /// with "Use a different photo".
-  Widget _photoRow(AppLocalizations localizations, int index, List<HeldEntry> read) => Row(
+  Widget _photoRow(AppLocalizations localizations, int index, List<HeldEntry> read) => Column(
         children: [
-          _thumbnail(_photos[read.first]!, width: 44, height: 44),
-          SizedBox(width: 8),
-          Flexible(
-            child: TextButton(
-              key: ImageInputScreen.otherPhotoKey(index),
-              onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: read),
-              child: Text(localizations.useDifferentPhotoButton),
-            ),
+          Row(
+            children: [
+              _thumbnail(_photos[read.first]!, width: 44, height: 44),
+              SizedBox(width: 8),
+              Flexible(
+                child: TextButton(
+                  key: ImageInputScreen.otherPhotoKey(index),
+                  onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: read),
+                  child: Text(localizations.useDifferentPhotoButton),
+                ),
+              ),
+            ],
           ),
+          if (_buildReplacing(localizations, read) case final replacing?) replacing,
         ],
       );
 

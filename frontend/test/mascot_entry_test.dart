@@ -288,6 +288,26 @@ void main() {
       expect(_progress(tester), 1);
     });
 
+    testWidgets('another photo in place of four: he reads it where the button is, on the screen', (tester) async {
+      _will(_fromPhoto, _read([100, 200, 300, 400]));
+      await openScreen(tester, _photoPage());
+      await _load(tester);
+      final answer = Completer<http.Response>();
+      _will(_fromPhoto, answer.future);
+      final button = find.byKey(ImageInputScreen.otherPhotoKey(0));
+      await _tap(tester, button);
+      await _tap(tester, find.text(en.galleryListTileTitle));
+      await _load(tester);
+      _expectOnScreen(tester, _moving(MascotMotion.scan));
+      expect(tester.getTopLeft(_moving(MascotMotion.scan)).dy, greaterThan(tester.getTopLeft(button).dy));
+      expect(tester.getTopLeft(_moving(MascotMotion.scan)).dy, lessThan(tester.getTopLeft(find.text('Ks100')).dy));
+      expect(tester.widget<TextButton>(find.byKey(ImageInputScreen.dropPhotoKey)).onPressed, isNotNull);
+      answer.complete(_read([500, 600]));
+      await _load(tester);
+      expect(_moving(MascotMotion.scan), findsNothing);
+      expect(find.text(en.mascotRead(2)), findsOneWidget);
+    });
+
     testWidgets('another photo that can not be read, then dropped: he does not come back', (tester) async {
       await openScreen(tester, _readPhoto());
       _will(_fromPhoto, _down());
