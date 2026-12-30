@@ -187,19 +187,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
     // wrote for this request; only the time it was written tells. A time after
     // now means that the phone's clock is wrong: then nothing is said.
     final isNew = _shown.add(insight.id) &&
-        !_isWelcomeText(insight) &&
+        !insight.isPlaceholder &&
         insight.generatedAt.isAfter(_openedAt) &&
         insight.generatedAt.isBefore(DateTime.now().add(const Duration(seconds: 5)));
     if (isNew) setState(() => _justWritten = insight.id);
   }
-
-  /// What the server sends when there is nothing to report on yet: a text of
-  /// its own, in English, that covers no days. (The server knows it by the same
-  /// words, see _is_placeholder_text in insights_service.py.)
-  static bool _isWelcomeText(Insight insight) =>
-      insight.periodStart == null &&
-      insight.content.contains('Get Started with Your Financial Journey') &&
-      RegExp('Welcome to To[ew] Pwar!').hasMatch(insight.content);
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +255,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
     if (insightProvider.insight == null) {
       return _buildError(insightProvider, localizations);
     }
-    if (_isWelcomeText(insightProvider.insight!)) return _buildEmpty(insightProvider, localizations);
+    if (insightProvider.insight!.isPlaceholder) return _buildEmpty(insightProvider, localizations);
 
     final scheme = Theme.of(context).colorScheme;
     final insight = insightProvider.insight!;

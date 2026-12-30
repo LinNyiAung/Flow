@@ -137,6 +137,7 @@ Insight _insight(String id, {DateTime? at, bool welcome = false, String? content
       contentMm: contentMm,
       // By default: just now, for the request that is being answered.
       generatedAt: at ?? DateTime.now().add(const Duration(milliseconds: 20)),
+      isPlaceholder: welcome,
       periodStart: welcome ? null : DateTime(2026, 12, 21),
       periodEnd: welcome ? null : DateTime(2026, 12, 27),
     );

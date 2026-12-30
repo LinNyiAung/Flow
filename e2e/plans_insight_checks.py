@@ -19,7 +19,8 @@ BASE = "http://127.0.0.1:8765"
 PROVIDERS = ("openai", "gemini", "claude")
 # (AI audit, group 3: period_start / period_end / is_period_to_date say which days the report covers)
 RESPONSE_KEYS = {"id", "book_id", "content", "content_mm", "generated_at", "expires_at", "translation_locked",
-                 "translation_unavailable", "next_insight_at", "period_start", "period_end", "is_period_to_date"}
+                 "translation_unavailable", "next_insight_at", "period_start", "period_end", "is_period_to_date",
+                 "is_placeholder"}
 MYANMAR = re.compile("[က-႟]")
 
 
@@ -147,7 +148,7 @@ async def run(t):
               "free_monthly_on_demand_counts_once: the first GET generates the monthly insight (one AI call) and counts 1",
               f"{r.status_code} {r.text[:160]} calls={len(calls)} used={used(fid, 'insight_monthly')}")
         check(set(j) == RESPONSE_KEYS and j.get("translation_locked") is False and j.get("content_mm") is None
-              and j.get("translation_unavailable") is None,
+              and j.get("translation_unavailable") is None and j.get("is_placeholder") is False,
               "insight_response_shape: {id, book_id, content, content_mm, generated_at, expires_at, translation_locked, "
               "translation_unavailable}; translation_locked is false unless Myanmar was requested and translation_unavailable "
               "is null unless a translation was refused", sorted(j))
@@ -167,7 +168,8 @@ async def run(t):
         nid, nh = register("nodata", tx=False)
         r, calls = calls_of(lambda: get(nh))
         row = db.insights.find_one({"user_id": nid, "insight_type": "monthly"})
-        check(r.status_code == 200 and row and row["is_placeholder"] and "Welcome" in (r.json().get("content") or "") and not calls
+        check(r.status_code == 200 and row and row["is_placeholder"] and r.json().get("is_placeholder") is True
+              and "Welcome" in (r.json().get("content") or "") and not calls
               and used(nid, "insight_monthly") == 0,
               "free_monthly_placeholder_no_count: a user with no data gets the welcome placeholder, no AI call and used 0",
               f"{r.status_code} {r.text[:120]} calls={len(calls)} used={used(nid, 'insight_monthly')}")
