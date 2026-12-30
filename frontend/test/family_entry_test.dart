@@ -1002,7 +1002,7 @@ void main() {
       await _tapAndSettle(tester, inForm(find.text('Lunch at the noodle shop')));
       await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)),
           'Weekly groceries');
-      await _tapAndSettle(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(_en.save)));
+      await _tapAndSettle(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(_en.doneLabel)));
       await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
 

@@ -833,7 +833,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.notes_rounded));
       await _settle(tester);
       await tester.enterText(find.byType(TextField), 'Lunch');
-      await tester.tap(find.widgetWithText(FilledButton, _en.save));
+      await tester.tap(find.widgetWithText(FilledButton, _en.doneLabel));
       await _settle(tester);
       await back(tester, arrow: true);
       expect(find.text(_en.discardChanges), findsOneWidget);
