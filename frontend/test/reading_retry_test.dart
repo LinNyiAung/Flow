@@ -90,7 +90,7 @@ Future<void> _pump(WidgetTester tester, Widget screen) async {
   await _settle(tester);
 }
 
-/// Pumps without waiting for the pulse and spinner, which never end.
+/// Pumps without waiting for the mascot, who never stops moving while it reads.
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -190,7 +190,7 @@ void main() {
     await _settle(tester);
     expect(_sent('/extract-multiple-from-image'), hasLength(1));
     expect(_tryAgain, findsNothing);
-    expect(find.text(_en.analyzingReceipt), findsOneWidget);
+    expect(find.text(_en.mascotReadingPhoto), findsOneWidget);
 
     await _loadFile(tester);
     final sent = _sent('/extract-multiple-from-image');
@@ -214,7 +214,7 @@ void main() {
     await _settle(tester);
     await _loadFile(tester);
     expect(find.textContaining(_en.errorPickImage), findsOneWidget);
-    expect(find.text(_en.analyzingReceipt), findsNothing);
+    expect(find.text(_en.mascotReadingPhoto), findsNothing);
     expect(
         tester.widget<OutlinedButton>(find.ancestor(
             of: find.text(_en.chooseDifferentImageButton), matching: find.byWidgetPredicate((w) => w is OutlinedButton))).enabled,

@@ -70,7 +70,7 @@ http.Response _limit() => jsonAnswer({
     }, 429);
 
 Widget _voice(List<Map<String, dynamic>> items) => TickerMode(
-      enabled: false, // its microphone never stops moving
+      enabled: false, // the mascot never stops moving while it records
       child: VoiceInputScreen(initialExtraction: MultipleExtractedTransactions.fromJson(_heard(items))),
     );
 
@@ -1069,7 +1069,7 @@ void main() {
     await tapOn(tester, find.text(en.scanReceipt));
     _willRead(() => jsonAnswer(_heard([_item(300)])));
     await tapOn(tester, find.text(en.tapToAddImagePlaceholder));
-    // Its spinner turns until the photo is read.
+    // The mascot moves until the photo is read.
     await tester.tap(find.text(en.galleryListTileTitle));
     await _load(tester);
     await _type(tester, '700');

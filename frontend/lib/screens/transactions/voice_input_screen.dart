@@ -10,6 +10,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -67,9 +68,7 @@ class VoiceInputScreen extends StatefulWidget {
   _VoiceInputScreenState createState() => _VoiceInputScreenState();
 }
 
-class _VoiceInputScreenState extends State<VoiceInputScreen>
-    with TickerProviderStateMixin, SaveGuard, EntriesSave, ReadEntries {
-
+class _VoiceInputScreenState extends State<VoiceInputScreen> with SaveGuard, EntriesSave, ReadEntries {
   /// The recorder of the recording that is being made, from the tap on the
   /// microphone on. Each has its own: one that was cancelled while the
   /// microphone was starting or stopping finds that it is not wanted any more.
@@ -97,6 +96,9 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   bool _addsRecording = false;
   final GlobalKey _recorderKey = GlobalKey();
 
+  /// The round button: the microphone, or stop while it records.
+  final GlobalKey _buttonKey = GlobalKey();
+
   /// What went wrong with the recording, beside the recorder. What was read
   /// before it stays.
   String? _error;
@@ -108,9 +110,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   /// 'en' or 'my'. Deliberately independent of the UI language.
   String? _spokenLanguage;
 
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
   @override
   BookMode? get givenBook => widget.book;
 
@@ -120,13 +119,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
-      duration: Duration(milliseconds: 1000),
-      vsync: this,
-    )..repeat(reverse: true);
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
     final initial = widget.initialExtraction;
     if (initial != null) {
       _takeIn(null, initial);
@@ -147,10 +139,12 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     if (_readings.isNotEmpty) isChanged = true;
     _readings.add((transcript: transcript, data: data));
     holdBook();
-    entries.addAll([
+    final added = [
       // An item the AI is unsure of starts unticked: the person ticks it after checking it.
       for (final t in data.transactions) HeldEntry(t, isOn: t.confidence >= minPreselectedConfidence),
-    ]);
+    ];
+    entries.addAll(added);
+    justRead = added;
   }
 
   /// A move card names its accounts, so they are read once a reading is here.
@@ -229,6 +223,8 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           _extraction = null;
           _unheard = null;
         });
+        // He came above the button and moved it down.
+        showOnScreen(_addsRecording ? _recorderKey : _buttonKey);
       } else {
         setState(() {
           _dropRecorder();
@@ -282,6 +278,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       _error = null;
       _unheard = null;
     });
+    if (_addsRecording) showOnScreen(_recorderKey, ScrollPositionAlignmentPolicy.keepVisibleAtStart);
 
     try {
       final transcription = await ApiService.transcribeAudio(
@@ -380,17 +377,9 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       _addsRecording = true;
       _transcribedText = null;
       _error = null;
+      justRead = null;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final recorder = _recorderKey.currentContext;
-      if (recorder == null) return;
-      Scrollable.ensureVisible(
-        recorder,
-        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    });
+    showOnScreen(_recorderKey);
   }
 
   /// Closes it again; what is being recorded, or could not be read, is dropped.
@@ -463,7 +452,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
   @override
   void dispose() {
-    _pulseController.dispose();
     _dropRecorder();
     super.dispose();
   }
@@ -578,7 +566,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   /// Optional spoken-language toggle (Auto / English / မြန်မာ), default Auto.
   Widget _buildSpokenLanguagePicker(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
-    final enabled = !_isRecording && !_isProcessing && !isSaving;
+    final enabled = !_isRecording && !isSaving;
     final options = <(String?, String)>[
       (null, localizations.voiceLanguageAuto),
       ('en', localizations.voiceLanguageEnglish),
@@ -615,57 +603,61 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     );
   }
 
+  /// The microphone; Ko Toe Pwar listening above the stop button while it
+  /// records; and in its place, him writing down what was said.
   Widget _buildRecordingArea(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
+    final mascotSize = _addsRecording ? 140.0 : 260.0;
     return Column(
       children: [
-        GestureDetector(
-          onTap: isSaving ? null : (_isRecording ? _stopRecording : (_isProcessing ? null : _startRecording)),
-          child: AnimatedBuilder(
-            animation: _pulseAnimation,
-            builder: (context, child) {
-              return Transform.scale(
-                scale: _isRecording ? _pulseAnimation.value : 1.0,
-                child: Container(
-                  width: 132,
-                  height: 132,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _isRecording ? scheme.error : scheme.primary,
-                    boxShadow: [
-                      BoxShadow(
-                        color: (_isRecording ? scheme.error : scheme.primary).withValues(alpha: 0.35),
-                        blurRadius: 20,
-                        spreadRadius: 4,
-                      ),
-                    ],
+        // As wide as the page, so that all of it is in the middle.
+        const SizedBox(width: double.infinity),
+        if (_isProcessing)
+          MascotWait(
+            pose: MascotPose.aibuddyHappy,
+            motion: MascotMotion.checklist,
+            title: localizations.mascotWritingDown,
+            subtitle: localizations.mascotCheckBeforeSaving,
+            size: mascotSize,
+          )
+        else ...[
+          if (_isRecording) ..._buildListening(localizations, mascotSize),
+          GestureDetector(
+            key: _buttonKey,
+            onTap: isSaving ? null : (_isRecording ? _stopRecording : _startRecording),
+            child: Container(
+              width: _isRecording ? 88 : 132,
+              height: _isRecording ? 88 : 132,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _isRecording ? scheme.error : scheme.primary,
+                boxShadow: [
+                  BoxShadow(
+                    color: (_isRecording ? scheme.error : scheme.primary).withValues(alpha: 0.35),
+                    blurRadius: 20,
+                    spreadRadius: 4,
                   ),
-                  child: Icon(
-                    _isProcessing ? Icons.graphic_eq_rounded : (_isRecording ? Icons.stop_rounded : Icons.mic_rounded),
-                    size: 52,
-                    color: Colors.white,
-                    semanticLabel: _isProcessing
-                        ? null
-                        : (_isRecording ? localizations.recordingStatus : localizations.tapToRecordStatus.split('\n').first),
-                  ),
-                ),
-              );
-            },
+                ],
+              ),
+              child: Icon(
+                _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                size: _isRecording ? 36 : 52,
+                color: Colors.white,
+                semanticLabel:
+                    _isRecording ? localizations.recordingStatus : localizations.tapToRecordStatus.split('\n').first,
+              ),
+            ),
           ),
-        ),
-        SizedBox(height: 20),
-        Text(
-          _isProcessing
-              ? localizations.analyzingTransactions
-              : (_isRecording ? localizations.recordingStatus : localizations.tapToRecordStatus),
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-          textAlign: TextAlign.center,
-        ),
-        SizedBox(height: 20),
-        _buildSpokenLanguagePicker(localizations),
-        SizedBox(height: 24),
-
-        if (_isProcessing) Padding(padding: const EdgeInsets.only(top: 8), child: CircularProgressIndicator(color: AppTheme.accentFor(context))),
+          SizedBox(height: 20),
+          Text(
+            _isRecording ? localizations.recordingStatus : localizations.tapToRecordStatus,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
+          ),
+          SizedBox(height: 20),
+          _buildSpokenLanguagePicker(localizations),
+          SizedBox(height: 24),
+        ],
 
         if (_transcribedText != null) ...[
           SizedBox(height: 20),
@@ -700,6 +692,35 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     );
   }
 
+  /// Not read out: the microphone would hear it.
+  List<Widget> _buildListening(AppLocalizations localizations, double size) {
+    // "You can describe multiple transactions", under "Tap to start recording".
+    final hint = localizations.tapToRecordStatus.split('\n').skip(1).join('\n');
+    return [
+      Mascot(
+        MascotPose.aibuddyHappy,
+        motion: MascotMotion.earflap,
+        loop: true,
+        size: mascotSizeFor(context, size),
+      ),
+      SizedBox(height: 16),
+      Text(
+        localizations.mascotListening,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.4),
+      ),
+      if (hint.isNotEmpty) ...[
+        SizedBox(height: 6),
+        Text(
+          hint,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ],
+      SizedBox(height: 24),
+    ];
+  }
+
   Widget _buildExtractedResults(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
     final missingAmount = ticked.any((entry) => entry.data.needsAmount);
@@ -709,16 +730,18 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final only = _readings.length == 1 && entries.length == _readings.single.data.transactions.length
         ? _readings.single.data
         : null;
+    final done = buildReadDone();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final (:transcript, data: _) in _readings)
+        for (final (index, (:transcript, data: _)) in _readings.indexed)
           if (transcript != null)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(14),
-              margin: const EdgeInsets.only(bottom: 14),
+              // He, under the last one, takes no more room than his own height.
+              margin: EdgeInsets.only(bottom: done != null && index == _readings.length - 1 ? 6 : 14),
               decoration: BoxDecoration(
                 color: Theme.of(context).cardTheme.color,
                 borderRadius: BorderRadius.circular(14),
@@ -740,6 +763,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
               ),
             ),
 
+        if (done == null)
+          const SizedBox.shrink()
+        else
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: done),
         SizedBox(
           width: double.infinity,
           child: Wrap(
