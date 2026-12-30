@@ -10,6 +10,7 @@ import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/line_breaks.dart';
 import 'package:frontend/utils/usual_categories.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/category_sheet.dart';
@@ -783,6 +784,8 @@ class _MoreTile extends StatelessWidget {
     final ink = Theme.of(context).colorScheme.onSecondaryContainer;
     return _Tile(
       label: AppLocalizations.of(context).moreLabel,
+      // Its icons are higher than one icon.
+      oneLine: true,
       font: font,
       fill: Theme.of(context).colorScheme.secondaryContainer,
       ink: ink,
@@ -803,6 +806,7 @@ class _MoreTile extends StatelessWidget {
 class _Tile extends StatelessWidget {
   const _Tile({
     required this.label,
+    this.oneLine = false,
     this.selected,
     required this.font,
     required this.fill,
@@ -812,6 +816,7 @@ class _Tile extends StatelessWidget {
   });
 
   final String label;
+  final bool oneLine;
 
   /// Null: not one to choose, only to tap.
   final bool? selected;
@@ -842,7 +847,7 @@ class _Tile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 3),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: [child, const SizedBox(height: 4), Flexible(child: _TileLabel(label, font: font, ink: ink))],
+                children: [child, const SizedBox(height: 4), Flexible(child: _TileLabel(label, oneLine: oneLine, font: font, ink: ink))],
               ),
             ),
           ),
@@ -853,43 +858,87 @@ class _Tile extends StatelessWidget {
 }
 
 /// Two lines at most, smaller when a word is wider than the tile: none is
-/// broken in the middle.
+/// broken in the middle, nor a Myanmar syllable.
 class _TileLabel extends StatelessWidget {
-  const _TileLabel(this.text, {required this.font, required this.ink});
+  const _TileLabel(this.text, {required this.oneLine, required this.font, required this.ink});
 
   final String text;
+  final bool oneLine;
   final double font;
   final Color ink;
+
+  /// What is too long for two lines of this much of the size is cut off.
+  static const _smallest = 0.8;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
+          final room = constraints.maxWidth;
           final base = DefaultTextStyle.of(context)
               .style
               .copyWith(fontSize: font, fontWeight: FontWeight.w600, height: _tileLine(context), color: ink);
-          var widest = 0.0;
-          // Myanmar has no blanks between its words, and breaks between
-          // syllables.
-          for (final word in text.split(' ').where((word) => word.codeUnits.every((unit) => unit < 0x1000))) {
+          double widthOf(String part) {
             final painter = TextPainter(
-              text: TextSpan(text: word, style: base),
+              text: TextSpan(text: part, style: base),
               textDirection: TextDirection.ltr,
               textScaler: MediaQuery.textScalerOf(context),
             )..layout();
-            widest = math.max(widest, painter.width);
+            final width = painter.width;
             painter.dispose();
+            return width;
           }
-          final fits = widest <= constraints.maxWidth ? 1.0 : constraints.maxWidth / widest;
+
+          final (shown, widest) = oneLine
+              ? (text, widthOf(text))
+              : text.codeUnits.any((unit) => unit >= 0x1000 && unit <= 0x109F)
+                  ? _myanmarLines(widthOf, room)
+                  : (text, text.split(' ').map(widthOf).reduce(math.max));
           return Text(
-            text,
-            maxLines: 2,
+            shown,
+            maxLines: oneLine ? 1 : 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             // A hair less, so that rounding does not break the word after all.
-            style: fits == 1 ? base : base.copyWith(fontSize: font * fits * 0.98),
+            style: widest <= room ? base : base.copyWith(fontSize: font * room / widest * 0.98),
           );
         },
       );
+
+  /// [text] on one line or two, and the width of the wider one. The text engine
+  /// would break Myanmar in the middle of a syllable, so the lines are made
+  /// here: at a blank if there is one that does, else between two syllables.
+  (String, double) _myanmarLines(double Function(String) widthOf, double room) {
+    final whole = widthOf(text);
+    if (whole <= room) return (text, whole);
+    final breaks = LineBreaks(text);
+    (String, double)? best(List<int> offsets) {
+      (String, double)? found;
+      for (final at in offsets) {
+        final first = text.substring(0, at).trimRight();
+        final second = text.substring(at);
+        final width = math.max(widthOf(first), widthOf(second));
+        if (found == null || width < found.$2) found = ('$first\n$second', width);
+      }
+      return found;
+    }
+
+    final atBlank = best(breaks.spaces);
+    if (atBlank != null && atBlank.$2 <= room) return atBlank;
+    final offsets = [...breaks.spaces, ...breaks.syllables]..sort();
+    final lines = best(offsets) ?? (text, whole);
+    final most = room / _smallest;
+    if (lines.$2 <= most || offsets.isEmpty) return lines;
+    // As many syllables as fit on each line.
+    final end = offsets.lastWhere((at) => widthOf(text.substring(0, at).trimRight()) <= most, orElse: () => offsets.first);
+    final first = text.substring(0, end).trimRight();
+    var second = '…';
+    for (final at in offsets.where((at) => at > end)) {
+      final part = '${text.substring(end, at).trimRight()}…';
+      if (widthOf(part) > most) break;
+      second = part;
+    }
+    return ('$first\n$second', math.max(widthOf(first), widthOf(second)));
+  }
 }
 
 /// One detail of an entry: what it is, and its value. [onTap] null: it can't

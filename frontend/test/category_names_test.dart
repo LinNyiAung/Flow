@@ -149,14 +149,20 @@ void main() {
       expect(find.text('Other'), findsNWidgets(3)); // the group, its category, and the tile
       expect(find.byIcon(Icons.directions_bus_rounded), findsWidgets);
       expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
-      // Once in the sheet, once on the tile behind it.
-      expect(find.text(_subMy), findsNWidgets(2));
+      // In the sheet, and on the tile behind it, which breaks it in two lines
+      // and reads it as a whole.
+      expect(find.text(_subMy), findsOneWidget);
+      Finder tile({bool? selected}) => find.byWidgetPredicate((w) =>
+          w is Semantics &&
+          w.properties.label == _subMy &&
+          (selected == null || w.properties.selected == selected));
+      expect(tile(), findsOneWidget);
       expect(find.text('Restaurants'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text(_subMy).last);
       await tester.pumpAndSettle();
       // The chosen category reads in Myanmar on the form too.
-      expect(find.textContaining(_subMy), findsWidgets);
+      expect(tile(selected: true), findsOneWidget);
       expect(tester.takeException(), isNull);
       // The chosen tile shows the main's icon (its key says bus, the name says restaurant).
       expect(find.byIcon(Icons.directions_bus_rounded), findsOneWidget);

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,10 +8,13 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/amount_typing.dart';
+import 'package:frontend/utils/line_breaks.dart';
 import 'package:frontend/utils/usual_categories.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import 'support/entry_rows_support.dart' show loadMyanmarFont;
 
 /// The parts that the entry forms share: how an amount is typed, which
 /// categories are tiles, and a page that keeps the keypad and Save in sight.
@@ -62,6 +66,8 @@ class _Form extends StatefulWidget {
     this.saving = false,
     this.amountError,
     this.categoryError,
+    this.usual,
+    this.chosen,
   });
 
   final bool family;
@@ -71,6 +77,8 @@ class _Form extends StatefulWidget {
   final bool saving;
   final String? amountError;
   final String? categoryError;
+  final List<CategoryPick>? usual;
+  final CategoryPick? chosen;
 
   @override
   State<_Form> createState() => _FormState();
@@ -78,7 +86,7 @@ class _Form extends StatefulWidget {
 
 class _FormState extends State<_Form> {
   late String amount = widget.start;
-  CategoryPick? chosen;
+  late CategoryPick? chosen = widget.chosen;
   int saves = 0;
 
   @override
@@ -96,7 +104,7 @@ class _FormState extends State<_Form> {
       onCurrency: () {},
       amountError: widget.amountError,
       categoryError: widget.categoryError,
-      usual: usualCategories(categories: _categories, type: TransactionType.outflow),
+      usual: widget.usual ?? usualCategories(categories: _categories, type: TransactionType.outflow),
       chosen: chosen,
       onCategory: (pick) => setState(() => chosen = pick),
       onMore: () => setState(() => chosen = const CategoryPick(main: 'Health', sub: 'Pharmacy', id: 'p')),
@@ -155,8 +163,72 @@ int _tiles(WidgetTester tester) => find
     .evaluate()
     .length;
 
+/// From the default list, short and long.
+const _myanmarNames = [
+  'စားသောက်ကုန်',
+  'စားသောက်ဆိုင်',
+  'တက္ကစီ',
+  'ကော်ဖီနှင့် မုန့်',
+  'မင်္ဂလာဆောင် / ပွဲများ',
+  'ရုပ်ရှင်နှင့် စထရီးမင်း',
+  'ဟို့စ်တင်းနှင့် ဒိုမိန်း',
+  'ကိုယ်ပိုင်အကောင့်များအကြား',
+  'ယာဉ် ပြုပြင်ထိန်းသိမ်းစရိတ်',
+  'ရင်းနှီးမြှုပ်နှံမှု ဝန်ဆောင်ခ',
+  'ကိုယ်လက်လေ့ကျင့်ခန်းနှင့် ဂျင်',
+  'ဈေးကွက်ရှာဖွေရေးနှင့် ကြော်ငြာ',
+  'ကိုယ်ပိုင်အလုပ်နှင့် စီးပွားရေး',
+  'အလုပ်ကျွမ်းကျင်မှု မြှင့်တင်ရေး',
+];
+
 void main() {
-  setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    await loadMyanmarFont();
+  });
+
+  for (final size in const [Size(320, 568), Size(360, 640), Size(390, 844)]) {
+    for (final scale in [1.0, 1.3]) {
+      testWidgets('a Myanmar name on a tile breaks between two syllables only, $size x$scale', (tester) async {
+        final picks = [for (final name in _myanmarNames) CategoryPick(main: 'Food', sub: name, id: name)];
+        for (var i = 0; i < picks.length; i++) {
+          for (final chosen in [null, picks[i]]) {
+            await _pump(tester, _Form(usual: [picks[i]], chosen: chosen), size: size, scale: scale, language: 'my');
+            final more = AppLocalizations(const Locale('my')).moreLabel;
+            for (final (key, name) in [
+              (ValueKey('category-tile-${picks[i].id}'), picks[i].sub),
+              (EntryFormPage.moreKey, more),
+            ]) {
+              // Not the icons.
+              final label = tester
+                  .renderObjectList<RenderParagraph>(find.descendant(of: find.byKey(key), matching: find.byType(RichText)))
+                  .singleWhere((p) => p.text.toPlainText().codeUnits.any((unit) => unit >= 0x1000 && unit <= 0x109F));
+              final shown = label.text.toPlainText();
+              final where = '$name, chosen: ${chosen != null}: $shown';
+              final lines = shown.split('\n');
+              expect(lines.length, lessThanOrEqualTo(key == EntryFormPage.moreKey ? 1 : 2), reason: where);
+              expect(label.didExceedMaxLines, isFalse, reason: where);
+              expect(label.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(label.size.width + 0.5),
+                  reason: 'broken by the engine: $where');
+              final breaks = LineBreaks(name);
+              final ends = [...breaks.spaces, ...breaks.syllables, name.length];
+              // Where each line ends in the name.
+              var at = 0;
+              for (final line in lines) {
+                final part = line.replaceAll('…', '');
+                expect(name.startsWith(part, at), isTrue, reason: where);
+                at += part.length;
+                if (at < name.length && name[at] == ' ') at++;
+                expect(ends, contains(at), reason: where);
+              }
+              if (!shown.endsWith('…')) expect(at, name.length, reason: where);
+              expect(name.length > 20 || !shown.contains('…'), isTrue, reason: 'cut off: $where');
+            }
+          }
+        }
+      });
+    }
+  }
 
   group('typing an amount', () {
     test('digits, 000, and the last one away', () {

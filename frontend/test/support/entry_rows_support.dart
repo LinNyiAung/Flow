@@ -220,6 +220,11 @@ class _Notifications extends NotificationProvider {
 
 class FakeFamily extends FamilyProvider {
   FakeFamily({bool readOnly = false, Currency? currency}) {
+    become(readOnly: readOnly, currency: currency);
+  }
+
+  /// What the server says of it changes.
+  void become({required bool readOnly, Currency? currency}) {
     debugApply(FamilyOverview(
       family: Family(id: 'f', name: 'Aung family', readOnly: readOnly, currency: currency),
       myMemberId: 'm1',

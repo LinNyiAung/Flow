@@ -47,7 +47,7 @@ void main() {
     for (final (mode, family) in [(BookMode.personal, null), (BookMode.family, FakeFamily())]) {
       await openScreen(tester, const AddTransactionScreen(), mode: mode, family: family);
       await typeEntry(tester, '10000');
-      expect(find.widgetWithText(ActionChip, 'Lunch'), findsOneWidget, reason: 'where it was offered before');
+      expect(find.byKey(const ValueKey('category-tile-c-lunch')), findsOneWidget, reason: 'where it was offered before');
       for (final one in offers) {
         expect(one, findsNothing);
       }

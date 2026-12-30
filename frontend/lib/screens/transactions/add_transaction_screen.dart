@@ -685,7 +685,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
             IconButton(
               key: AddTransactionScreen.clearKey,
               tooltip: localizations.clearEntry,
-              icon: const Icon(Icons.backspace_outlined),
+              icon: const Icon(Icons.delete_outline_rounded),
               onPressed: _formIsUsed ? _clearEntry : null,
             ),
         ],
@@ -723,7 +723,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                 : count > 1
                     ? localizations.saveTickedButton(count)
                     : localizations.save,
-        saveReady: !usesForm || _formProblem() == null,
+        // Solid exactly when a tap saves.
+        saveReady: (usesForm ? _formProblem() : _bookProblem()) == null,
         saving: showsSpinner,
         onSave: _addTransaction,
       ),
@@ -929,7 +930,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   Future<bool> _checkAndSave() async {
     // An empty form is no entry when others were added.
     final usesForm = _formIsUsed || _added.isEmpty;
-    if (usesForm && !_checkForm()) return false;
+    if (usesForm) {
+      if (!_checkForm()) return false;
+    } else if (_bookProblem() case final problem?) {
+      _say(problem);
+      return false;
+    }
 
     if (_isDraft) {
       // Checked by a person now, so never left unticked as "unsure". The

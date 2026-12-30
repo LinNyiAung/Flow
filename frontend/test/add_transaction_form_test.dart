@@ -246,6 +246,26 @@ void main() {
     });
   });
 
+  testWidgets('added entries alone are not sent to a family that takes no new ones', (tester) async {
+    final family = FakeFamily();
+    await openScreen(tester, _screen(), family: family, mode: BookMode.family);
+    await press(tester, '500');
+    await tapOn(tester, _tile('Taxi'));
+    await tapOn(tester, find.byKey(AddTransactionScreen.addKey));
+    expect(_page(tester).saveReady, isTrue);
+    // The owner's plan ends meanwhile.
+    family.become(readOnly: true);
+    await tester.pumpAndSettle();
+    expect(_page(tester).notice?.text, en.familyReadOnlyBanner);
+    expect(_page(tester).saveReady, isFalse);
+    await tapSave(tester);
+    expect(_posts, isEmpty);
+    expect(find.widgetWithText(SnackBar, en.familyReadOnlyBanner), findsOneWidget);
+    family.become(readOnly: false);
+    await tester.pumpAndSettle();
+    expect(_page(tester).saveReady, isTrue);
+  });
+
   group('the line above the keypad', () {
     testWidgets('a failed save stays until the entry changes, and Try Again saves', (tester) async {
       await openScreen(tester, _screen());
