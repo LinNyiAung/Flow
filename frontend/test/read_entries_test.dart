@@ -6,6 +6,7 @@ import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
@@ -918,8 +919,7 @@ void main() {
         await tapOn(tester, find.text(l.manualEntry));
         await press(tester, '123456789012');
         await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+        await tapOn(tester, find.widgetWithText(SheetChip, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
         await tapSave(tester);
         expect(_card(1), findsOneWidget);
         // Another reading that fails.
@@ -1015,9 +1015,8 @@ void main() {
         await tapOn(tester, find.text(l.manualEntry));
         await press(tester, '700');
         await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
         await tapOn(tester,
-            find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+            find.widgetWithText(SheetChip, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
         await tapSave(tester);
         expect(saveSays(three), findsOneWidget);
         await _save(tester);

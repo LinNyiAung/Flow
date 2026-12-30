@@ -459,9 +459,7 @@ void main() {
       expect(find.byTooltip(l.convertCurrency), findsOneWidget);
       await tester.tap(find.byIcon(Icons.category_rounded).first);
       await settle();
-      await tester.tap(find.text('Food').last);
-      await settle();
-      expect(find.byTooltip(l.goBack), findsOneWidget);
+      expect(find.text(l.searchCategories), findsOneWidget);
       expect(_unnamed(tester), isEmpty);
       handle.dispose();
     });

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -322,13 +323,10 @@ Future<void> pick(WidgetTester tester, int row, String main, String sub) async {
   await tester.pumpAndSettle();
   await tester.tap(categoryOf(row));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, main));
+  expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(main)), findsWidgets);
+  await tester.ensureVisible(find.widgetWithText(SheetChip, sub));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, main));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, sub));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, sub));
+  await tester.tap(find.widgetWithText(SheetChip, sub));
   await tester.pumpAndSettle();
 }
 
@@ -357,8 +355,8 @@ Future<void> press(WidgetTester tester, String amount) async {
 /// Picks a category in the new entry form, as it reads on the screen.
 Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch', String main = 'Food']) async {
   await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-  await tapOn(tester, find.widgetWithText(ListTile, main));
-  await tapOn(tester, find.widgetWithText(ListTile, sub));
+  expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(main)), findsWidgets);
+  await tapOn(tester, find.widgetWithText(SheetChip, sub));
 }
 
 /// Picks an account in the new entry form. On a small phone its field may have
@@ -372,8 +370,8 @@ Future<void> chooseAccount(WidgetTester tester, String id) async {
 
 Future<void> typeNote(WidgetTester tester, String note) async {
   await tapOn(tester, find.byIcon(Icons.notes_rounded));
-  await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
-  await tapOn(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+  await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), note);
+  await tapOn(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(en.save)));
 }
 
 /// Fills the new entry form.

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/budget.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/goal.dart';
@@ -759,11 +760,10 @@ void main() {
 
     Finder inForm(Finder f) => find.descendant(of: find.byType(AddTransactionScreen), matching: f);
 
-    /// In the form: Category → Food & Daily Living → [sub].
+    /// In the form: Category → [sub].
     Future<void> pickSubCategory(WidgetTester tester, String sub) async {
       await _tapSome(tester, inForm(find.byIcon(Icons.unfold_more_rounded)));
-      await _tapSome(tester, find.descendant(of: find.byType(ListTile), matching: find.text('Food & Daily Living')));
-      await _tapSome(tester, find.descendant(of: find.byType(ListTile), matching: find.text(sub)));
+      await _tapSome(tester, find.widgetWithText(SheetChip, sub));
     }
 
     Future<void> saveForm(WidgetTester tester) async {
@@ -982,9 +982,9 @@ void main() {
 
       await pickSubCategory(tester, 'Groceries');
       await _tapAndSettle(tester, inForm(find.text('Lunch at the noodle shop')));
-      await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)),
+      await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)),
           'Weekly groceries');
-      await _tapAndSettle(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(_en.save)));
+      await _tapAndSettle(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text(_en.save)));
       await tester.tap(_inBar(find.text(_en.updateReadEntry)));
       await tester.pumpAndSettle();
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
@@ -595,8 +596,7 @@ void main() {
         ]);
         await tester.pumpAndSettle();
         expect(sheet, findsOneWidget);
-        await tapOn(tester, find.widgetWithText(ListTile, 'Food'));
-        await tapOn(tester, find.widgetWithText(ListTile, 'Lunch'));
+        await tapOn(tester, find.widgetWithText(SheetChip, 'Lunch'));
         expect(sheet, findsNothing);
         expect(find.byIcon(Icons.unfold_more_rounded), findsOneWidget);
         expect(find.text(en.chooseCategoryFallback), findsNothing);
