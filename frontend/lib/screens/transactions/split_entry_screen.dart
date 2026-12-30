@@ -37,7 +37,6 @@ class SplitEntryScreen extends StatefulWidget {
 
   static const Key addPartKey = ValueKey('split-add-part');
   static const Key takeRestKey = ValueKey('split-take-rest');
-  static const Key messageKey = ValueKey('split-message');
   static const Key pinnedKey = ValueKey('split-pinned');
 
   /// The stored entry to split.
@@ -107,7 +106,11 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
   void rowsChanged() => setState(() {
         _failed = null;
         _marked.removeWhere(isComplete);
-        if (_canSend) _pointsOut = false;
+        // Nothing is wrong: an empty extra part is not red beside a solid Save.
+        if (_canSend) {
+          _pointsOut = false;
+          _marked.clear();
+        }
       });
 
   @override
@@ -345,40 +348,33 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     // The total and two parts, or else the smallest.
     final sizes = [EntrySizes.full, EntrySizes.middle]
         .firstWhere((sizes) => room(sizes) >= 340, orElse: () => EntrySizes.small);
-    // The width in a card: the page's margins, its padding and outline.
-    final part = EntryRowCard.height(context, width - 48);
     final amount = EntryRowCard.amountRoom(context);
-    // Less than a whole part, or than an amount under a message: then
-    // everything scrolls.
-    _dockStays = room(sizes) >= math.max(part, amount + sizes.dockGap + 44);
+    // Less than an amount under a message: then everything scrolls. A part
+    // that is higher than the room shows its amount.
+    _dockStays = room(sizes) >= amount + sizes.dockGap + 44;
 
     final message = _message(l);
     final take = _takeRest(l);
     final dock = EntryDock(
       sizes: sizes,
-      above: message == null && take == null
+      notice: message == null
           ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (message != null)
-                  _Message(
-                    key: _messagePlace,
-                    text: message.text,
-                    onRetry: message.retry ? _save : null,
-                    maxHeight: math.max(
-                      44,
-                      _dockStays
-                          ? room(sizes) - amount - sizes.dockGap
-                          // Under the pinned amount.
-                          : height - sizes.bar - _pinnedHeight(context) - 24,
-                    ),
-                  ),
-                if (message != null && take != null) SizedBox(height: sizes.dockGap),
-                if (take != null) take,
-              ],
+          : EntryNotice(
+              key: _messagePlace,
+              kind: EntryNoticeKind.error,
+              icon: Icons.error_outline_rounded,
+              text: message.text,
+              actionLabel: message.retry ? l.tryAgain : null,
+              onAction: message.retry ? _save : null,
             ),
+      noticeMaxHeight: math.max(
+        44,
+        _dockStays
+            ? room(sizes) - amount - sizes.dockGap
+            // Under the pinned amount.
+            : height - sizes.bar - _pinnedHeight(context) - 24,
+      ),
+      above: take,
       decimals: _decimals,
       onKey: _type,
       saveLabel: l.save,
@@ -418,7 +414,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _pinned(context, l),
+                    _pinned(context, l, width),
                     Expanded(
                       child: SingleChildScrollView(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [parts, dock]),
@@ -435,16 +431,19 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3).scale(20) * 1.6 + 8;
 
   /// The chosen part and its amount, which stay while everything scrolls.
-  Widget _pinned(BuildContext context, AppLocalizations l) {
+  Widget _pinned(BuildContext context, AppLocalizations l, double width) {
     final scheme = Theme.of(context).colorScheme;
     final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
+    // Where the parts show theirs: before the button that takes one away,
+    // where that is beside it (the width in a card as in its layout).
+    final beside = rows.length > SplitEntryScreen.minParts && !EntryRowCard.stacks(context, width - 48);
     // The part says it to a screen reader.
     return ExcludeSemantics(
       child: Container(
         key: SplitEntryScreen.pinnedKey,
         height: _pinnedHeight(context),
         color: Theme.of(context).scaffoldBackgroundColor,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.only(left: 20, right: beside ? 70 : 28),
         child: Row(
           children: [
             Expanded(
@@ -457,10 +456,11 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
               ),
             ),
             const SizedBox(width: 12),
-            Flexible(
+            Expanded(
               flex: 2,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
                 child: Text(
                   '${_currency.symbol}${shownAmount(_chosen.amount)}',
                   maxLines: 1,
@@ -640,115 +640,4 @@ class _DashedOutline extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedOutline old) => old.color != color;
-}
-
-/// What is wrong, above the keypad. A long one scrolls in [maxHeight]; "Try
-/// Again" beside it is always in sight.
-class _Message extends StatefulWidget {
-  const _Message({super.key, required this.text, required this.onRetry, required this.maxHeight});
-
-  final String text;
-  final VoidCallback? onRetry;
-  final double maxHeight;
-
-  @override
-  State<_Message> createState() => _MessageState();
-}
-
-class _MessageState extends State<_Message> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final ink = scheme.onErrorContainer;
-    final style = TextStyle(fontSize: 14, height: 1.43, fontWeight: FontWeight.w600, color: ink);
-    final icon = Icon(Icons.error_outline_rounded, size: 20, color: ink);
-    final text = Scrollbar(
-      controller: _scroll,
-      child: SingleChildScrollView(
-        controller: _scroll,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(widget.text, style: style),
-      ),
-    );
-    final again = widget.onRetry == null
-        ? null
-        : Semantics(
-            button: true,
-            child: InkWell(
-              onTap: widget.onRetry,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Center(
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        l.tryAgain,
-                        maxLines: 1,
-                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
-                        style: style.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: 44, maxHeight: widget.maxHeight),
-        child: Material(
-          key: SplitEntryScreen.messageKey,
-          color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(14),
-          clipBehavior: Clip.antiAlias,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // "Try Again" goes under the text where beside it would leave
-              // the text a narrow column, and there is height for both.
-              final under = again != null &&
-                  widget.maxHeight >= 120 &&
-                  (constraints.maxWidth < 340 || MediaQuery.textScalerOf(context).scale(14) > 17);
-              final line = Row(
-                children: [
-                  const SizedBox(width: 12),
-                  icon,
-                  const SizedBox(width: 8),
-                  Expanded(child: text),
-                  if (again == null || under)
-                    const SizedBox(width: 12)
-                  else
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.36),
-                      child: again,
-                    ),
-                ],
-              );
-              return under
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [Flexible(child: line), again],
-                    )
-                  : line;
-            },
-          ),
-        ),
-      ),
-    );
-  }
 }

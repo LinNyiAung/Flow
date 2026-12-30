@@ -185,16 +185,6 @@ class EntryRowCard extends StatelessWidget {
   static double _amountHeight(BuildContext context) =>
       math.max(60, MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3).scale(20) * 1.6);
 
-  /// How high a card is, with a category name of two lines.
-  static double height(BuildContext context, double width) {
-    final scaler = MediaQuery.textScalerOf(context);
-    final line = Localizations.localeOf(context).languageCode == 'my' ? 1.6 : 1.4;
-    final texts = math.max(48.0, 2 * scaler.scale(15) * line + 4) + math.max(44.0, scaler.scale(13) * line + 4);
-    final amount = _amountHeight(context);
-    // Its padding and outline.
-    return 8 + (stacks(context, width) ? texts + amount : math.max(texts, amount));
-  }
-
   /// How much of a card shows an amount.
   static double amountRoom(BuildContext context) => _amountHeight(context) + 8;
 

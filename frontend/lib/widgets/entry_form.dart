@@ -1085,7 +1085,9 @@ class _NoticeLine extends StatelessWidget {
                 child: Text(text, maxLines: 1, style: bold),
               ),
             );
-        final (height, stacked) = notice._layout(context, constraints.maxWidth);
+        final (height, under) = notice._layout(context, constraints.maxWidth);
+        // A low line has no room for the button under some of the text.
+        final stacked = under && maxHeight >= EntryNotice._padding.top + EntryNotice._buttonHeight(context) + 24;
         final text = Text(notice.text, style: EntryNotice._style(context).copyWith(color: ink));
         final line = [
           const SizedBox(width: 14),
@@ -1096,7 +1098,7 @@ class _NoticeLine extends StatelessWidget {
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: height > maxHeight ? SingleChildScrollView(child: text) : text,
+              child: height > maxHeight ? _CutText(child: text) : text,
             ),
           ),
           if (notice.value case final value?) ...[const SizedBox(width: 8), side(value)],
@@ -1156,6 +1158,38 @@ class _NoticeLine extends StatelessWidget {
   }
 }
 
+/// A text that is higher than its line: it scrolls, and its bar always shows.
+class _CutText extends StatefulWidget {
+  const _CutText({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_CutText> createState() => _CutTextState();
+}
+
+class _CutTextState extends State<_CutText> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _scroll,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          // Clear of the bar.
+          padding: const EdgeInsets.only(right: 8),
+          child: widget.child,
+        ),
+      );
+}
+
 /// The button beside Save: "Add another" or "Split".
 class EntrySideButton {
   const EntrySideButton({this.key, required this.icon, required this.label, required this.onTap});
@@ -1174,6 +1208,7 @@ class EntryDock extends StatelessWidget {
     this.sizes = EntrySizes.full,
     this.notice,
     this.scrolled,
+    this.noticeMaxHeight = double.infinity,
     this.above,
     required this.decimals,
     required this.onKey,
@@ -1190,6 +1225,10 @@ class EntryDock extends StatelessWidget {
   /// Set where this scrolls with the page: a failed save is then brought into
   /// sight.
   final ScrolledNotice? scrolled;
+
+  /// The highest the line may be where the page does not give it its own
+  /// height with [scrolled].
+  final double noticeMaxHeight;
 
   /// Another control above the keypad, with its own height.
   final Widget? above;
@@ -1222,7 +1261,7 @@ class EntryDock extends StatelessWidget {
                     under: under,
                     child: _NoticeLine(shown, maxHeight: maxHeight),
                   ),
-                _ => _NoticeLine(shown),
+                _ => _NoticeLine(shown, maxHeight: noticeMaxHeight),
               },
               SizedBox(height: sizes.dockGap),
             ],

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,8 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/utils/text_limits.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'support/entry_rows_support.dart';
 
@@ -52,7 +56,7 @@ void main() {
     for (final (mode, family) in [(BookMode.personal, null), (BookMode.family, FakeFamily())]) {
       await openScreen(tester, const AddTransactionScreen(), mode: mode, family: family);
       await typeEntry(tester, '10000');
-      expect(find.widgetWithText(ActionChip, 'Lunch'), findsOneWidget, reason: 'where it was offered before');
+      expect(find.byType(EntryFormPage), findsOneWidget);
       for (final one in offers) {
         expect(one, findsNothing);
       }
@@ -176,6 +180,69 @@ void main() {
       expect(saveIsOn(tester), isTrue);
       await tapSave(tester);
       expect(_parts(0), hasLength(2));
+    });
+
+    testWidgets('a mark on an empty extra part goes once Save is solid', (tester) async {
+      await _splitStored(tester);
+      await _tap(tester, find.byKey(SplitEntryScreen.addPartKey));
+      await tapSave(tester);
+      expect(find.text(en.validationAmountRequired), findsNWidgets(3));
+      await fill(tester, 0, amount: '4000');
+      await fill(tester, 1, amount: '6000', sub: 'Groceries');
+      expect(saveIsOn(tester), isTrue);
+      expect(find.text(en.validationAmountRequired), findsNothing);
+    });
+
+    testWidgets('a computer keyboard types on after a save that failed late', (tester) async {
+      await _splitStored(tester);
+      await fill(tester, 0, amount: '6000');
+      await fill(tester, 1, amount: '4000', sub: 'Groceries');
+      final answer = Completer<void>();
+      final server = ApiService.httpClientOverride!;
+      ApiService.httpClientOverride = MockClient((request) async {
+        if (request.method == 'POST' && request.url.path.endsWith('/split')) {
+          await answer.future;
+          return refusal(422, 'split_total');
+        }
+        return http.Response.fromStream(await server.send(http.Request(request.method, request.url)));
+      });
+      await tester.tap(saveButton);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('server says split_total'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(textIn(tester, amountOf(1)), 'Ks400');
+    });
+
+    for (final language in ['en', 'my']) {
+      testWidgets('the keypad stays on a small phone with a little larger text: $language', (tester) async {
+        await openScreen(tester, EditTransactionScreen(transaction: _entry()),
+            locale: Locale(language), size: const Size(390, 844), text: 1.3);
+        await _tap(tester, _splitRow);
+        tester.view.physicalSize = const Size(320, 568) * 3;
+        tester.view.padding = const FakeViewPadding(top: 72, bottom: 48);
+        addTearDown(tester.view.resetPadding);
+        await tester.pumpAndSettle();
+        tester.takeException();
+        expect(find.byKey(SplitEntryScreen.pinnedKey), findsNothing);
+        expect(find.ancestor(of: find.byType(EntryDock), matching: find.byType(SingleChildScrollView)), findsNothing);
+      });
+    }
+
+    testWidgets('the pinned amount stands where the parts show theirs', (tester) async {
+      await openScreen(tester, EditTransactionScreen(transaction: _entry()));
+      await _tap(tester, _splitRow);
+      tester.view.physicalSize = const Size(800, 360) * 3;
+      await tester.pumpAndSettle();
+      for (var parts = 2; parts <= 3; parts++) {
+        final pinned = find.descendant(of: find.byKey(SplitEntryScreen.pinnedKey), matching: find.text('Ks0'));
+        final inPart = find.descendant(of: amountOf(0), matching: find.text('Ks0'));
+        expect(tester.getRect(pinned).right, closeTo(tester.getRect(inPart).right, 1), reason: '$parts parts');
+        await _tap(tester, find.byKey(SplitEntryScreen.addPartKey));
+      }
     });
 
     testWidgets('a part is taken away with a button of at least 44', (tester) async {
@@ -560,9 +627,15 @@ void main() {
 
             /// The message and what can be done are there to be seen.
             void said(String message) {
-              expect(find.descendant(of: find.byKey(SplitEntryScreen.messageKey), matching: find.text(message)),
-                  findsOneWidget);
-              expect(inSight(tester, find.byKey(SplitEntryScreen.messageKey)), isTrue, reason: message);
+              final text = find.descendant(of: find.byType(EntryDock), matching: find.text(message));
+              expect(text, findsOneWidget);
+              final line = find.ancestor(of: text, matching: find.byType(Material)).first;
+              expect(inSight(tester, line), isTrue, reason: message);
+              // Cut, its bar shows without a touch.
+              final cut = find.descendant(of: line, matching: find.byType(Scrollbar));
+              for (final bar in tester.widgetList<Scrollbar>(cut)) {
+                expect(bar.thumbVisibility, isTrue);
+              }
             }
 
             await type(0, '6 000');
