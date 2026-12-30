@@ -83,11 +83,14 @@ Widget _scan([Map<String, dynamic>? item]) => TickerMode(
 final List<String> _recorder = [];
 final Map<String, Completer<void>> _recorderWaits = {};
 
-/// Lets the system read a file, outside the test's own clock.
+/// Lets the system read a file, outside the test's own clock: at least 20
+/// turns, and on a busy computer more, until every waiting answer was asked for.
 Future<void> _load(WidgetTester tester) async {
-  for (var i = 0; i < 20; i++) {
+  bool asked() => _readings.values.every((answers) => answers.isEmpty);
+  for (var i = 0, after = 0; i < 20 || (after < 5 && i < 500); i++) {
+    if (asked()) after++;
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(i < 20 ? const Duration(milliseconds: 100) : Duration.zero);
   }
   await tester.pumpAndSettle();
 }
