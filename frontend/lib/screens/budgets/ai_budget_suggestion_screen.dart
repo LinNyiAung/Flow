@@ -7,6 +7,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
+import 'package:frontend/widgets/stays_alive.dart';
 import 'package:provider/provider.dart';
 import '../../models/budget.dart';
 import '../../providers/budget_provider.dart';
@@ -33,7 +34,7 @@ class AIBudgetSuggestionScreen extends StatefulWidget {
 
 class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
   AIBudgetSuggestion? _suggestion;
-  bool _isLoading = false;
+  bool _isLoading = true; // it asks as soon as it opens
   String? _error;
   int _analysisMonths = 3;
 
@@ -219,37 +220,19 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
   }
 
   Widget _buildLoadingState() {
-    final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 72,
-              height: 72,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: scheme.tertiaryContainer, shape: BoxShape.circle),
-              child: Icon(Icons.auto_awesome_rounded, color: scheme.tertiary, size: 34),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              '${localizations.analyzingYourPrefix} ${widget.currency.labelFor(Localizations.localeOf(context).languageCode)} ${localizations.spendingPatternsSuffix}',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: 160,
-              child: LinearProgressIndicator(
-                minHeight: 4,
-                backgroundColor: scheme.tertiaryContainer,
-                valueColor: AlwaysStoppedAnimation<Color>(scheme.tertiary),
-              ),
-            ),
-          ],
+        child: MascotWait(
+          pose: MascotPose.budgetpieHappy,
+          motion: MascotMotion.calculate,
+          title: localizations.mascotBudgetWorking,
+          subtitle: localizations.mascotBudgetLooking(
+            widget.currency.nameFor(Localizations.localeOf(context).languageCode),
+            _analysisMonths,
+          ),
+          size: 260,
         ),
       ),
     );
@@ -258,6 +241,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
   Widget _buildErrorState() {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final offline = isConnectionErrorMessage(_error);
     // Scrolls when a long message doesn't fit under him on a short screen.
     return Center(
       child: SingleChildScrollView(
@@ -265,12 +249,16 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Mascot(MascotPose.forError(_error), size: 120),
+            Mascot(
+              MascotPose.forError(_error),
+              motion: offline ? MascotMotion.shrug : MascotMotion.oops,
+              size: mascotSizeFor(context, 200),
+            ),
             const SizedBox(height: 16),
             Text(
-              localizations.failedToGenerateSuggestion,
+              offline ? localizations.mascotOffline : localizations.mascotBudgetFailed,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: scheme.error),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.4),
             ),
             const SizedBox(height: 8),
             Text(
@@ -318,6 +306,18 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
+        // Only for what he worked out himself: a suggestion from the rules isn't his idea.
+        if (_suggestion!.usedAi) ...[
+          StaysAlive(
+            child: MascotSays(
+              pose: MascotPose.ideaHappy,
+              motion: MascotMotion.idea,
+              text: localizations.mascotBudgetIdea,
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+
         // Confidence banner
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

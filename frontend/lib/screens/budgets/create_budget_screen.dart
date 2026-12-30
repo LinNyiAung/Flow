@@ -20,6 +20,7 @@ import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
@@ -471,7 +472,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.auto_awesome_rounded, color: scheme.tertiary, size: 22),
+                      const Mascot.face(),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
