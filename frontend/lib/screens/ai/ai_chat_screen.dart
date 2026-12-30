@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -35,14 +34,12 @@ class AiChatScreen extends StatefulWidget {
   _AiChatScreenState createState() => _AiChatScreenState();
 }
 
-class _AiChatScreenState extends State<AiChatScreen>
-    with TickerProviderStateMixin {
+class _AiChatScreenState extends State<AiChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   late final EnterToSend _enterToSend = EnterToSend(controller: _messageController, onSend: _sendFromInput);
   /// Also keeps the answer being written in sight.
   final OpensAtEndScrollController _scrollController = OpensAtEndScrollController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  late AnimationController _typingAnimationController;
 
   List<String> _quickSuggestions(AppLocalizations localizations) => [
     localizations.suggestionCurrentBalance,
@@ -63,11 +60,6 @@ class _AiChatScreenState extends State<AiChatScreen>
   @override
   void initState() {
     super.initState();
-
-    _typingAnimationController = AnimationController(
-      duration: Duration(milliseconds: 1500),
-      vsync: this,
-    )..repeat();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final chatProvider = Provider.of<ChatProvider>(context, listen: false);
@@ -118,7 +110,6 @@ class _AiChatScreenState extends State<AiChatScreen>
     _enterToSend.dispose();
     _messageController.dispose();
     _scrollController.dispose();
-    _typingAnimationController.dispose();
     super.dispose();
   }
 
@@ -266,13 +257,14 @@ class _AiChatScreenState extends State<AiChatScreen>
 
     if (chatProvider.isLoading) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(localizations.loadingChatHistory, style: Theme.of(context).textTheme.bodyMedium),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: MascotWait(
+            pose: MascotPose.aibuddyHappy,
+            motion: MascotMotion.search,
+            title: localizations.mascotFindingChat,
+            size: 260,
+          ),
         ),
       );
     }
@@ -505,7 +497,11 @@ class _AiChatScreenState extends State<AiChatScreen>
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
       child: Column(
         children: [
-          const Mascot(MascotPose.aibuddyHappy, size: 120),
+          Mascot(
+            MascotPose.aibuddyHappy,
+            motion: MascotMotion.mingalaba,
+            size: mascotSizeFor(context, 180),
+          ),
           const SizedBox(height: 10),
           Text(
             localizations.helloAi,
@@ -576,12 +572,27 @@ class _AiChatScreenState extends State<AiChatScreen>
     // The answer as it is drawn; while only its first sign ("•", "#") is there,
     // there is nothing to read yet.
     final text = isUser ? message.content : readableMarkdown(message.content, streaming: isStreamingMessage);
-    final showBusy = isStreamingMessage && text.trim().isEmpty;
+    if (isStreamingMessage && text.trim().isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: AfterAMoment(
+          key: const Key('chat-busy-dots'),
+          child: MascotSays(
+            pose: MascotPose.aibuddyHappy,
+            motion: MascotMotion.thinking,
+            loop: true,
+            size: 100,
+            text: AppLocalizations.of(context).mascotChecking,
+          ),
+        ),
+      );
+    }
 
     // Ko Toe Pwar's face sits beside each of his replies, level with the
     // bubble's bottom (its small-radius corner); the user's bubbles stand
-    // alone, flush right.
-    const faceSize = 26.0;
+    // alone, flush right. While he answers it nods and is larger: its place is
+    // as wide for every reply, so the bubble stays where it is when he is done.
+    const facePlace = 36.0;
     const faceGap = 8.0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -593,7 +604,15 @@ class _AiChatScreenState extends State<AiChatScreen>
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               if (!isUser) ...[
-                const Mascot.face(size: faceSize),
+                SizedBox(
+                  width: facePlace,
+                  child: Center(
+                    heightFactor: 1,
+                    child: isStreamingMessage
+                        ? const Mascot.talkingFace(size: facePlace)
+                        : const Mascot.face(size: 26),
+                  ),
+                ),
                 const SizedBox(width: faceGap),
               ],
               Flexible(
@@ -601,7 +620,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                   constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   decoration: BoxDecoration(
-                    color: isUser ? scheme.primary : scheme.surfaceContainerHighest,
+                    color: isUser ? scheme.primary : AppTheme.trackFor(context),
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(18),
                       topRight: const Radius.circular(18),
@@ -609,21 +628,19 @@ class _AiChatScreenState extends State<AiChatScreen>
                       bottomRight: Radius.circular(isUser ? 6 : 18),
                     ),
                   ),
-                  child: showBusy
-                      ? _busyDots()
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Flexible(
-                              child: _messageText(text, isUser: isUser),
-                            ),
-                            if (isStreamingMessage) ...[
-                              const SizedBox(width: 3),
-                              Container(width: 7, height: 15, color: AppTheme.accentFor(context)),
-                            ],
-                          ],
-                        ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: _messageText(text, isUser: isUser),
+                      ),
+                      if (isStreamingMessage) ...[
+                        const SizedBox(width: 3),
+                        Container(width: 7, height: 15, color: AppTheme.accentFor(context)),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -631,7 +648,7 @@ class _AiChatScreenState extends State<AiChatScreen>
           const SizedBox(height: 4),
           Padding(
             // Under the bubble, not under his face.
-            padding: EdgeInsetsDirectional.only(start: isUser ? 0 : faceSize + faceGap),
+            padding: EdgeInsetsDirectional.only(start: isUser ? 0 : facePlace + faceGap),
             child: Text(
               DateFormat('HH:mm').format(message.timestamp),
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
@@ -673,39 +690,6 @@ class _AiChatScreenState extends State<AiChatScreen>
         h3: style.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
         strong: const TextStyle(fontWeight: FontWeight.w800),
       ),
-    );
-  }
-
-  Widget _busyDots() {
-    return AnimatedBuilder(
-      animation: _typingAnimationController,
-      builder: (context, child) {
-        final colors = AppTheme.chartRampFor(context);
-        return Row(
-          key: const Key('chat-busy-dots'),
-          mainAxisSize: MainAxisSize.min,
-          children: List.generate(3, (index) {
-            final delay = index * 0.2;
-            final animationValue = (_typingAnimationController.value - delay).clamp(0.0, 1.0);
-            final scale = (sin(animationValue * 2 * pi) * 0.5 + 0.5) * 0.5 + 0.5;
-
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Transform.scale(
-                scale: scale,
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: colors[(index + 2) % colors.length],
-                  ),
-                ),
-              ),
-            );
-          }),
-        );
-      },
     );
   }
 
@@ -912,7 +896,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       constraints: const BoxConstraints(maxWidth: 320),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: filled ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        color: filled ? scheme.primaryContainer : AppTheme.trackFor(context),
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(18),
           topRight: const Radius.circular(18),

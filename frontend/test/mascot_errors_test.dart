@@ -156,6 +156,15 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
+/// The start-up error: he is moving, once, above the page's own words.
+void _expectStartUp(WidgetTester tester, MascotPose pose, MascotMotion motion, String title) {
+  final him = tester.widget<Mascot>(_pose(pose));
+  expect(him.motion, motion);
+  expect(him.loop, isFalse);
+  expect(tester.getSize(_pose(pose)).height, 160);
+  expect(tester.getBottomLeft(_pose(pose)).dy, lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dy));
+}
+
 /// [pose] is drawn 110-140 px tall, above [text].
 void _expectAbove(WidgetTester tester, MascotPose pose, String text) {
   expect(_pose(pose), findsOneWidget);
@@ -216,23 +225,40 @@ void main() {
 
     testWidgets('session restore, server unreachable: offline_sad', (tester) async {
       await _pump(tester, const AuthWrapper(), auth: _Unreachable());
-      _expectAbove(tester, MascotPose.offlineSad, en.sessionRestoreFailedTitle);
+      _expectStartUp(tester, MascotPose.offlineSad, MascotMotion.shrug, en.sessionRestoreFailedTitle);
+      expect(find.text(en.tryAgain), findsOneWidget);
       expect(find.byIcon(Icons.cloud_off_rounded), findsNothing);
       await tester.pumpWidget(const SizedBox()); // stops the auto-retry timer
     });
 
     testWidgets('session restore, server error (500): oops_sad', (tester) async {
       await _pump(tester, const AuthWrapper(), auth: _Unreachable('Failed to get user (500)'));
-      _expectAbove(tester, MascotPose.oopsSad, en.sessionRestoreFailedTitle);
+      _expectStartUp(tester, MascotPose.oopsSad, MascotMotion.oops, en.sessionRestoreFailedTitle);
       expect(_pose(MascotPose.offlineSad), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('session restore, timed out: offline_sad', (tester) async {
       await _pump(tester, const AuthWrapper(), auth: _Unreachable(en.errorRequestTimedOut));
-      _expectAbove(tester, MascotPose.offlineSad, en.sessionRestoreFailedTitle);
+      _expectStartUp(tester, MascotPose.offlineSad, MascotMotion.shrug, en.sessionRestoreFailedTitle);
       await tester.pumpWidget(const SizedBox());
     });
+
+    for (final lang in ['en', 'my']) {
+      testWidgets('session restore, $lang, 360 x 640, text 1.3: it fits and both buttons can be reached', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final l = AppLocalizations(Locale(lang));
+        await _pump(tester, const AuthWrapper(), lang: lang, width: 360, height: 640, auth: _Unreachable());
+        expect(tester.takeException(), isNull);
+        for (final button in [l.tryAgain, l.drawerLogout]) {
+          await tester.ensureVisible(find.text(button));
+          await tester.pump();
+          expect(tester.getRect(find.text(button)).bottom, lessThanOrEqualTo(640));
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
 
     testWidgets('Myanmar 360 px: "ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်" title is never cut to "…"', (tester) async {
       final my = AppLocalizations(const Locale('my'));

@@ -232,6 +232,7 @@ class _MyAppState extends State<MyApp> {
     // A tapped push opens its screen once the navigator is built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) FCMService().setOpenFromPushHandler(_openFromPush);
+      unawaited(loadOfflineMascot());
     });
   }
 
@@ -816,6 +817,7 @@ class _SessionRestoreRetryScreenState extends State<_SessionRestoreRetryScreen>
     final auth = Provider.of<AuthProvider>(context);
     final details = auth.sessionRestoreError;
     final retrying = auth.isAuthChecking;
+    final pose = MascotPose.forError(details);
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -826,7 +828,11 @@ class _SessionRestoreRetryScreenState extends State<_SessionRestoreRetryScreen>
               children: [
                 // A timeout / no connection gets offline_sad; a server error
                 // (5xx) that also lands here gets oops_sad.
-                Mascot(MascotPose.forError(details), size: 120),
+                Mascot(
+                  pose,
+                  motion: pose == MascotPose.offlineSad ? MascotMotion.shrug : MascotMotion.oops,
+                  size: mascotSizeFor(context, 160),
+                ),
                 const SizedBox(height: 16),
                 Text(
                   localizations.sessionRestoreFailedTitle,
