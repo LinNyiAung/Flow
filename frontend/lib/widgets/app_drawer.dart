@@ -338,7 +338,7 @@ class AppDrawer extends StatelessWidget {
             // place would leave the list no room, so everything scrolls.
             final short = constraints.maxHeight < MediaQuery.textScalerOf(context).scale(520);
             if (short) {
-              return ListView(
+              return _DrawerList(
                 children: [
                   header,
                   Padding(
@@ -355,7 +355,7 @@ class AppDrawer extends StatelessWidget {
               children: [
                 header,
                 Expanded(
-                  child: ListView(
+                  child: _DrawerList(
                     padding: responsive.padding(horizontal: 12, bottom: 8),
                     children: rows,
                   ),
@@ -449,6 +449,38 @@ class MenuButton extends StatelessWidget {
         tooltip: AppLocalizations.of(context).openMenu,
         icon: const Icon(Icons.menu_rounded),
         onPressed: () => Scaffold.of(context).openDrawer(),
+      );
+}
+
+/// A list with a scroll bar that stays while there is more to see: the list can
+/// end between two rows, and then nothing else tells that a group is hidden.
+class _DrawerList extends StatefulWidget {
+  const _DrawerList({required this.children, this.padding = EdgeInsets.zero});
+
+  final List<Widget> children;
+  final EdgeInsets padding;
+
+  @override
+  State<_DrawerList> createState() => _DrawerListState();
+}
+
+class _DrawerListState extends State<_DrawerList> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawScrollbar(
+        controller: _controller,
+        thumbVisibility: true,
+        thickness: 4,
+        radius: const Radius.circular(2),
+        thumbColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
+        child: ListView(controller: _controller, padding: widget.padding, children: widget.children),
       );
 }
 

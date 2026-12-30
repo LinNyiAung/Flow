@@ -84,6 +84,14 @@ void main() {
       expect(find.text(l.goals).hitTestable(), findsOneWidget);
     });
 
+    testWidgets('$language: a scroll bar stays while there is more to see', (tester) async {
+      await _open(tester, size: const Size(360, 640), language: language);
+      final bar = find.descendant(of: find.byType(Drawer), matching: find.byType(RawScrollbar));
+      final widget = tester.widget<RawScrollbar>(bar.first);
+      expect(widget.thumbVisibility, isTrue);
+      expect(widget.controller!.position.maxScrollExtent, greaterThan(0));
+    });
+
     for (final (name, size, text) in [
       ('a phone on its side', const Size(640, 360), 1.0),
       ('a small phone with very large text', const Size(360, 640), 2.0),
