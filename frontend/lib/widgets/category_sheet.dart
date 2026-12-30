@@ -108,13 +108,19 @@ class _CategoryListState extends State<_CategoryList> {
               constraints: BoxConstraints(maxHeight: room.maxHeight / 2),
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: TextField(
-                  controller: _search,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search_rounded, size: 22),
-                    hintText: AppLocalizations.of(context).searchCategories,
+                // The hint names the field only while it is empty.
+                child: MergeSemantics(
+                  child: Semantics(
+                    label: _search.text.isEmpty ? null : AppLocalizations.of(context).searchCategories,
+                    child: TextField(
+                      controller: _search,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded, size: 22),
+                        hintText: AppLocalizations.of(context).searchCategories,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -149,7 +155,7 @@ class _CategoryListState extends State<_CategoryList> {
       for (final group in categories) (group, _found(group, query)),
     ].where((g) => g.$2.isNotEmpty).toList();
     if (groups.isEmpty) {
-      return message(query.isEmpty ? l.noCategoriesLabel : l.searchNoMatch(_search.text.trim()));
+      return message(query.isEmpty ? l.noCategoriesLabel : l.categoryNoMatch(_search.text.trim()));
     }
     _showChosen();
     return SingleChildScrollView(

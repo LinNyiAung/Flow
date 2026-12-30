@@ -39,8 +39,8 @@ String amountDisplayText() {
 Future<void> addNote(String note) async {
   step('add note');
   await tap(find.byIcon(Icons.notes_rounded));
-  await enter(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
-  await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(L.save)));
+  await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), note);
+  await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
 }
 
 /// Taps the app-bar "Save" of the add screen.
@@ -368,9 +368,9 @@ void transactionFlows() {
       check(hasText(note), 'Edit screen does not show the saved note');
       step('clear note');
       await tap(find.byIcon(Icons.notes_rounded));
-      await enter(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '');
-      await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(L.save)));
-      check(!hasText(note), 'Note still shown after clearing it in the dialog');
+      await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), '');
+      await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
+      check(!hasText(note), 'Note still shown after clearing it in the panel');
       await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
       await waitFor(find.byType(TransactionsListScreen));
       await settle(2000);

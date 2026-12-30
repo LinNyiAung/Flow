@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
@@ -73,16 +75,18 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
   void initState() {
     super.initState();
     final initial = widget.initialRecurrence;
+    // The days a schedule doesn't have come from the date, so that another
+    // frequency has its day chosen, shown and sent.
+    _initializeDefaults();
     if (initial != null && initial.enabled && initial.config != null) {
       final config = initial.config!;
       _selectedFrequency = config.frequency;
-      _selectedDayOfWeek = config.dayOfWeek;
-      _selectedDayOfMonth = config.dayOfMonth;
-      _selectedMonth = config.month;
-      _selectedDayOfYear = config.dayOfYear;
+      _selectedDayOfWeek = config.dayOfWeek ?? _selectedDayOfWeek;
+      _selectedDayOfMonth = config.dayOfMonth ?? _selectedDayOfMonth;
+      _selectedMonth = config.month ?? _selectedMonth;
+      _selectedDayOfYear = config.dayOfYear ?? _selectedDayOfYear;
       _endDate = config.endDate;
     } else {
-      _initializeDefaults();
       if (!widget.canBeOff) {
         _selectedFrequency = RecurrenceFrequency.monthly;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -148,7 +152,11 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
       });
     } catch (e) {
       if (!mounted || asked != _previewAsked) return;
-      setState(() => _isLoadingPreview = false);
+      // The dates that are there belong to the choice before.
+      setState(() {
+        _previewDates = [];
+        _isLoadingPreview = false;
+      });
       print('Error loading preview: $e');
     }
   }
@@ -234,6 +242,8 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
       _caption(l.repeatOn),
       _ChipGrid(
         columns: 7,
+        // Four and three, rather than one day left alone.
+        narrower: 4,
         labels: short,
         semanticLabels: [for (final key in full) l.translate(key)],
         chosen: _selectedDayOfWeek,
@@ -265,8 +275,6 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
       _caption(l.dayOfMonth),
       _ChipGrid(
         columns: 7,
-        // A month of days reads as one: seven in a row, however large the text.
-        keepColumns: true,
         labels: [for (var d = 1; d <= 31; d++) '$d'],
         chosen: chosen == null ? null : chosen - 1,
         onChosen: (i) => _choose(() => yearly ? _selectedDayOfYear = i + 1 : _selectedDayOfMonth = i + 1),
@@ -330,6 +338,10 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
     );
   }
 
+  /// [dates] in a line that breaks between them, never inside one.
+  String _dateLine(List<DateTime> dates) =>
+      dates.map((date) => AppDates.compactDay(context, date).replaceAll(' ', '\u00a0')).join(', ');
+
   Widget _preview(AppLocalizations l) {
     final scheme = Theme.of(context).colorScheme;
     final style = TextStyle(fontSize: 13, height: 1.5, color: scheme.onSecondaryContainer);
@@ -342,29 +354,39 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
           Text(l.next5Occurrences, style: style.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           if (_isLoadingPreview)
-            Center(
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer),
-              ),
+            // As high as the dates, so that nothing under the finger moves.
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: Text(
+                    _dateLine(_previewDates.isEmpty ? List.filled(5, widget.transactionDate) : _previewDates),
+                    style: style,
+                  ),
+                ),
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer),
+                ),
+              ],
             )
           else if (_previewDates.isEmpty)
             Text(l.noUpcomingOccurrences, style: style)
           else
-            Text(
-              _previewDates.map((date) => AppDates.compactDay(context, date)).join(', '),
-              key: const ValueKey('repeat-next-dates'),
-              style: style,
-            ),
+            Text(_dateLine(_previewDates), key: const ValueKey('repeat-next-dates'), style: style),
         ],
       ),
     );
   }
 }
 
-/// Chips in rows of [columns] of the same width; fewer in a row where the
-/// widest label has no room, unless [keepColumns].
+/// Chips in rows of [columns] of the same width; fewer in a row where one would
+/// be under 44 wide or the widest label has no room: then [narrower] first.
 class _ChipGrid extends StatelessWidget {
   const _ChipGrid({
     required this.columns,
@@ -372,7 +394,7 @@ class _ChipGrid extends StatelessWidget {
     this.semanticLabels,
     required this.chosen,
     required this.onChosen,
-    this.keepColumns = false,
+    this.narrower,
   });
 
   final int columns;
@@ -380,7 +402,7 @@ class _ChipGrid extends StatelessWidget {
   final List<String>? semanticLabels;
   final int? chosen;
   final ValueChanged<int> onChosen;
-  final bool keepColumns;
+  final int? narrower;
 
   static const _fontSize = 13.0;
   static const _padding = 2.0;
@@ -405,15 +427,16 @@ class _ChipGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gap = columns == 7 ? 4.0 : 6.0;
+    // Seven chips of 44 just fit a phone of 360 with this.
+    final gap = columns == 7 ? 3.0 : 6.0;
     return LayoutBuilder(
       builder: (context, room) {
+        final least = math.max(44.0, _widest(context));
+        bool fits(int n) => (room.maxWidth - gap * (n - 1)) / n >= least;
         var n = columns;
-        if (!keepColumns) {
-          final widest = _widest(context);
-          while (n > 2 && (room.maxWidth - gap * (n - 1)) / n < widest) {
-            n--;
-          }
+        if (!fits(n)) n = narrower ?? n - 1;
+        while (n > 2 && !fits(n)) {
+          n--;
         }
         // Rounded down, so that the last one never wraps early.
         final width = ((room.maxWidth - gap * (n - 1)) / n * 100).floorToDouble() / 100;

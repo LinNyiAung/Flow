@@ -37,8 +37,10 @@ Future<DateTime?> showDateSheet(BuildContext context, {required DateTime date}) 
             onTap: () async {
               final bounds = DatePickerBounds.clamped(
                 initialDate: date,
-                firstDate: DateTime(2000),
-                lastDate: DateTime.now().add(const Duration(days: 365)),
+                // A day that is outside the usual bounds stays pickable, not
+                // moved into them.
+                firstDate: date.isBefore(DateTime(2000)) ? date : DateTime(2000),
+                lastDate: laterDate(DateTime.now().add(const Duration(days: 365)), date),
               );
               final picked = await showDatePicker(
                 context: sheetContext,

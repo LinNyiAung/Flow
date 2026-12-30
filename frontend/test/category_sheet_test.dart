@@ -137,7 +137,21 @@ void main() {
     expect(_chips(tester), hasLength(4));
     await _search(tester, ' gold ');
     expect(find.byType(SheetChip), findsNothing);
-    expect(find.text(_en.searchNoMatch('gold')), findsOneWidget);
+    expect(find.text(_en.categoryNoMatch('gold')), findsOneWidget);
+  });
+
+  testWidgets('the search field keeps its name once something is typed', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _open(tester);
+    String name() {
+      final node = tester.getSemantics(find.byType(EditableText)).getSemanticsData();
+      return '${node.label} ${node.hint}';
+    }
+
+    expect(name(), contains(_en.searchCategories));
+    await _search(tester, 'wat');
+    expect(name(), contains(_en.searchCategories));
+    semantics.dispose();
   });
 
   testWidgets('English names count in Myanmar', (tester) async {
