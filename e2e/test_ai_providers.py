@@ -23,8 +23,12 @@ os.chdir(stubenv.BACKEND)
 import anthropic  # noqa: E402
 import openai  # noqa: E402
 from google import genai  # noqa: E402
+from sqlalchemy import text as sql_text  # noqa: E402
 
 results = []
+# Usage rows in the order they were saved. Two saved within a millisecond have the same created_at on Windows, whose
+# clock moves in steps; each is saved in a transaction of its own, so the transaction number decides between them.
+USAGE_ORDER = (sql_text("ai_usage.created_at"), sql_text("CAST(CAST(ai_usage.xmin AS text) AS bigint)"))
 
 
 def check(ok, name, detail=""):
@@ -1851,7 +1855,7 @@ async def _runner_checks(uid):
     claude_main = FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel")
 
     async def usage_rows():
-        return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
+        return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(*USAGE_ORDER))
 
     async def go(setting=claude_main, feature="chat", prompt=None, parse=None, background=False, **fakes):
         """Save the panel setting, configure the fakes, run once. Returns (result or exception, providers called)."""
@@ -2674,12 +2678,12 @@ async def cost_tracking_checks():
         check(abs(spent - want) < 1e-9, "track_ai_usage: the cost cap's user_cost_since sees the new cost", (spent, want))
         await track_ai_usage(uid, AIFeatureType.TRANSACTION_AUDIO_TRANSCRIPTION, AIProviderType.OPENAI, "whisper-1",
                              3, 3, 6, audio_seconds=90.0)
-        rows = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
+        rows = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(*USAGE_ORDER))
         check(float(rows[-1]["estimated_cost_usd"]) == 0.009 and rows[-1]["audio_seconds"] == 90.0,
               "track_ai_usage: whisper-1 90 s is stored as $0.009 with its audio_seconds", rows[-1])
         await track_ai_usage(uid, AIFeatureType.TRANSACTION_AUDIO_TRANSCRIPTION, AIProviderType.GEMINI,
                              "gemini-2.5-flash", 1000, 10, 1010, audio_input=True)
-        rows = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
+        rows = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(*USAGE_ORDER))
         check(rows[-1]["audio_input_tokens"] == 1000
               and float(rows[-1]["estimated_cost_usd"]) == round((1000 * 1.00 + 10 * 2.50) / 1e6, 6),
               "track_ai_usage: audio_input=True stores every input token as audio, priced at 1.00", rows[-1])
@@ -3290,7 +3294,7 @@ async def chat_checks():
                 .where(chat_sessions.c.user_id == uid))
 
         async def usage():
-            return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
+            return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(*USAGE_ORDER))
 
         claude = {"provider": "claude", "model": "claude-sonnet-5-6"}
         put = lambda body: c.put("/api/admin/ai/settings/chat", headers=AD, json=body)  # noqa: E731
@@ -3793,7 +3797,7 @@ async def _insight_inprocess_checks(uid):
         async def translation_usage():
             return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid,
                                                           ai_usage.c.feature_type == "translation")
-                                   .order_by(ai_usage.c.created_at))
+                                   .order_by(*USAGE_ORDER))
 
         async def new_usage(seen):
             return [r for r in await translation_usage() if r["id"] not in seen]
@@ -3940,7 +3944,7 @@ async def budget_checks():
 
     async def usage(uid, feature):
         return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid, ai_usage.c.feature_type == feature)
-                               .order_by(ai_usage.c.created_at))
+                               .order_by(*USAGE_ORDER))
 
     suggest_body = {"period": "monthly", "start_date": datetime.now(UTC).isoformat(), "currency": "usd", "analysis_months": 3}
 
@@ -4094,7 +4098,7 @@ async def _budget_inprocess_checks(uid):
 
     async def usage(feature):
         return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid, ai_usage.c.feature_type == feature)
-                               .order_by(ai_usage.c.created_at))
+                               .order_by(*USAGE_ORDER))
 
     try:
         settings.set_panel_cache({})
@@ -4280,7 +4284,7 @@ async def transaction_checks():
 
     async def usage(uid, feature):
         return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid, ai_usage.c.feature_type == feature)
-                               .order_by(ai_usage.c.created_at))
+                               .order_by(*USAGE_ORDER))
 
     def image_post(H):
         return c.post("/api/transactions/extract-from-image", headers=H, files={"image": ("r.png", PNG, "image/png")})
