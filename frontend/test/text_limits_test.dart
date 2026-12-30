@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/note_dialog.dart';
 
+import 'support/panel_support.dart';
+
 final _en = AppLocalizations(const Locale('en'));
 
-/// A page with one button that opens the note dialog; answers what it gave.
+/// A page with one button that opens the note panel; answers what it gave.
 Future<List<String?>> _openNote(WidgetTester tester, String note) async {
   final answers = <String?>[];
   await tester.pumpWidget(MaterialApp(
@@ -68,14 +70,28 @@ void main() {
     expect(answers.single, '${'b' * 799}c');
   });
 
-  testWidgets('blanks round the note go; Cancel answers nothing', (tester) async {
+  testWidgets('blanks round the note go; closing without Save answers nothing', (tester) async {
     var answers = await _openNote(tester, '  tea ');
     await tester.tap(find.text(_en.save));
     await tester.pumpAndSettle();
     expect(answers.single, 'tea');
     answers = await _openNote(tester, 'tea');
-    await tester.tap(find.text(_en.dialogCancel));
+    await tester.enterText(find.byType(TextField), 'coffee');
+    await tester.tap(find.byTooltip(_en.close));
     await tester.pumpAndSettle();
     expect(answers.single, isNull);
+  });
+
+  testWidgets('the panel is titled Note, with the field and Save above the keyboard', (tester) async {
+    smallPhone(tester, keyboard: 280);
+    await _openNote(tester, '');
+    expect(find.text(_en.noteLabel), findsOneWidget);
+    expect(find.text(_en.addNoteHint), findsOneWidget);
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+    expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(568 - 280));
+    await tester.ensureVisible(find.text(_en.save));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(FilledButton)).bottom, lessThanOrEqualTo(568 - 280));
+    expect(tester.takeException(), isNull);
   });
 }

@@ -16,6 +16,8 @@ import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 
 import '../support/accounts.dart';
@@ -119,19 +121,20 @@ Future<void> mainScreenTour(AppLocalizations l) async {
     for (final k in '123456789012'.split('')) {
       await tapKey('keypad-$k', settleMs: 60);
     }
-    await tap(find.byIcon(Icons.category_rounded).first);
+    await tap(find.byKey(EntryFormPage.moreKey));
     await settle(1000);
-    final tiles = find.byType(ListTile);
-    if (tiles.evaluate().isNotEmpty) {
-      await tap(tiles.first);
+    if (l.locale.languageCode == 'my') reportEnglish('category sheet');
+    final chips = find.byType(SheetChip);
+    if (chips.evaluate().isNotEmpty) {
+      await tap(chips.first);
       await settle(600);
+    } else {
+      await _closeSheet();
     }
-    await _closeSheet();
-    final sw = find.descendant(of: find.byType(AddTransactionScreen), matching: find.byType(Switch));
-    await tap(sw.last);
+    await tap(find.widgetWithText(EntryCell, l.repeatLabel));
     await waitFor(find.byType(RecurrenceSettings));
     await settle(2000);
-    for (final f in [l.weekly, l.annually, l.monthly]) {
+    for (final f in [l.weekly, l.yearly, l.monthly]) {
       final ff = find.descendant(of: find.byType(RecurrenceSettings), matching: find.text(f));
       if (ff.evaluate().isNotEmpty) {
         await tap(ff.first);
@@ -139,13 +142,11 @@ Future<void> mainScreenTour(AppLocalizations l) async {
       }
     }
     if (l.locale.languageCode == 'my') reportEnglish('repeat sheet');
-    final done = find.descendant(of: find.byType(BottomSheet), matching: find.text(l.doneLabel));
-    await scrollTo(done, scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
-    await tap(done);
+    await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(l.doneLabel)));
     if (l.locale.languageCode == 'my') reportEnglish('add transaction with repeat');
     await tap(find.byIcon(Icons.notes_rounded));
     await settle(600);
-    await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.dialogCancel)));
+    await _closeSheet();
     await tap(find.byIcon(Icons.close_rounded).first);
     await settle(800);
   });

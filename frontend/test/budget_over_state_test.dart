@@ -258,7 +258,6 @@ void main() {
 
   test('the other counts on the budget screens', () {
     final en = AppLocalizations(const Locale('en'));
-    expect([en.subCategoriesCount(1), en.subCategoriesCount(4)], ['1 sub-category', '4 sub-categories']);
     expect([en.monthsCount(1), en.monthsCount(3)], ['1 month', '3 months']);
   });
 

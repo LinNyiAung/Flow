@@ -20,6 +20,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -180,9 +181,14 @@ String _fieldName(WidgetTester tester) {
   return texts.last;
 }
 
-Future<void> _mmk(WidgetTester tester) => _tap(tester, find.text('Ks MMK'));
+Future<void> _pick(WidgetTester tester, Currency currency) async {
+  await _tap(tester, find.byKey(EntryFormPage.currencyKey));
+  await _tap(tester, find.byKey(AddTransactionScreen.currencyKey(currency)));
+}
 
-/// Picks the quick-pick category, types 12 and taps Save.
+Future<void> _mmk(WidgetTester tester) => _pick(tester, Currency.mmk);
+
+/// Picks the category's tile, types 12 and taps Save.
 Future<void> _fillAndSave(WidgetTester tester) async {
   await _tap(tester, find.text('Restaurants'));
   for (final key in ['1', '2']) {
@@ -190,7 +196,7 @@ Future<void> _fillAndSave(WidgetTester tester) async {
     await tester.tap(find.byKey(ValueKey('keypad-$key')));
     await tester.pump();
   }
-  await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text(_en.save)));
+  await tester.tap(find.byKey(EntryFormPage.saveKey));
   await tester.pumpAndSettle();
 }
 
@@ -257,7 +263,7 @@ void main() {
       await _tap(tester, find.byKey(AccountPickerField.choiceKey('a')));
       expect(_fieldName(tester), 'Cash');
 
-      await _tap(tester, find.text('\$ USD'));
+      await _pick(tester, Currency.usd);
       expect(_fieldName(tester), 'Dollar jar');
       await _mmk(tester);
       expect(_fieldName(tester), 'KBZPay', reason: 'the default again, not the earlier pick');
@@ -285,7 +291,7 @@ void main() {
 
     testWidgets('no account in the currency: Save opens Add an account first, and nothing is posted', (tester) async {
       await _pump(tester, _add());
-      await _tap(tester, find.text('${Currency.thb.symbol} THB'));
+      await _pick(tester, Currency.thb);
       expect(find.text(_en.accountAdd), findsOneWidget, reason: 'the field says so');
       await _fillAndSave(tester);
       expect(find.text(_en.accountName), findsOneWidget, reason: 'the Add an account sheet');

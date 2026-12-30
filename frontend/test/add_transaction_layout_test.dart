@@ -1,60 +1,108 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:frontend/providers/auth_provider.dart';
-import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/localization_service.dart';
-import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:frontend/widgets/entry_form.dart';
+
+import 'support/entry_rows_support.dart';
+
+/// The new entry screen on every size of phone: the amount, the keypad and
+/// Save are seen together, and nothing overflows (an overflow fails a test by
+/// itself).
+
+final _amount = find.byKey(const ValueKey('amount-display'));
+Finder _key(String label) => find.byKey(ValueKey('keypad-$label'));
+
+void _expectSeenTogether(String where) {
+  for (final what in [_amount, _key('1'), _key('⌫'), saveButton]) {
+    expect(what.hitTestable(), findsOneWidget, reason: '$where: $what');
+  }
+}
 
 void main() {
-  // 720x1280 @ 2.0 dpr = 360x640 logical, with status + nav bar insets.
-  testWidgets('small phone: amount, type toggle and first keypad row visible',
-      (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    tester.view.physicalSize = const Size(720, 1280);
-    tester.view.devicePixelRatio = 2.0;
-    tester.view.padding = const FakeViewPadding(top: 48, bottom: 96);
-    addTearDown(tester.view.reset);
+  setUp(startServer);
+  setUpAll(loadMyanmarFont);
 
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider(create: (_) => AuthProvider()),
-          ChangeNotifierProvider(create: (_) => TransactionProvider()),
-        ],
-        child: MaterialApp(
-          localizationsDelegates: const [AppLocalizations.delegate],
-          supportedLocales: const [Locale('en'), Locale('my')],
-          home: AddTransactionScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+  const phones = [Size(320, 568), Size(360, 640), Size(360, 740), Size(390, 844)];
+  const wideAndLow = Size(740, 360);
 
-    const screenHeight = 640.0;
-    const bottomInset = 48.0;
-    final l = AppLocalizations(const Locale('en'));
+  for (final size in [...phones, wideAndLow]) {
+    for (final language in ['en', 'my']) {
+      for (final text in [1.0, 1.3, 2.0]) {
+        final where = '${size.width.toInt()} x ${size.height.toInt()}, $language, text x$text';
+        // Elsewhere everything scrolls.
+        final together = size != wideAndLow && text < 2;
 
-    double top(Finder f) => tester.getTopLeft(f).dy;
-    double bottom(Finder f) => tester.getBottomLeft(f).dy;
+        testWidgets('$where: empty, missing, filled', (tester) async {
+          final l = AppLocalizations(Locale(language));
+          await openScreen(tester, const AddTransactionScreen(), size: size, locale: Locale(language), text: text);
+          if (together) _expectSeenTogether(where);
 
-    final toggle = find.text(l.outflow);
-    final amount = find.text('0');
-    final key1 = find.text('1');
-    final key0 = find.text('0').last;
+          await tapSave(tester);
+          expect(find.text(l.validationAmountRequired).hitTestable(), findsOneWidget);
 
-    // Header (type toggle + amount) stays below the app bar.
-    expect(top(toggle), greaterThanOrEqualTo(24 + 56 - 1));
-    expect(top(amount.first), greaterThanOrEqualTo(24 + 56));
-    // First keypad row revealed above the nav bar.
-    expect(bottom(key1), lessThanOrEqualTo(screenHeight - bottomInset));
+          await press(tester, '123456789012');
+          await chooseCategory(tester, language == 'my' ? 'နေ့လယ်စာ' : 'Lunch');
+          expect(find.text(l.validationAmountRequired), findsNothing);
+          expect(find.text(l.chooseCategoryFallback), findsNothing);
+          expect(find.text('123,456,789,012'), findsOneWidget);
+          if (together) _expectSeenTogether(where);
+          for (final label in [l.accountPaidFrom, l.dateLabel, l.noteLabel, l.repeatLabel]) {
+            await tester.ensureVisible(find.widgetWithText(EntryCell, label));
+          }
+        });
 
-    // Tapping the amount reveals the whole keypad; the amount stays visible.
-    await tester.tap(amount.first);
-    await tester.pumpAndSettle();
-    expect(bottom(key0), lessThanOrEqualTo(screenHeight - bottomInset));
-    expect(top(amount.first), greaterThanOrEqualTo(24 + 56));
-    expect(top(toggle), greaterThanOrEqualTo(24 + 56 - 1));
+        testWidgets('$where: family, several, and a save that failed', (tester) async {
+          final l = AppLocalizations(Locale(language));
+          final sub = language == 'my' ? 'နေ့လယ်စာ' : 'Lunch';
+          await openScreen(
+            tester,
+            const AddTransactionScreen(),
+            size: size,
+            locale: Locale(language),
+            text: text,
+            family: FakeFamily(),
+            mode: BookMode.family,
+          );
+          await tester.ensureVisible(find.byKey(AddTransactionScreen.bookChipKey));
+          await tester.pumpAndSettle();
+          if (together) _expectSeenTogether(where);
+          await press(tester, '4500');
+          await chooseCategory(tester, sub);
+          await addToList(tester);
+          await press(tester, '3000');
+          await chooseCategory(tester, sub);
+          if (together) _expectSeenTogether(where);
+          saveAnswers.add(lost);
+          await tapSave(tester);
+          expect(find.text(l.tryAgain).hitTestable(), findsOneWidget);
+          // The font of the tests is twice as wide as the real one, and so is
+          // the message: on the small phones it takes the room of the keypad.
+          if (together && (size.height > 800 || size.width > 320 && text == 1)) _expectSeenTogether(where);
+        });
+      }
+    }
+  }
+
+  testWidgets('nothing scrolls on usual phones, and the details are in sight', (tester) async {
+    for (final size in const [Size(360, 640), Size(360, 740), Size(390, 844)]) {
+      await openScreen(tester, const AddTransactionScreen(), size: size);
+      final page = find.byType(EntryFormPage);
+      expect(find.descendant(of: page, matching: find.byType(Scrollable)), findsNothing, reason: '$size');
+      expect(find.text(en.repeatLabel).hitTestable(), findsOneWidget, reason: '$size');
+    }
+  });
+
+  testWidgets('a wide window that is high enough shows all of it', (tester) async {
+    await openScreen(tester, const AddTransactionScreen(), size: const Size(1280, 800));
+    _expectSeenTogether('1280 x 800');
+    expect(find.text(en.repeatLabel).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a message in a wide, low window comes into sight', (tester) async {
+    await openScreen(tester, const AddTransactionScreen(), size: wideAndLow);
+    await tapSave(tester);
+    expect(find.text(en.validationAmountRequired).hitTestable(), findsOneWidget);
   });
 }

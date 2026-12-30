@@ -39,6 +39,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -351,7 +352,10 @@ Future<void> _newEntry(WidgetTester tester) async {
       ],
     ),
   );
-  await tester.tap(find.text('Ks MMK'));
+  await tester.tap(find.byKey(EntryFormPage.currencyKey));
+  await _settle(tester);
+  await tester.tap(find.byKey(AddTransactionScreen.currencyKey(Currency.mmk)));
+  await _settle(tester);
   await tester.tap(find.text('Restaurants'));
   await _tapKey(tester, '1');
   await _tapKey(tester, '2');
@@ -385,7 +389,7 @@ final Map<String, _Case> _cases = {
   'New entry': _Case(
     '/api/transactions',
     open: _newEntry,
-    save: () => _inBar(_en.save),
+    save: () => find.byKey(EntryFormPage.saveKey),
     change: (tester) => _tapKey(tester, '5'),
     reads: ['/api/transactions', '/api/dashboard/balance', '/api/accounts'],
   ),
@@ -701,7 +705,7 @@ void main() {
     _accounts = [];
     await _newEntry(tester);
     _fates.addAll([_Fate.answered, _Fate.lost]);
-    await tester.tap(_inBar(_en.save));
+    await tester.tap(find.byKey(EntryFormPage.saveKey));
     await _settle(tester);
     await tester.enterText(find.widgetWithText(TextField, _en.accountName), 'New');
     _accounts = [_acct('n', 'New')];

@@ -160,16 +160,10 @@ class AppLocalizations {
       'validationAmountPositive': 'Amount must be greater than 0',
       'validationMainCategoryRequired': 'Please select a main category',
       'validationSubCategoryRequired': 'Please select a sub category',
-      'repeatFrequency': 'Repeat Frequency',
       'dayOfMonth': 'Day of Month',
       'daily': 'Daily',
       'weekly': 'Weekly',
       'monthly': 'Monthly',
-      'annually': 'Annually',
-      'dailyDes':'Repeats every day',
-      'weeklyDes': 'Repeats on a selected day of the week',
-      'monthlyDes': 'Repeats on a selected date of the month',
-      'annuallyDes': 'Repeats on a selected date of the year',
       'endDate': 'End Date (Optional)',
       'next5Occurrences': 'Next 5 Occurrences',
       'enterAmountBeforeConverting': 'Please enter amount first before converting',
@@ -765,7 +759,6 @@ class AppLocalizations {
       'askAi': 'Ask Ko Toe Pwar',
       'noUpcomingOccurrences': 'No upcoming occurrences',
       'repeatOn': 'Repeat On',
-      'dayLabel': 'Day',
       'weekdayMon': 'Mon',
       'weekdayTue': 'Tue',
       'weekdayWed': 'Wed',
@@ -788,8 +781,6 @@ class AppLocalizations {
 
       // Localization sweep — transactions batch
       'pickCategoryTitle': 'Pick a category',
-      'thenChooseSubCategoryHint': 'Then choose a sub-category inside it',
-      'chooseSubCategoryTitle': 'Choose a sub-category',
       'noCategoriesLabel': 'No categories',
       'chooseCategoryFallback': 'Choose a category',
       'categoryAndSubCategoryFallback': 'Category and sub-category',
@@ -1649,8 +1640,6 @@ class AppLocalizations {
       // Counts, and what could not be read
       'oneCategory': '1 category',
       'categoriesCount': '{n} categories',
-      'oneSubCategory': '1 sub-category',
-      'subCategoriesCount': '{n} sub-categories',
       'oneMonth': '1 month',
       'monthsCount': '{n} months',
       'repeatStaysAsItIs': 'Only this entry is deleted. Its repeat stays as it is in Repeats.',
@@ -1725,16 +1714,10 @@ class AppLocalizations {
       'validationAmountPositive': 'ပမာဏသည် 0 ထက်ကြီးရမည်',
       'validationMainCategoryRequired': 'အဓိက အမျိုးအစားကို ရွေးချယ်ပါ',
       'validationSubCategoryRequired': 'အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
-      'repeatFrequency': 'ထပ်တလဲလဲ ပြုလုပ်မည့် အကြိမ်ရေ',
       'dayOfMonth': 'လစဉ် ရက်စွဲ',
       'daily': 'နေ့စဉ်',
       'weekly': 'အပတ်စဉ်',
       'monthly': 'လစဉ်',
-      'annually': 'နှစ်စဉ်',
-      'dailyDes':'နေ့တိုင်း ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'weeklyDes': 'ရွေးချယ်ထားသော ရက်သတ္တပတ်၏ နေ့တွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'monthlyDes': 'ရွေးချယ်ထားသော လ၏ ရက်စွဲတွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'annuallyDes': 'ရွေးချယ်ထားသော နှစ်၏ ရက်စွဲတွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
       'endDate': 'ပြီးဆုံးမည့်ရက် (မဖြစ်မနေမဟုတ်)',
       'next5Occurrences': 'နောက်ထပ် ၅ ကြိမ် ဖြစ်ပေါ်မည့်ရက်များ',
       'enterAmountBeforeConverting': 'မပြောင်းလဲမီ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
@@ -2316,7 +2299,6 @@ class AppLocalizations {
       'askAi': 'ကိုတိုးပွားကို မေးပါ',
       'noUpcomingOccurrences': 'လာမည့် အကြိမ်များ မရှိပါ',
       'repeatOn': 'ထပ်တလဲလဲ ပြုလုပ်မည့်နေ့',
-      'dayLabel': 'ရက်',
       'weekdayMon': 'တနင်္လာ',
       'weekdayTue': 'အင်္ဂါ',
       'weekdayWed': 'ဗုဒ္ဓဟူး',
@@ -2339,8 +2321,6 @@ class AppLocalizations {
 
       // Localization sweep — transactions batch
       'pickCategoryTitle': 'အမျိုးအစား ရွေးချယ်ပါ',
-      'thenChooseSubCategoryHint': 'ထို့နောက် ၎င်း၏ အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
-      'chooseSubCategoryTitle': 'အမျိုးအစားခွဲ ရွေးချယ်ပါ',
       'noCategoriesLabel': 'အမျိုးအစားများ မရှိပါ',
       'chooseCategoryFallback': 'အမျိုးအစားတစ်ခု ရွေးပါ',
       'categoryAndSubCategoryFallback': 'အမျိုးအစားနှင့် အမျိုးအစားခွဲ',
@@ -3202,8 +3182,6 @@ class AppLocalizations {
       // Counts, and what could not be read
       'oneCategory': 'အမျိုးအစား 1 ခု', // needs native review
       'categoriesCount': 'အမျိုးအစား {n} ခု', // needs native review
-      'oneSubCategory': 'အမျိုးအစားခွဲ 1 ခု', // needs native review
-      'subCategoriesCount': 'အမျိုးအစားခွဲ {n} ခု', // needs native review
       'oneMonth': '1 လ', // needs native review
       'monthsCount': '{n} လ', // needs native review
       'repeatStaysAsItIs': 'ဤစာရင်းကိုသာ ဖျက်မည်။ ၎င်း၏ ထပ်တလဲလဲသည် ထပ်တလဲလဲများ တွင် ရှိမြဲရှိမည်။', // needs native review
@@ -3285,16 +3263,10 @@ class AppLocalizations {
   String get validationAmountPositive => translate('validationAmountPositive');
   String get validationMainCategoryRequired => translate('validationMainCategoryRequired');
   String get validationSubCategoryRequired => translate('validationSubCategoryRequired');
-  String get repeatFrequency => translate('repeatFrequency');
   String get dayOfMonth => translate('dayOfMonth');
   String get daily => translate('daily');
   String get weekly => translate('weekly');
   String get monthly => translate('monthly');
-  String get annually => translate('annually');
-  String get dailyDes => translate('dailyDes');
-  String get weeklyDes => translate('weeklyDes');
-  String get monthlyDes => translate('monthlyDes');
-  String get annuallyDes => translate('annuallyDes');
   String get endDate => translate('endDate');
   String get next5Occurrences => translate('next5Occurrences');
   String get enterAmountBeforeConverting => translate('enterAmountBeforeConverting');
@@ -3999,7 +3971,6 @@ class AppLocalizations {
   String get askAi => translate('askAi');
   String get noUpcomingOccurrences => translate('noUpcomingOccurrences');
   String get repeatOn => translate('repeatOn');
-  String get dayLabel => translate('dayLabel');
   String get weekdayMon => translate('weekdayMon');
   String get weekdayTue => translate('weekdayTue');
   String get weekdayWed => translate('weekdayWed');
@@ -4022,8 +3993,6 @@ class AppLocalizations {
 
   // Localization sweep — transactions batch
   String get pickCategoryTitle => translate('pickCategoryTitle');
-  String get thenChooseSubCategoryHint => translate('thenChooseSubCategoryHint');
-  String get chooseSubCategoryTitle => translate('chooseSubCategoryTitle');
   String get noCategoriesLabel => translate('noCategoriesLabel');
   String get chooseCategoryFallback => translate('chooseCategoryFallback');
   String get categoryAndSubCategoryFallback => translate('categoryAndSubCategoryFallback');
@@ -4939,8 +4908,6 @@ class AppLocalizations {
   // Counts, and what could not be read
   String categoriesCount(int n) =>
       n == 1 ? translate('oneCategory') : translate('categoriesCount').replaceAll('{n}', '$n');
-  String subCategoriesCount(int n) =>
-      n == 1 ? translate('oneSubCategory') : translate('subCategoriesCount').replaceAll('{n}', '$n');
   String monthsCount(int n) => n == 1 ? translate('oneMonth') : translate('monthsCount').replaceAll('{n}', '$n');
   String get repeatStaysAsItIs => translate('repeatStaysAsItIs');
   String get goalsLoadFailed => translate('goalsLoadFailed');

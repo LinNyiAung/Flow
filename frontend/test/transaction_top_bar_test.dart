@@ -15,6 +15,7 @@ import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -400,7 +401,7 @@ void main() {
   });
 
   group('New entry', () {
-    testWidgets('a rejected save says so in a snackbar, not only in the box at the bottom', (tester) async {
+    testWidgets('a rejected save says so above the keypad, and offers to try again', (tester) async {
       Object? result = 'not popped';
       await _pump(
         tester,
@@ -422,17 +423,20 @@ void main() {
         await tester.tap(find.byKey(ValueKey('keypad-$key')));
         await tester.pump();
       }
-      await tester.tap(_inBar(find.text(en.save)));
+      final save = find.byKey(EntryFormPage.saveKey);
+      await tester.tap(save);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      final snack = find.descendant(of: find.byType(SnackBar), matching: find.text(_RejectingNewEntry.message));
-      expect(snack, findsOneWidget);
-      final r = tester.getRect(snack);
-      expect(r.top, greaterThanOrEqualTo(0));
-      expect(r.bottom, lessThanOrEqualTo(600));
+      // On screen, where the user is looking.
+      final says = find.text(_RejectingNewEntry.message);
+      expect(says.hitTestable(), findsOneWidget);
+      expect(tester.getRect(says).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byKey(const ValueKey('keypad-1'))).top));
+      expect(find.text(en.tryAgain).hitTestable(), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
       expect(result, 'not popped');
-      expect(_inBar(find.text(en.save)), findsOneWidget);
+      expect(save.hitTestable(), findsOneWidget);
     });
 
     testWidgets('backspace on a kyat draft with decimals leaves no dot behind', (tester) async {
@@ -463,12 +467,12 @@ void main() {
     });
 
     for (final locale in const [Locale('my'), Locale('en')]) {
-      testWidgets('${locale.languageCode} 360: the title never runs under the mic; X and Save stay', (tester) async {
+      testWidgets('${locale.languageCode} 360: the title never runs under the mic; X stays, and Save is in the page', (tester) async {
         final l = AppLocalizations(locale);
         await _pump(tester, (_) => AddTransactionScreen(), locale: locale, size: const Size(360, 780));
         _expectBarFits(tester, l.addTransactionTitle, _inBar(find.byIcon(Icons.mic_rounded)), 360);
         expect(_inBar(find.byIcon(Icons.close_rounded)), findsOneWidget);
-        final save = tester.getRect(_inBar(find.text(l.save)));
+        final save = tester.getRect(find.byKey(EntryFormPage.saveKey));
         expect(save.right, lessThanOrEqualTo(360));
       });
     }
