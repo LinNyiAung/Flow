@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/mascot.dart';
@@ -89,6 +90,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(_progress(tester), MascotMotion.chart.restAt);
     }
+  });
+
+  testWidgets('his face is there while its motion loads', (tester) async {
+    await tester.pumpWidget(_app(const Mascot.talkingFace()));
+    if (find.byType(Lottie).evaluate().isEmpty) expect(find.byType(SvgPicture), findsOneWidget);
+    await _loaded(tester);
+    expect(find.byType(SvgPicture), findsNothing);
   });
 
   testWidgets('screen readers skip him unless he stands for something', (tester) async {

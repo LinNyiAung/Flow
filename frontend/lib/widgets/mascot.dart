@@ -284,7 +284,9 @@ class _MovingState extends State<_Moving> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     if (_failed) return widget.still;
     final composition = _composition;
-    if (composition == null) return const SizedBox.shrink();
+    // His still face is the same picture; a whole pose is another one, and
+    // would jump into the motion.
+    if (composition == null) return widget.face != null ? widget.still : const SizedBox.shrink();
     Widget moving = Lottie(
       composition: composition,
       controller: _controller.drive(Animatable.fromCallback(_progress)),
