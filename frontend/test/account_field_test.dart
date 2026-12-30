@@ -190,7 +190,7 @@ Future<void> _mmk(WidgetTester tester) => _pick(tester, Currency.mmk);
 
 /// Picks the category's tile, types 12 and taps Save.
 Future<void> _fillAndSave(WidgetTester tester) async {
-  await _tap(tester, find.text('Restaurants'));
+  await _tap(tester, find.byKey(const ValueKey('category-tile-Restaurants')));
   for (final key in ['1', '2']) {
     await tester.ensureVisible(find.byKey(ValueKey('keypad-$key')));
     await tester.tap(find.byKey(ValueKey('keypad-$key')));

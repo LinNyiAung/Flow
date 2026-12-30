@@ -18,19 +18,19 @@ class EntryTypeToggle extends StatelessWidget {
     final l = AppLocalizations.of(context);
     return Container(
       height: height,
-      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(14)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: _segment(context, l.outflow, TransactionType.outflow)),
-          Expanded(child: _segment(context, l.inflow, TransactionType.inflow)),
+          Expanded(child: _segment(context, l.outflow, TransactionType.outflow, const EdgeInsets.fromLTRB(3, 3, 0, 3))),
+          Expanded(child: _segment(context, l.inflow, TransactionType.inflow, const EdgeInsets.fromLTRB(0, 3, 3, 3))),
         ],
       ),
     );
   }
 
-  Widget _segment(BuildContext context, String label, TransactionType type) {
+  /// [edge], beside what is painted, can be tapped too.
+  Widget _segment(BuildContext context, String label, TransactionType type, EdgeInsets edge) {
     final isSelected = selected == type;
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
@@ -42,6 +42,7 @@ class EntryTypeToggle extends StatelessWidget {
           if (!isSelected) onChanged(type);
         },
         child: Container(
+          margin: edge,
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(

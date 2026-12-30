@@ -456,6 +456,11 @@ void main() {
 
       await pumpScreen(tester, const AddTransactionScreen(categoriesLoader: _categories), lang);
       expect(find.bySemanticsLabel(l.deleteLastDigit), findsOneWidget);
+      for (final label in [l.speakItTooltip, l.scanReceipt]) {
+        final node = tester.getSemantics(find.bySemanticsLabel(label));
+        expect(node.hasFlag(SemanticsFlag.isButton), isTrue, reason: label);
+        expect(node.rect.size, const Size(44, 44), reason: label);
+      }
       for (final opens in [
         find.byKey(EntryFormPage.moreKey),
         find.byKey(EntryFormPage.currencyKey),

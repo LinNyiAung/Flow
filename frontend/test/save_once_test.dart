@@ -356,7 +356,7 @@ Future<void> _newEntry(WidgetTester tester) async {
   await _settle(tester);
   await tester.tap(find.byKey(AddTransactionScreen.currencyKey(Currency.mmk)));
   await _settle(tester);
-  await tester.tap(find.text('Restaurants'));
+  await tester.tap(find.byKey(const ValueKey('category-tile-Restaurants')));
   await _tapKey(tester, '1');
   await _tapKey(tester, '2');
 }

@@ -58,7 +58,8 @@ Finder categoryTiles() => find.byWidgetPredicate(
 Future<String> pickTile() async {
   final tiles = categoryTiles();
   await waitFor(tiles, reason: 'category tiles');
-  final label = T.widget<Text>(find.descendant(of: tiles.first, matching: find.byType(Text)).first).data!;
+  // As it is read out: a long name is broken in two lines.
+  final label = T.widget<Semantics>(find.descendant(of: tiles.first, matching: find.byType(Semantics)).first).properties.label!;
   await tap(tiles.first);
   return label;
 }

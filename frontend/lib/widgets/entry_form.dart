@@ -89,7 +89,7 @@ class EntrySizes {
       label == 0 ? 0 : math.max(label, _scaled(context, 13) * (_inMyanmar(context) ? 1.6 : 1.3) + 6);
 
   double tileHeight(BuildContext context) =>
-      math.max(tile, 24 + 4 + 2 * _scaled(context, tileFont) * _tileLine(context) + 2);
+      math.max(tile, _Tile.lowIcon + _Tile.lowGap + 2 * _tileLineHeight(context, tileFont) + _Tile.edges);
 
   double cellHeight(BuildContext context) => math.max(
       cell, _scaled(context, 11) * (_inMyanmar(context) ? 1.6 : 1.36) + _scaled(context, 14) * 1.43 + 6);
@@ -100,6 +100,8 @@ class EntrySizes {
 }
 
 double _tileLine(BuildContext context) => _inMyanmar(context) ? 1.5 : 1.25;
+
+double _tileLineHeight(BuildContext context, double font) => (_scaled(context, font) * _tileLine(context)).ceilToDouble();
 
 /// Large text: fewer tiles beside each other, and one detail on a line.
 bool _hasLargeText(BuildContext context) => _scaled(context, 12) > 18;
@@ -127,6 +129,7 @@ class EntryFormPage extends StatelessWidget {
     required this.usual,
     required this.chosen,
     this.loadingCategories = false,
+    this.tilesKey,
     required this.onCategory,
     required this.onMore,
     this.oneTileRow = false,
@@ -162,6 +165,7 @@ class EntryFormPage extends StatelessWidget {
         usual = const [],
         chosen = null,
         loadingCategories = false,
+        tilesKey = null,
         onCategory = null,
         onMore = null,
         oneTileRow = false,
@@ -205,6 +209,9 @@ class EntryFormPage extends StatelessWidget {
   final CategoryPick? chosen;
   final bool loadingCategories;
 
+  /// On the tiles, for a page that scrolls to them.
+  final GlobalKey? tilesKey;
+
   /// Null: none can be picked now.
   final ValueChanged<CategoryPick>? onCategory;
   final VoidCallback? onMore;
@@ -238,14 +245,16 @@ class EntryFormPage extends StatelessWidget {
   final bool _locked;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => _SaveTaps(builder: _page);
+
+  Widget _page(BuildContext context, ValueNotifier<int> taps) => LayoutBuilder(
         builder: (context, constraints) {
           final insets = MediaQuery.paddingOf(context);
           final height = constraints.maxHeight - insets.vertical;
           final width = constraints.maxWidth - insets.horizontal;
           final (sizes, rows, fits) = _locked ? (EntrySizes.full, 0, true) : _sizesFor(context, width, height);
           final (body, dock) =
-              _locked ? (_lockedBody(context, sizes), null) : _body(context, width, height, sizes, rows, fits);
+              _locked ? (_lockedBody(context, sizes), null) : _body(context, width, height, sizes, rows, fits, taps);
           final page = Scaffold(
             appBar: AppBar(
               toolbarHeight: sizes.bar,
@@ -271,11 +280,16 @@ class EntryFormPage extends StatelessWidget {
           return AmountKeyboard(
             decimals: currency.decimals,
             onKey: saving ? null : onKey,
-            onEnter: saving ? null : onSave,
+            onEnter: saving ? null : () => _save(taps),
             child: page,
           );
         },
       );
+
+  void _save(ValueNotifier<int> taps) {
+    onSave!();
+    taps.value++;
+  }
 
   double _chipHeight(BuildContext context) => bookChip == null ? 0 : 8 + math.max(44, _scaled(context, 13) * 1.6 + 12);
 
@@ -287,12 +301,12 @@ class EntryFormPage extends StatelessWidget {
       : details;
 
   /// What the amount needs at least. A message under it takes from its height,
-  /// unless large text makes that one tall.
-  double _amountHeight(BuildContext context, EntrySizes sizes) {
-    final messages = [amountError, if (sizes.label == 0) categoryError].nonNulls;
-    final extra = messages.isEmpty ? 0.0 : math.max(0.0, _messageHeight(context) - 18);
-    return math.max(44, _amountScaler(context).scale(sizes.amountFont) * 1.1) + 4 + extra;
-  }
+  /// unless large text makes that one tall ([_messageExtra]).
+  double _amountHeight(BuildContext context, EntrySizes sizes) =>
+      math.max(44, _amountScaler(context).scale(sizes.amountFont) * 1.1) + 4 + _messageExtra(context, sizes);
+
+  double _messageExtra(BuildContext context, EntrySizes sizes) =>
+      amountError == null && (sizes.label > 0 || categoryError == null) ? 0 : math.max(0, _messageHeight(context) - 18);
 
   double _messageHeight(BuildContext context) => _scaled(context, 12) * 1.5;
 
@@ -325,7 +339,15 @@ class EntryFormPage extends StatelessWidget {
   }
 
   /// The page, and the panel at the bottom unless that scrolls with it.
-  (Widget, Widget?) _body(BuildContext context, double width, double height, EntrySizes sizes, int rows, bool fits) {
+  (Widget, Widget?) _body(
+    BuildContext context,
+    double width,
+    double height,
+    EntrySizes sizes,
+    int rows,
+    bool fits,
+    ValueNotifier<int> taps,
+  ) {
     final top = [
       Padding(
         padding: EdgeInsets.fromLTRB(16, 0, 16, sizes.toggleGap),
@@ -341,6 +363,7 @@ class EntryFormPage extends StatelessWidget {
     final middle = [
       if (sizes.label > 0) _categoryLine(context, sizes),
       Padding(
+        key: tilesKey,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: _tiles(context, sizes, rows),
       ),
@@ -359,7 +382,7 @@ class EntryFormPage extends StatelessWidget {
           saveLabel: saveLabel,
           saveReady: saveReady,
           saving: saving,
-          onSave: onSave!,
+          onSave: () => _save(taps),
         );
 
     if (fits) {
@@ -395,13 +418,14 @@ class EntryFormPage extends StatelessWidget {
       return (body, dock());
     }
     // A long message above the keypad: the type and the chip scroll too. In
-    // landscape, or with very large text, everything does. The amount stays in
-    // sight when the keypad fits under it.
+    // landscape, or with very large text, everything does. The amount, with what
+    // is said under it, stays in sight when three rows of keys fit under it.
     final dockStays = left + _topHeight(context, sizes) >= sizes.tileHeight(context);
-    final amountStays = dockStays || height - sizes.bar >= amountHeight + sizes.keypad + 16;
+    final underAmount = height - sizes.bar - amountHeight + _messageExtra(context, sizes);
+    final amountStays = dockStays || underAmount >= sizes.keypad - sizes.key - sizes.keyGap;
     final above = amountStays ? amountHeight : 0.0;
     final shownAmount =
-        SizedBox(height: amountHeight, child: amountStays ? amount : _amount(context, sizes, bringsMessage: true));
+        SizedBox(height: amountHeight, child: amountStays ? amount : _amount(context, sizes, bringsMessage: taps));
     final body = SafeArea(
       bottom: false,
       child: CustomScrollView(
@@ -457,8 +481,9 @@ class EntryFormPage extends StatelessWidget {
   /// Its text grows a little only: it is large already.
   TextScaler _amountScaler(BuildContext context) => MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
 
-  /// [bringsMessage]: a message under it scrolls into sight.
-  Widget _amount(BuildContext context, EntrySizes sizes, {bool bringsMessage = false}) {
+  /// [bringsMessage]: a message under it scrolls into sight, again with each tap
+  /// on Save.
+  Widget _amount(BuildContext context, EntrySizes sizes, {ValueNotifier<int>? bringsMessage}) {
     final scheme = Theme.of(context).colorScheme;
     final shown = shownAmount(amountText);
     final size = shown.length > 12
@@ -485,7 +510,10 @@ class EntryFormPage extends StatelessWidget {
                 const SizedBox(width: 10),
                 Flexible(
                   child: Semantics(
+                    container: true,
                     liveRegion: true,
+                    label: '$shown ${currency.displayCode}',
+                    excludeSemantics: true,
                     // A long amount shrinks to the width that there is.
                     child: FittedBox(
                       key: const ValueKey('amount-display'),
@@ -506,7 +534,9 @@ class EntryFormPage extends StatelessWidget {
           if (message != null)
             SizedBox(
               height: _messageHeight(context),
-              child: bringsMessage ? _ComesInSight(child: _Message(message)) : _Message(message),
+              child: bringsMessage == null
+                  ? _Message(message)
+                  : _ComesInSight(again: bringsMessage, child: _Message(message)),
             ),
         ],
       ),
@@ -620,13 +650,39 @@ class EntryFormPage extends StatelessWidget {
   }
 }
 
+/// Counts the taps on Save.
+class _SaveTaps extends StatefulWidget {
+  const _SaveTaps({required this.builder});
+
+  final Widget Function(BuildContext context, ValueNotifier<int> taps) builder;
+
+  @override
+  State<_SaveTaps> createState() => _SaveTapsState();
+}
+
+class _SaveTapsState extends State<_SaveTaps> {
+  final _taps = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _taps.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _taps);
+}
+
 /// Scrolls to [child] when it appears: Save may be tapped far from it.
 class _ComesInSight extends StatefulWidget {
-  const _ComesInSight({super.key, this.under, this.atOnce = false, required this.child});
+  const _ComesInSight({super.key, this.under, this.atOnce = false, this.again, required this.child});
 
   /// How far below the top it is brought; null: to the middle.
   final double? under;
   final bool atOnce;
+
+  /// Brings it into sight again when this changes.
+  final Listenable? again;
   final Widget child;
 
   @override
@@ -637,6 +693,18 @@ class _ComesInSightState extends State<_ComesInSight> {
   @override
   void initState() {
     super.initState();
+    widget.again?.addListener(_bring);
+    _bring();
+  }
+
+  @override
+  void dispose() {
+    widget.again?.removeListener(_bring);
+    super.dispose();
+  }
+
+  void _bring() {
+    WidgetsBinding.instance.ensureVisualUpdate();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       var alignment = 0.5;
@@ -757,9 +825,9 @@ class _CategoryTile extends StatelessWidget {
       fill: selected ? scheme.primary : Theme.of(context).cardTheme.color,
       ink: selected ? scheme.onPrimary : scheme.onSurface,
       onTap: onTap,
-      child: Icon(
+      icon: (size) => Icon(
         iconForCategory(pick.icon, pick.main),
-        size: 24,
+        size: size,
         color: selected ? scheme.onPrimary : AppTheme.accentFor(context),
       ),
     );
@@ -790,7 +858,7 @@ class _MoreTile extends StatelessWidget {
       fill: Theme.of(context).colorScheme.secondaryContainer,
       ink: ink,
       onTap: onTap,
-      child: SizedBox(
+      icon: (_) => SizedBox(
         width: 36,
         height: 34,
         child: Wrap(
@@ -812,7 +880,7 @@ class _Tile extends StatelessWidget {
     required this.fill,
     required this.ink,
     required this.onTap,
-    required this.child,
+    required this.icon,
   });
 
   final String label;
@@ -824,7 +892,13 @@ class _Tile extends StatelessWidget {
   final Color? fill;
   final Color ink;
   final VoidCallback? onTap;
-  final Widget child;
+  final Widget Function(double size) icon;
+
+  /// The icon and what is under it where a name of two lines needs the height,
+  /// and what stays free above and below.
+  static const lowIcon = 20.0;
+  static const lowGap = 2.0;
+  static const edges = 8.0;
 
   @override
   Widget build(BuildContext context) {
@@ -845,9 +919,26 @@ class _Tile extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [child, const SizedBox(height: 4), Flexible(child: _TileLabel(label, oneLine: oneLine, font: font, ink: ink))],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final name = _TileName.of(context, label, constraints.maxWidth, font: font, oneLine: oneLine);
+                  final low = 24 + 4 + name.height > constraints.maxHeight - edges;
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      icon(low ? lowIcon : 24),
+                      SizedBox(height: low ? lowGap : 4),
+                      Flexible(
+                        child: Text(
+                          name.lines.join('\n'),
+                          maxLines: name.lines.length,
+                          textAlign: TextAlign.center,
+                          style: name.style.copyWith(color: ink),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -857,87 +948,83 @@ class _Tile extends StatelessWidget {
   }
 }
 
-/// Two lines at most, smaller when a word is wider than the tile: none is
-/// broken in the middle, nor a Myanmar syllable.
-class _TileLabel extends StatelessWidget {
-  const _TileLabel(this.text, {required this.oneLine, required this.font, required this.ink});
+/// The name on a tile: one line or two, a bit smaller when they are wider than
+/// the tile. The text engine would break a long word, or a Myanmar syllable,
+/// anywhere, so the lines are made here: at a blank, between two syllables, or
+/// with a hyphen. What is still too long ends in "…".
+class _TileName {
+  const _TileName._(this.lines, this.style, this.height);
 
-  final String text;
-  final bool oneLine;
-  final double font;
-  final Color ink;
+  final List<String> lines;
+  final TextStyle style;
+  final double height;
 
-  /// What is too long for two lines of this much of the size is cut off.
+  /// The least of its size that it is drawn in.
   static const _smallest = 0.8;
 
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-        builder: (context, constraints) {
-          final room = constraints.maxWidth;
-          final base = DefaultTextStyle.of(context)
-              .style
-              .copyWith(fontSize: font, fontWeight: FontWeight.w600, height: _tileLine(context), color: ink);
-          double widthOf(String part) {
-            final painter = TextPainter(
-              text: TextSpan(text: part, style: base),
-              textDirection: TextDirection.ltr,
-              textScaler: MediaQuery.textScalerOf(context),
-            )..layout();
-            final width = painter.width;
-            painter.dispose();
-            return width;
-          }
+  factory _TileName.of(BuildContext context, String text, double room, {required double font, bool oneLine = false}) {
+    final base = DefaultTextStyle.of(context)
+        .style
+        .copyWith(fontSize: font, fontWeight: FontWeight.w600, height: _tileLine(context));
+    double widthOf(String part) {
+      final painter = TextPainter(
+        text: TextSpan(text: part, style: base),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
 
-          final (shown, widest) = oneLine
-              ? (text, widthOf(text))
-              : text.codeUnits.any((unit) => unit >= 0x1000 && unit <= 0x109F)
-                  ? _myanmarLines(widthOf, room)
-                  : (text, text.split(' ').map(widthOf).reduce(math.max));
-          return Text(
-            shown,
-            maxLines: oneLine ? 1 : 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            // A hair less, so that rounding does not break the word after all.
-            style: widest <= room ? base : base.copyWith(fontSize: font * room / widest * 0.98),
-          );
-        },
-      );
+    final most = room / _smallest;
+    final lines = oneLine ? [text] : _linesOf(text, widthOf, room, most);
+    final widest = lines.map(widthOf).reduce(math.max);
+    // A hair less, so that rounding does not break a line after all.
+    final scale = widest <= room ? 1.0 : room / widest * 0.98;
+    return _TileName._(
+      lines,
+      base.copyWith(fontSize: font * scale),
+      lines.length * _tileLineHeight(context, font * scale),
+    );
+  }
 
-  /// [text] on one line or two, and the width of the wider one. The text engine
-  /// would break Myanmar in the middle of a syllable, so the lines are made
-  /// here: at a blank if there is one that does, else between two syllables.
-  (String, double) _myanmarLines(double Function(String) widthOf, double room) {
-    final whole = widthOf(text);
-    if (whole <= room) return (text, whole);
-    final breaks = LineBreaks(text);
-    (String, double)? best(List<int> offsets) {
-      (String, double)? found;
+  static List<String> _linesOf(String text, double Function(String) widthOf, double room, double most) {
+    if (widthOf(text) <= room) return [text];
+    // The two lines that are the most alike in width.
+    (List<String>, double)? best(List<int> offsets, [String mark = '']) {
+      (List<String>, double)? found;
       for (final at in offsets) {
-        final first = text.substring(0, at).trimRight();
-        final second = text.substring(at);
-        final width = math.max(widthOf(first), widthOf(second));
-        if (found == null || width < found.$2) found = ('$first\n$second', width);
+        final lines = [text.substring(0, at).trimRight() + mark, text.substring(at)];
+        final width = lines.map(widthOf).reduce(math.max);
+        if (found == null || width < found.$2) found = (lines, width);
       }
       return found;
     }
 
+    final breaks = LineBreaks(text);
     final atBlank = best(breaks.spaces);
-    if (atBlank != null && atBlank.$2 <= room) return atBlank;
+    if (atBlank != null && atBlank.$2 <= room) return atBlank.$1;
     final offsets = [...breaks.spaces, ...breaks.syllables]..sort();
-    final lines = best(offsets) ?? (text, whole);
-    final most = room / _smallest;
-    if (lines.$2 <= most || offsets.isEmpty) return lines;
-    // As many syllables as fit on each line.
-    final end = offsets.lastWhere((at) => widthOf(text.substring(0, at).trimRight()) <= most, orElse: () => offsets.first);
-    final first = text.substring(0, end).trimRight();
-    var second = '…';
-    for (final at in offsets.where((at) => at > end)) {
-      final part = '${text.substring(end, at).trimRight()}…';
-      if (widthOf(part) > most) break;
-      second = part;
+    final two = best(offsets);
+    if (two != null && two.$2 <= most) return two.$1;
+    if (offsets.isEmpty) {
+      if (widthOf(text) <= most) return [text];
+      final hyphened = best(breaks.hyphens, '-');
+      if (hyphened != null && hyphened.$2 <= most) return hyphened.$1;
     }
-    return ('$first\n$second', math.max(widthOf(first), widthOf(second)));
+    // As much as fits on each line.
+    String cut(String part) {
+      if (widthOf(part) <= most) return part;
+      final syllables = LineBreaks(part).syllables;
+      final starts = syllables.isEmpty
+          ? [for (var n = part.characters.length - 1; n > 0; n--) part.characters.take(n).string]
+          : [for (final at in syllables.reversed) part.substring(0, at)];
+      return starts.map((start) => '${start.trimRight()}…').firstWhere((it) => widthOf(it) <= most, orElse: () => '…');
+    }
+
+    final end = offsets.where((at) => widthOf(text.substring(0, at).trimRight()) <= most).lastOrNull;
+    return end == null ? [cut(text)] : [text.substring(0, end).trimRight(), cut(text.substring(end))];
   }
 }
 

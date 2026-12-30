@@ -140,6 +140,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// [_added] to correct it; null: a new one.
   HeldEntry? _inForm;
 
+  final _tilesKey = GlobalKey();
+
   @override
   Iterable<HeldEntry> get heldEntries => [..._added, if (_formIsUsed && _inForm != null) _inForm!];
 
@@ -454,6 +456,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _added.add(_takeFromForm());
       _clearForm();
     });
+    _revealTiles();
     _loadCategoriesThatFit();
   }
 
@@ -464,6 +467,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       if (!await confirmDiscardChanges(context, message: message) || !mounted) return;
     }
     setState(_clearForm);
+    _revealTiles();
     _loadCategoriesThatFit();
   }
 
@@ -506,9 +510,23 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _forWhom = data.forWhom ?? const [];
       _accountId = data.accountId;
     });
+    _revealTiles();
     _loadCategoriesThatFit();
     return null;
   }
+
+  /// Another entry is in the form now. Where the page scrolls, its tiles may be
+  /// above what is in sight.
+  void _revealTiles() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final tiles = _tilesKey.currentContext;
+        if (!mounted || tiles == null) return;
+        Scrollable.ensureVisible(
+          tiles,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      });
 
   /// The total of the entries that were added.
   String _addedTotal() => voiceSelectedTotal([for (final entry in _added) entry.data]);
@@ -678,7 +696,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           // voice and scan save what they read by themselves, not with others.
           if (!_isDraft && _added.isEmpty) ...[
             _tonalIcon(Icons.mic_rounded, localizations.speakItTooltip, _goVoice, pausedKey: 'voice'),
-            const SizedBox(width: 6),
+            const SizedBox(width: 2),
             _tonalIcon(Icons.document_scanner_rounded, localizations.scanReceipt, _goScan, pausedKey: 'receipts'),
           ],
           if (_added.isNotEmpty)
@@ -699,6 +717,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         categoryError: _categoryError,
         usual: _categoriesFit ? _usual[_selectedType] ?? const [] : const [],
         chosen: _shownCategory(),
+        tilesKey: _tilesKey,
         loadingCategories: !_categoriesFit && _isLoadingCategories,
         onCategory: _categoriesFit ? _pickCategory : null,
         onMore: _openCategorySheet,
@@ -886,14 +905,25 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       featureKey: pausedKey,
       child: Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-            child: Icon(icon, size: 22, color: scheme.onSecondaryContainer),
+        excludeFromSemantics: true,
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(22),
+            // Larger to tap than it is drawn.
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
+                  child: Icon(icon, size: 22, color: scheme.onSecondaryContainer),
+                ),
+              ),
+            ),
           ),
         ),
       ),

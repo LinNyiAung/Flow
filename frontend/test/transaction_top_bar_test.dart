@@ -416,7 +416,7 @@ void main() {
         onResult: (r) => result = r,
       );
 
-      await tester.tap(find.text('Restaurants'));
+      await tester.tap(find.byKey(const ValueKey('category-tile-Restaurants')));
       await tester.pump();
       for (final key in ['1', '2']) {
         await tester.ensureVisible(find.byKey(ValueKey('keypad-$key')));

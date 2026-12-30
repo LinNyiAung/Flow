@@ -94,6 +94,75 @@ void main() {
     }
   });
 
+  /// As a person who scrolls to it.
+  Future<void> reach(WidgetTester tester, Finder what) async {
+    if (what.hitTestable().evaluate().isEmpty) await tester.ensureVisible(what);
+    await tester.pumpAndSettle();
+    await tester.tap(what);
+    await tester.pumpAndSettle();
+  }
+
+  // The last one is so low that the amount scrolls away.
+  for (final (size, text, amountStays) in const [
+    (Size(800, 360), 1.0, true),
+    (Size(800, 360), 2.0, true),
+    (Size(568, 320), 1.0, true),
+    (Size(568, 320), 1.3, true),
+    (Size(480, 250), 1.0, false),
+  ]) {
+    testWidgets('a low window, $size x$text: each Save says what is missing, and the amount is seen while typing',
+        (tester) async {
+      Finder said(String message) => find.text(message).hitTestable();
+      Future<void> open() async {
+        await openScreen(tester, const AddTransactionScreen(), size: size, text: text);
+        // A status bar and a bar of the phone.
+        tester.view.padding = FakeViewPadding(top: 24 * tester.view.devicePixelRatio, bottom: 16 * tester.view.devicePixelRatio);
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      for (var i = 0; i < 2; i++) {
+        await reach(tester, saveButton);
+        expect(said(en.validationAmountRequired), findsOneWidget, reason: 'Save ${i + 1}');
+      }
+      for (final key in ['3', '0', '000']) {
+        await reach(tester, _key(key));
+        if (amountStays) expect(_amount.hitTestable(), findsOneWidget, reason: key);
+      }
+      for (var i = 0; i < 2; i++) {
+        await reach(tester, saveButton);
+        expect(said(en.chooseCategoryFallback), findsOneWidget, reason: 'then Save ${i + 1}');
+        if (amountStays) expect(_amount.hitTestable(), findsOneWidget);
+      }
+      expect(amountShown(tester), '30,000');
+    });
+  }
+
+  testWidgets('a low window: with another entry in the form its tiles are in sight', (tester) async {
+    await openScreen(tester, const AddTransactionScreen(), size: wideAndLow);
+    final lunch = find.byKey(const ValueKey('category-tile-c-lunch'));
+    Future<void> fill(String key) async {
+      await reach(tester, _key(key));
+      await reach(tester, lunch);
+    }
+
+    await fill('5');
+    await reach(tester, find.byKey(AddTransactionScreen.addKey));
+    expect(lunch.hitTestable(), findsOneWidget, reason: 'added');
+    await fill('6');
+    await reach(tester, _key('0'));
+    expect(lunch.hitTestable(), findsNothing);
+    await reach(tester, find.byKey(AddTransactionScreen.clearKey));
+    expect(lunch.hitTestable(), findsOneWidget, reason: 'cleared');
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    expect(lunch.hitTestable(), findsNothing);
+    await reach(tester, find.byKey(AddTransactionScreen.addedKey));
+    await tapOn(tester, inPanel(find.text('Lunch')));
+    expect(amountShown(tester), '5');
+    expect(lunch.hitTestable(), findsOneWidget, reason: 'to be corrected');
+  });
+
   testWidgets('a wide window that is high enough shows all of it', (tester) async {
     await openScreen(tester, const AddTransactionScreen(), size: const Size(1280, 800));
     _expectSeenTogether('1280 x 800');

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import 'package:frontend/utils/line_breaks.dart';
 import 'package:frontend/utils/usual_categories.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'support/entry_rows_support.dart' show loadMyanmarFont;
@@ -133,6 +136,7 @@ Future<void> _pump(
   double scale = 1,
   String language = 'en',
   FakeViewPadding padding = const FakeViewPadding(top: 24, bottom: 24),
+  ThemeData? theme,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -140,7 +144,7 @@ Future<void> _pump(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     key: UniqueKey(),
-    theme: AppTheme.light,
+    theme: theme ?? AppTheme.light,
     locale: Locale(language),
     supportedLocales: const [Locale('en'), Locale('my')],
     localizationsDelegates: const [
@@ -185,6 +189,96 @@ void main() {
   setUpAll(() async {
     GoogleFonts.config.allowRuntimeFetching = false;
     await loadMyanmarFont();
+  });
+
+  group('the English names on the tiles', () {
+    // About as wide as the app's own font; that of the tests is twice as wide.
+    setUpAll(() async {
+      final fonts = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+      final bytes = File('$fonts/roboto-bold.ttf').readAsBytesSync();
+      await (FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+    });
+
+    List<String> usual() =>
+        ['Groceries', 'Restaurants', 'Taxi', 'Mobile Phone', 'Coffee & Snacks', 'Electricity', 'Fuel'];
+
+    for (final width in [320.0, 360.0, 390.0]) {
+      for (final scale in [1.0, 1.3]) {
+        testWidgets('are whole and large enough, $width x$scale', (tester) async {
+          for (final name in [...usual(), 'Accommodation', 'Professional Development Courses']) {
+            await _pump(
+              tester,
+              _Form(usual: [CategoryPick(main: 'Food', sub: name, id: 'x')]),
+              size: Size(width, width < 390 ? 600 : 844),
+              scale: scale,
+              theme: ThemeData(fontFamily: 'Roboto'),
+            );
+            final tile = find.byKey(const ValueKey('category-tile-x'));
+            final label = tester.renderObject<RenderParagraph>(
+                find.descendant(of: find.descendant(of: tile, matching: find.byType(Text)), matching: find.byType(RichText)));
+            final shown = label.text.toPlainText();
+            expect(label.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(label.size.width + 0.5),
+                reason: 'broken by the engine: $shown');
+            expect(label.didExceedMaxLines, isFalse);
+            final full = width < 390 ? 11 : 12;
+            expect(label.text.style!.fontSize, greaterThanOrEqualTo(full * 0.78), reason: shown);
+            if (name.startsWith('Professional')) {
+              expect(shown, endsWith('…'));
+            } else {
+              expect(shown.replaceAll('-\n', '').replaceAll('\n', ' '), name);
+            }
+          }
+        });
+      }
+    }
+  });
+
+  for (final language in ['en', 'my']) {
+    testWidgets('an icon and a name never touch the edge of the tile, $language', (tester) async {
+      final names = language == 'my' ? _myanmarNames : ['Taxi', 'Coffee & Snacks', 'Restaurants'];
+      for (final size in const [Size(320, 568), Size(360, 640), Size(360, 740), Size(390, 844)]) {
+        for (final scale in [1.0, 1.3, 2.0]) {
+          for (final name in names) {
+            await _pump(tester, _Form(usual: [CategoryPick(main: 'Food', sub: name, id: 'x')]),
+                size: size, scale: scale, language: language);
+            for (final key in [const ValueKey('category-tile-x'), EntryFormPage.moreKey]) {
+              final tile = tester.getRect(find.byKey(key));
+              for (final part in find.descendant(of: find.byKey(key), matching: find.byType(RichText)).evaluate()) {
+                final rect = tester.getRect(find.byWidget(part.widget));
+                final where = '$size x$scale $name: $rect in $tile';
+                expect(rect.top, greaterThanOrEqualTo(tile.top + 3.9), reason: where);
+                expect(rect.bottom, lessThanOrEqualTo(tile.bottom - 3.9), reason: where);
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+
+  testWidgets('the whole height of the type switch can be tapped', (tester) async {
+    final chosen = <TransactionType>[];
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [AppLocalizations.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
+      supportedLocales: const [Locale('en')],
+      home: Center(
+        child: Material(child: EntryTypeToggle(selected: TransactionType.outflow, onChanged: chosen.add)),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final box = tester.getRect(find.byType(EntryTypeToggle));
+    expect(box.height, 44);
+    await tester.tapAt(box.topRight + const Offset(-1, 1));
+    await tester.tapAt(box.bottomRight - const Offset(1, 1));
+    expect(chosen, [TransactionType.inflow, TransactionType.inflow]);
+  });
+
+  testWidgets('a screen reader hears the amount with its currency, by itself', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _pump(tester, const _Form(start: '4500'));
+    final node = tester.getSemantics(find.byKey(const ValueKey('amount-display')));
+    expect(node.label, '4,500 MMK');
+    handle.dispose();
   });
 
   for (final size in const [Size(320, 568), Size(360, 640), Size(390, 844)]) {
@@ -461,7 +555,7 @@ void main() {
       );
       await tester.tap(find.byKey(EntryFormPage.moreKey));
       await tester.pump();
-      expect(find.text('Pharmacy'), findsOneWidget);
+      expect(find.byKey(const ValueKey('category-tile-p')), findsOneWidget);
       expect(find.text('Fuel'), findsNothing);
       await tester.tap(find.text('Taxi'));
       await tester.pump();

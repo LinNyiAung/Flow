@@ -88,8 +88,11 @@ List<String> _tiles(WidgetTester tester) => [
           .byWidgetPredicate(
               (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('category-tile-'))
           .evaluate())
-        (find.descendant(of: find.byWidget(tile.widget), matching: find.byType(Text)).evaluate().first.widget as Text)
-            .data!,
+        // As it is read out: a long name is broken in two lines.
+        (find.descendant(of: find.byWidget(tile.widget), matching: find.byType(Semantics)).evaluate().first.widget
+                as Semantics)
+            .properties
+            .label!,
     ];
 
 Finder _tile(String sub) => find.byKey(ValueKey('category-tile-${sub.toLowerCase()}'));
@@ -488,6 +491,17 @@ void main() {
       await tapOn(tester, inPanel(find.byIcon(Icons.close_rounded)));
       expect(_cell(tester, en.forWhomLabel).value, 'Mum');
     });
+  });
+
+  testWidgets('several of the family say the wallet before the accounts are read', (tester) async {
+    startSaveOnceServer();
+    accountsFail = true;
+    await openScreen(tester, _screen(), family: FakeFamily(), mode: BookMode.family);
+    expect(_cell(tester, en.accountPaidFrom).value, isEmpty, reason: 'one may be paid from an own account');
+    await press(tester, '45');
+    await tapOn(tester, _tile('Taxi'));
+    await addToList(tester);
+    expect(_cell(tester, en.accountPaidFrom).value, en.accountFamilyWallet);
   });
 
   group('the currency', () {

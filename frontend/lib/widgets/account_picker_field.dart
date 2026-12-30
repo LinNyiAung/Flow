@@ -250,7 +250,10 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
         key: AccountPickerField.fieldKey,
         icon: Icons.account_balance_wallet_rounded,
         label: widget.label,
-        value: '',
+        // This is true, and sent, without them.
+        value: AccountPickerField._walletOnly(widget.isFamilyBook, widget.isIncome, widget.walletOnly)
+            ? l.accountFamilyWallet
+            : '',
         trailing: provider.isLoading
             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : Icon(Icons.refresh_rounded, size: 20, color: scheme.onSurfaceVariant),

@@ -287,7 +287,7 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
 
 /// Picks the category's tile, types 12 and taps Save.
 Future<void> _fillAndSave(WidgetTester tester, AppLocalizations l) async {
-  await _tapAndSettle(tester, find.text('Restaurants'));
+  await _tapAndSettle(tester, find.byKey(const ValueKey('category-tile-Restaurants')));
   for (final key in ['1', '2']) {
     await tester.ensureVisible(find.byKey(ValueKey('keypad-$key')));
     await tester.tap(find.byKey(ValueKey('keypad-$key')));
@@ -829,7 +829,7 @@ void main() {
       expect(inForm(find.text('Lunch at the noodle shop')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12.00')),
           findsOneWidget);
-      expect(inForm(find.text('Restaurants')), findsWidgets);
+      expect(tester.widget<EntryFormPage>(inForm(find.byType(EntryFormPage))).chosen?.sub, 'Restaurants');
       expect(find.descendant(of: dateCell, matching: find.text(day10Text)), findsOneWidget);
       expect(inForm(find.text(_en.updateReadEntry)), findsOneWidget);
       expect(inForm(find.text(_en.repeatLabel)), findsNothing, reason: 'a draft has no repeat');

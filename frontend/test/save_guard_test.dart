@@ -216,7 +216,7 @@ Future<void> _fillNewEntry(WidgetTester tester) async {
   await _settle(tester);
   await tester.tap(find.byKey(AddTransactionScreen.currencyKey(Currency.mmk)));
   await _settle(tester);
-  await tester.tap(find.text('Restaurants'));
+  await tester.tap(find.byKey(const ValueKey('category-tile-Restaurants')));
   await tester.tap(find.byKey(const ValueKey('keypad-1')));
   await tester.tap(find.byKey(const ValueKey('keypad-2')));
   await tester.pump();
@@ -840,10 +840,11 @@ void main() {
     });
 
     testWidgets('New entry: an amount or a category asks; an untouched form does not', (tester) async {
-      for (final (label, asks) in [(null, false), ('7', true), ('Restaurants', true)]) {
+      for (final (label, asks) in [(null, false), ('keypad-7', true), ('category-tile-Restaurants', true)]) {
         await _open(tester, _newEntry());
-        if (label != null) await key(tester, label);
-        await back(tester, arrow: label == '7');
+        if (label != null) await tester.tap(find.byKey(ValueKey(label)));
+        await tester.pumpAndSettle();
+        await back(tester, arrow: label == 'keypad-7');
         expect(find.text(_en.discardChanges), asks ? findsOneWidget : findsNothing, reason: '$label');
         expect(find.byType(AddTransactionScreen), asks ? findsOneWidget : findsNothing, reason: '$label');
         await tester.pumpWidget(const SizedBox());
