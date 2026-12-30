@@ -64,6 +64,7 @@ dependencies:
   fetch_client: ^1.2.1
   flutter_svg: ^2.2.3
   flutter_timezone: ^5.1.1
+  lottie: ^3.3.1
 
 dev_dependencies:
   flutter_test:
@@ -106,6 +107,8 @@ flutter:
     - assets/payments/
     # Ko Toe Pwar, the mascot (SVG, shown with flutter_svg).
     - assets/mascot/
+    # The same mascot moving (Lottie, shown with lottie).
+    - assets/mascot/motions/
     - assets/fonts/NotoSansMyanmar-OFL.txt
 
   # Myanmar glyphs ship with the app (SIL Open Font License, see

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Welcome, reminder</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: #F6FAF8; color: #101815; font-family: Manrope, system-ui, sans-serif">
+  <div style="flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 0 20px">
+    <div role="img" aria-label="Page 4 of 5" style="display: flex; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #C6D0CB"></span><span style="width: 8px; height: 8px; border-radius: 4px; background: #C6D0CB"></span><span style="width: 8px; height: 8px; border-radius: 4px; background: #C6D0CB"></span><span style="width: 20px; height: 8px; border-radius: 4px; background: #0B6B54"></span><span style="width: 8px; height: 8px; border-radius: 4px; background: #C6D0CB"></span></div>
+    <button style="min-height: 48px; padding: 0 12px; border: 0; background: none; color: #0B6B54; font: 600 14px Manrope, system-ui, sans-serif">Skip</button>
+  </div>
+  <main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 24px 24px 16px; display: flex; flex-direction: column; align-items: center; text-align: center">
+    <img src="motion/reminder.svg" alt="" style="width: 192px; height: 240px; flex: none">
+    <h1 style="margin: 16px 0 0; font-size: 24px; line-height: 32px; font-weight: 700">A reminder each day?</h1>
+    <p style="margin: 8px 0 0; font-size: 15px; line-height: 23px; font-weight: 500; color: #5A655F">Spending is easiest to remember on the same day. I can ask you once a day, at the time you choose.</p>
+    <section style="align-self: stretch; margin-top: 24px; border-radius: 16px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(16, 24, 21, 0.1); text-align: left">
+      <div style="display: flex; align-items: center; gap: 14px; padding: 14px 16px">
+        <div style="flex: 1; min-width: 0"><div style="font-size: 14px; line-height: 20px; font-weight: 600">Daily reminder</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; font-weight: 500; color: #5A655F">Asks once a day whether you spent anything</div></div>
+        <button role="switch" aria-checked="true" aria-label="Daily reminder" style="width: 52px; height: 44px; flex: none; padding: 6px 0; border: 0; background: none"><span style="display: flex; justify-content: flex-end; width: 52px; height: 32px; box-sizing: border-box; padding: 4px; border-radius: 16px; background: #0B6B54"><span style="width: 24px; height: 24px; border-radius: 50%; background: #FFFFFF"></span></span></button>
+      </div>
+      <div style="height: 1px; background: #EEF2F0"></div>
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px">
+        <div><div style="font-size: 12px; line-height: 16px; font-weight: 500; color: #5A655F">Reminder time</div><div style="margin-top: 2px; font-size: 18px; line-height: 25px; font-weight: 700; color: #0B6B54">8:00 PM</div></div>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="#0B6B54" aria-hidden="true"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm-.22-13h-.06c-.4 0-.72.32-.72.72v4.72c0 .35.18.68.49.86l4.15 2.49c.34.2.78.1.98-.24a.71.71 0 0 0-.25-.99l-3.87-2.3V7.72c0-.4-.32-.72-.72-.72z"></path></svg>
+      </div>
+    </section>
+  </main>
+  <div style="flex: none; display: flex; justify-content: space-between; align-items: center; padding: 8px 20px 20px">
+    <button style="min-height: 48px; padding: 0 12px; border: 0; background: none; color: #0B6B54; font: 600 14px Manrope, system-ui, sans-serif">Back</button>
+    <button style="min-width: 140px; min-height: 52px; border: 0; border-radius: 20px; background: #0B6B54; color: #FFFFFF; font: 600 15px Manrope, system-ui, sans-serif">Next</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

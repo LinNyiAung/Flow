@@ -476,6 +476,29 @@ class AppLocalizations {
       'unlockFullCapabilities': 'Unlock full AI chat capabilities',
       'upgrade': 'Upgrade',
       'helloAi': 'Mingalaba! I\'m Ko Toe Pwar, your money helper.',
+      'mascotChecking': 'Let me check your entries…',
+      'mascotFindingChat': 'Let me find where we left off…',
+      'mascotReadingPhoto': 'I\'m reading your photo…',
+      'mascotCheckBeforeSaving': 'You can check everything before it\'s saved.',
+      'mascotReadOne': 'Done! Please check it before you save.',
+      'mascotReadMany': 'Done! I found {n} entries. Please check them before you save.',
+      'mascotListening': 'I\'m all ears…',
+      'mascotWritingDown': 'Let me write that down…',
+      'mascotBudgetWorking': 'I\'m working out a budget that fits you…',
+      'mascotBudgetLookingOne': 'Looking at your {currency} spending from the last month',
+      'mascotBudgetLookingMany': 'Looking at your {currency} spending from the last {n} months',
+      'mascotBudgetIdea': 'I have an idea! Here\'s a budget for you.',
+      'mascotBudgetFailed': 'Sorry, I couldn\'t finish your budget ideas',
+      'mascotWeekWorking': 'I\'m going through your week…',
+      'mascotMonthWorking': 'I\'m going through your month…',
+      'mascotInsightsReady': 'Your insights are ready! Here\'s what I found.',
+      'mascotNoInsightsTitle': 'I don\'t have any insights for you yet',
+      'mascotNoInsightsBody': 'Add transactions and goals, and I\'ll have something to tell you.',
+      'mascotReportWriting': 'I\'m writing your report…',
+      'mascotReportLeave': 'You can leave this page. I\'ll keep writing.',
+      'mascotReportReady': 'Your report is ready! Here\'s what I found.',
+      'mascotOffline': 'I can\'t get online',
+      'mascotGoalDone': 'You did it!',
       'aiChatDes': 'I can help you analyze your spending, provide insights, and answer questions about your finances.',
       'tryAskingMeSomething': 'Try asking me something like:',
       'aiIsTyping': 'Ko Toe Pwar is thinking…',
@@ -2009,6 +2032,29 @@ class AppLocalizations {
       'unlockFullCapabilities': 'AI နှင့် ပြောဆိုနိုင်သည့် စွမ်းရည်အပြည့်ကို ရယူပါ',
       'upgrade': 'အဆင့်မြှင့်ရန်',
       'helloAi': 'မင်္ဂလာပါ! ကျွန်တော် ကိုတိုးပွားပါ၊ သင့်ငွေကြေး အကူအညီပေးသူပါ။',
+      'mascotChecking': 'သင့်စာရင်းတွေကို ကြည့်နေပါတယ်…', // needs native review
+      'mascotFindingChat': 'အရင်ပြောထားတာတွေကို ရှာနေပါတယ်…', // needs native review
+      'mascotReadingPhoto': 'သင့်ပုံကို ဖတ်နေပါတယ်…', // needs native review
+      'mascotCheckBeforeSaving': 'မသိမ်းခင် အားလုံးကို စစ်ကြည့်နိုင်ပါတယ်။', // needs native review
+      'mascotReadOne': 'ပြီးပါပြီ! မသိမ်းခင် စစ်ကြည့်ပေးပါ။', // needs native review
+      'mascotReadMany': 'ပြီးပါပြီ! စာရင်း {n} ခု တွေ့ပါတယ်။ မသိမ်းခင် စစ်ကြည့်ပေးပါ။', // needs native review
+      'mascotListening': 'နားထောင်နေပါတယ်…', // needs native review
+      'mascotWritingDown': 'ချရေးနေပါတယ်…', // needs native review
+      'mascotBudgetWorking': 'သင်နဲ့ ကိုက်ညီမယ့် ဘတ်ဂျက်ကို တွက်နေပါတယ်…', // needs native review
+      'mascotBudgetLookingOne': 'ပြီးခဲ့တဲ့ 1 လက {currency} သုံးငွေကို ကြည့်နေပါတယ်', // needs native review
+      'mascotBudgetLookingMany': 'ပြီးခဲ့တဲ့ {n} လက {currency} သုံးငွေကို ကြည့်နေပါတယ်', // needs native review
+      'mascotBudgetIdea': 'စိတ်ကူးရပြီ! သင့်အတွက် ဘတ်ဂျက်ပါ။', // needs native review
+      'mascotBudgetFailed': 'တောင်းပန်ပါတယ်၊ ဘတ်ဂျက် အကြံပြုချက် မရလိုက်ပါဘူး', // needs native review
+      'mascotWeekWorking': 'သင့်ရဲ့ အပတ်စဉ် စာရင်းကို ကြည့်နေပါတယ်…', // needs native review
+      'mascotMonthWorking': 'သင့်ရဲ့ လစဉ် စာရင်းကို ကြည့်နေပါတယ်…', // needs native review
+      'mascotInsightsReady': 'သင့်သုံးသပ်ချက်တွေ ရပါပြီ! တွေ့ထားတာတွေ ဒီမှာပါ။', // needs native review
+      'mascotNoInsightsTitle': 'သင့်အတွက် သုံးသပ်ချက် မရှိသေးပါဘူး', // needs native review
+      'mascotNoInsightsBody': 'စာရင်းနဲ့ ရည်မှန်းချက်တွေ ထည့်ပေးပါ၊ ပြောပြစရာ ရှိလာပါလိမ့်မယ်။', // needs native review
+      'mascotReportWriting': 'သင့်အစီရင်ခံစာကို ရေးနေပါတယ်…', // needs native review
+      'mascotReportLeave': 'ဒီစာမျက်နှာက ထွက်လို့ရပါတယ်။ ကျွန်တော် ဆက်ရေးနေပါမယ်။', // needs native review
+      'mascotReportReady': 'သင့်အစီရင်ခံစာ ရပါပြီ! တွေ့ထားတာတွေ ဒီမှာပါ။', // needs native review
+      'mascotOffline': 'အင်တာနက် ချိတ်လို့ မရပါဘူး', // needs native review
+      'mascotGoalDone': 'အောင်မြင်သွားပါပြီ!', // needs native review
       'aiChatDes': 'သင့်သုံးစွဲမှုကို ခွဲခြမ်းစိတ်ဖြာခြင်း၊ ထိုးထွင်းသိမြင်မှုများ ပေးခြင်းနှင့် သင့်ငွေကြေးဆိုင်ရာ မေးခွန်းများကို ဖြေကြားခြင်းတို့ဖြင့် ကျွန်ုပ် ကူညီနိုင်ပါသည်',
       'tryAskingMeSomething': 'ဤကဲ့သို့ မေးကြည့်ပါ:',
       'aiIsTyping': 'ကိုတိုးပွား စဉ်းစားနေသည်…',
@@ -3641,6 +3687,31 @@ class AppLocalizations {
   String get unlockFullCapabilities => translate('unlockFullCapabilities');
   String get upgrade => translate('upgrade');
   String get helloAi => translate('helloAi');
+  String get mascotChecking => translate('mascotChecking');
+  String get mascotFindingChat => translate('mascotFindingChat');
+  String get mascotReadingPhoto => translate('mascotReadingPhoto');
+  String get mascotCheckBeforeSaving => translate('mascotCheckBeforeSaving');
+  String get mascotListening => translate('mascotListening');
+  String get mascotWritingDown => translate('mascotWritingDown');
+  String get mascotBudgetWorking => translate('mascotBudgetWorking');
+  String get mascotBudgetIdea => translate('mascotBudgetIdea');
+  String get mascotBudgetFailed => translate('mascotBudgetFailed');
+  String get mascotWeekWorking => translate('mascotWeekWorking');
+  String get mascotMonthWorking => translate('mascotMonthWorking');
+  String get mascotInsightsReady => translate('mascotInsightsReady');
+  String get mascotNoInsightsTitle => translate('mascotNoInsightsTitle');
+  String get mascotNoInsightsBody => translate('mascotNoInsightsBody');
+  String get mascotReportWriting => translate('mascotReportWriting');
+  String get mascotReportLeave => translate('mascotReportLeave');
+  String get mascotReportReady => translate('mascotReportReady');
+  String get mascotOffline => translate('mascotOffline');
+  String get mascotGoalDone => translate('mascotGoalDone');
+  /// What he says once a photo or a recording gave [n] entries.
+  String mascotRead(int n) => n == 1 ? translate('mascotReadOne') : translate('mascotReadMany').replaceAll('{n}', '$n');
+  String mascotBudgetLooking(String currency, int months) =>
+      translate(months == 1 ? 'mascotBudgetLookingOne' : 'mascotBudgetLookingMany')
+          .replaceAll('{currency}', currency)
+          .replaceAll('{n}', '$months');
   String get aiChatDes => translate('aiChatDes');
   String get tryAskingMeSomething => translate('tryAskingMeSomething');
   String get aiIsTyping => translate('aiIsTyping');

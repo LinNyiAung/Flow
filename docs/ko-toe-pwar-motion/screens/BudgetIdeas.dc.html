@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Budget ideas, working</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: #F6FAF8; color: #101815; font-family: Manrope, system-ui, sans-serif">
+  <header style="height: 64px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 4px">
+    <button aria-label="Go back" style="width: 48px; height: 48px; flex: none; border: 0; background: none; display: grid; place-items: center; color: #101815"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 11H7.83l4.88-4.88c.39-.39.39-1.03 0-1.42a.996.996 0 0 0-1.41 0l-6.59 6.59a.996.996 0 0 0 0 1.41l6.59 6.59a.996.996 0 1 0 1.41-1.41L7.83 13H19c.55 0 1-.45 1-1s-.45-1-1-1z"></path></svg></button>
+    <h1 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; white-space: nowrap">Budget ideas from Ko Toe Pwar</h1>
+  </header>
+  <main role="status" style="flex: 1; min-height: 0; box-sizing: border-box; padding: 32px 32px 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center">
+    <img src="motion/calculate.svg" alt="" style="width: 208px; height: 260px; flex: none">
+    <h2 style="margin: 16px 0 0; font-size: 22px; line-height: 30px; font-weight: 700; text-wrap: balance">I'm working out a budget that fits you…</h2>
+    <p style="margin: 8px 0 0; text-wrap: balance; font-size: 14px; line-height: 21px; font-weight: 500; color: #5A655F">Looking at your kyat spending from the last 3 months</p>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
