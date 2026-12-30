@@ -6,7 +6,10 @@ import 'package:frontend/models/transaction.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/amount_typing.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/utils/text_limits.dart';
 
 import 'support/entry_rows_support.dart';
@@ -150,6 +153,37 @@ void main() {
       expect(find.text(en.validationAmountRequired), findsNothing);
       expect(find.text(en.rowsToFix), findsNothing);
       expect(find.text(en.splitLeft('Ks5,000')), findsNWidgets(2), reason: 'above, and why Save did nothing');
+    });
+
+    testWidgets('a mark that was filled in does not come back while typing', (tester) async {
+      await _splitStored(tester);
+      await tapSave(tester);
+      expect(find.text(en.rowsToFix), findsOneWidget);
+      await fill(tester, 0, amount: '4000');
+      await fill(tester, 1, amount: '6000', sub: 'Groceries');
+      expect(find.text(en.rowsToFix), findsNothing);
+      await fill(tester, 1, amount: '');
+      expect(find.text(en.validationAmountRequired), findsNothing);
+      expect(find.text(en.rowsToFix), findsNothing);
+      expect(find.text(en.splitLeft('Ks6,000')), findsOneWidget, reason: 'above only');
+    });
+
+    testWidgets('an empty extra part is left out, so Save is solid', (tester) async {
+      await _splitStored(tester);
+      await fill(tester, 0, amount: '4000');
+      await fill(tester, 1, amount: '6000', sub: 'Groceries');
+      await _tap(tester, find.byKey(SplitEntryScreen.addPartKey));
+      expect(saveIsOn(tester), isTrue);
+      await tapSave(tester);
+      expect(_parts(0), hasLength(2));
+    });
+
+    testWidgets('a part is taken away with a button of at least 44', (tester) async {
+      await _splitStored(tester);
+      await _tap(tester, find.byKey(SplitEntryScreen.addPartKey));
+      final size = tester.getSize(removeOf(0));
+      expect(size.width, greaterThanOrEqualTo(44));
+      expect(size.height, greaterThanOrEqualTo(44));
     });
 
     testWidgets('a zero is no amount', (tester) async {
@@ -469,4 +503,102 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  group('in sight', () {
+    /// The Split page of an entry of 10,000, opened on an ordinary phone and
+    /// then made [size], with a status and a home bar.
+    Future<void> open(WidgetTester tester, String language, Size size, double text) async {
+      await openScreen(tester, EditTransactionScreen(transaction: _entry()),
+          locale: Locale(language), size: const Size(390, 844), text: text);
+      await _tap(tester, _splitRow);
+      tester.view.physicalSize = size * 3;
+      tester.view.padding = const FakeViewPadding(top: 72, bottom: 48);
+      addTearDown(tester.view.resetPadding);
+      await tester.pumpAndSettle();
+      tester.takeException(); // the edit form under it is not under test here
+    }
+
+    /// Whether all of [what] is on the screen, under the title bar, and nothing
+    /// lies over it.
+    bool inSight(WidgetTester tester, Finder what) {
+      if (what.hitTestable().evaluate().isEmpty) return false;
+      final at = tester.getRect(what);
+      final screen = tester.view.physicalSize / 3;
+      return at.top >= tester.getRect(find.byType(AppBar).last).bottom - 0.5 && at.bottom <= screen.height + 0.5;
+    }
+
+    /// The amount of [row] as it can be read: in the part, or pinned above.
+    void sees(WidgetTester tester, int row, String amount, String reason) {
+      final inPart = find.descendant(of: amountOf(row), matching: find.text(amount));
+      final pinned = find.descendant(of: find.byKey(SplitEntryScreen.pinnedKey), matching: find.text(amount));
+      expect((inPart.evaluate().isNotEmpty && inSight(tester, inPart)) || (pinned.evaluate().isNotEmpty && inSight(tester, pinned)),
+          isTrue,
+          reason: reason);
+    }
+
+    for (final size in const [Size(320, 568), Size(360, 640), Size(390, 844), Size(800, 360)]) {
+      for (final language in ['en', 'my']) {
+        for (final text in [1.0, 1.3, 2.0]) {
+          testWidgets('typing and what Save says: $language ${size.width}x${size.height}, text x$text',
+              (tester) async {
+            final l = language == 'my' ? my : en;
+            await open(tester, language, size, text);
+            // What the server's silence is called, as in the app.
+            ApiService.currentLanguage = language;
+            addTearDown(() => ApiService.currentLanguage = 'en');
+
+            /// Taps [keys] for [row], looking at its amount after each.
+            Future<void> type(int row, String keys) async {
+              await _tap(tester, amountOf(row));
+              var typed = '';
+              for (final key in keys.split(' ')) {
+                await _tap(tester, find.byKey(ValueKey('keypad-$key')));
+                typed = typeAmount(typed, key, decimals: 0);
+                sees(tester, row, 'Ks${shownAmount(typed)}', 'after $key');
+              }
+            }
+
+            /// The message and what can be done are there to be seen.
+            void said(String message) {
+              expect(find.descendant(of: find.byKey(SplitEntryScreen.messageKey), matching: find.text(message)),
+                  findsOneWidget);
+              expect(inSight(tester, find.byKey(SplitEntryScreen.messageKey)), isTrue, reason: message);
+            }
+
+            await type(0, '6 000');
+            if (language == 'my') {
+              await pick(tester, 1, 'အစားအသောက်', 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်');
+            } else {
+              await pick(tester, 1, 'Food', 'Groceries');
+            }
+            // A part without a category, too.
+            await type(1, '1 0 0 0');
+            await _tap(tester, find.byKey(EntryFormPage.saveKey));
+            said(l.splitLeft('Ks3,000'));
+
+            await _tap(tester, amountOf(1));
+            await _tap(tester, _takeRest);
+            saveAnswers.add(lost);
+            await _tap(tester, find.byKey(EntryFormPage.saveKey));
+            said(l.saveMaybeStored);
+            final again = find.text(l.tryAgain);
+            expect(inSight(tester, again), isTrue);
+            await tester.tap(again);
+            await tester.pumpAndSettle();
+            expect(saves, hasLength(2));
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
+    }
+
+    testWidgets('a part without a category, on a low page with large text', (tester) async {
+      await open(tester, 'en', const Size(320, 568), 2.0);
+      await _tap(tester, amountOf(1));
+      for (final key in ['4', '0']) {
+        await _tap(tester, find.byKey(ValueKey('keypad-$key')));
+      }
+      sees(tester, 1, 'Ks40', 'typed');
+    });
+  });
 }

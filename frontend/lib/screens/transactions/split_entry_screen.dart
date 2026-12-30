@@ -37,6 +37,8 @@ class SplitEntryScreen extends StatefulWidget {
 
   static const Key addPartKey = ValueKey('split-add-part');
   static const Key takeRestKey = ValueKey('split-take-rest');
+  static const Key messageKey = ValueKey('split-message');
+  static const Key pinnedKey = ValueKey('split-pinned');
 
   /// The stored entry to split.
   final String transactionId;
@@ -87,6 +89,9 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
   /// The parts scroll and the keypad stays (not so in the smallest cases).
   bool _dockStays = true;
 
+  /// The message above the keypad, to scroll to it.
+  final GlobalKey _messagePlace = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -96,21 +101,51 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     loadCategories();
   }
 
+  /// What is filled in is not marked again, and what a Save found wrong is not
+  /// said again once nothing is.
   @override
-  void rowsChanged() => setState(() => _failed = null);
+  void rowsChanged() => setState(() {
+        _failed = null;
+        _marked.removeWhere(isComplete);
+        if (_canSend) _pointsOut = false;
+      });
 
   @override
-  void categoriesFailed() =>
-      setState(() => _failed = (text: AppLocalizations.of(context).genericErrorOccurred, retry: false));
+  void categoriesFailed() {
+    setState(() => _failed = (text: AppLocalizations.of(context).genericErrorOccurred, retry: false));
+    _showMessage();
+  }
 
-  void _scrollTo(EntryRow row) {
+  /// Scrolls as little as it takes to see what [place] gives, after the next
+  /// frame.
+  void _bringIntoSight(BuildContext? Function() place) {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // The end first: of what is higher than the room, its start stays.
       for (final policy in [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
-        final place = row.key.currentContext;
-        if (!mounted || place == null || !place.mounted) return;
-        await Scrollable.ensureVisible(place, alignmentPolicy: policy, duration: const Duration(milliseconds: 200));
+        final what = mounted ? place() : null;
+        if (what == null || !what.mounted) return;
+        await Scrollable.ensureVisible(what, alignmentPolicy: policy, duration: const Duration(milliseconds: 200));
       }
     });
+  }
+
+  /// The whole part where there is room for it, else its amount.
+  void _scrollTo(EntryRow row) => _bringIntoSight(() {
+        final card = row.key.currentContext;
+        if (card == null || !card.mounted) return null;
+        final room = Scrollable.maybeOf(card)?.position.viewportDimension ?? 0;
+        return (card.size?.height ?? 0) <= room ? card : row.amountPlace.currentContext;
+      });
+
+  /// After a message came up: it takes room from the parts, so the chosen
+  /// amount is brought back; where everything scrolls, the message itself can
+  /// be out of sight.
+  void _showMessage() {
+    if (_dockStays) {
+      _scrollTo(_chosen);
+    } else {
+      _bringIntoSight(() => _messagePlace.currentContext);
+    }
   }
 
   void _choose(EntryRow row) {
@@ -162,11 +197,9 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
 
   void _save() => guardSave(_checkAndSave);
 
-  /// Whether there is nothing to point out: Save is solid then.
-  bool get _ready => _left == 0 && rows.every(isComplete);
-
   /// Whether the parts can be sent: all divided, over at least two of them,
-  /// each with an amount and a category. An empty part is none.
+  /// each with an amount and a category. An empty part is none. Save is solid
+  /// then.
   bool get _canSend => _left == 0 && usedRows.length >= SplitEntryScreen.minParts && usedRows.every(isComplete);
 
   /// Why the parts can't be sent; null when they can.
@@ -190,7 +223,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
         ..addAll(lacking);
       if (lacking.isNotEmpty) _chosen = lacking.first;
     });
-    if (lacking.isNotEmpty) _scrollTo(lacking.first);
+    _showMessage();
   }
 
   Future<void> _checkAndSave() async {
@@ -238,24 +271,18 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
         noteMaybeStored();
       }
       setState(() => _failed = (text: provider.writeError ?? l.genericErrorOccurred, retry: true));
+      _showMessage();
     }
   }
 
   String? _noteOf(EntryRow part) => part.note.trim().isEmpty ? null : part.note.trim();
 
-  EntryNotice? _notice(AppLocalizations l) {
-    if (_failed case final failed?) {
-      return EntryNotice(
-        kind: EntryNoticeKind.error,
-        icon: Icons.error_outline_rounded,
-        text: failed.text,
-        actionLabel: failed.retry ? l.tryAgain : null,
-        onAction: failed.retry ? _save : null,
-      );
-    }
+  /// What is said above the keypad: what a save answered, else what a Save
+  /// found wrong.
+  ({String text, bool retry})? _message(AppLocalizations l) {
+    if (_failed case final failed?) return failed;
     final problem = _pointsOut ? _problem(l) : null;
-    if (problem == null) return null;
-    return EntryNotice(kind: EntryNoticeKind.error, icon: Icons.error_outline_rounded, text: problem);
+    return problem == null ? null : (text: problem, retry: false);
   }
 
   /// Gives the chosen part what the others leave.
@@ -310,27 +337,52 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     final insets = MediaQuery.paddingOf(context);
     final height = constraints.maxHeight - insets.vertical;
     final width = constraints.maxWidth - insets.horizontal;
-    final notice = _notice(l);
     // What is left for the parts. "Make this part" counts also while it is not
-    // there, and the message does not, so that the keys keep their size.
-    double room(EntrySizes sizes, EntryNotice? shown) =>
-        height - sizes.bar - sizes.dockHeight(context, width, shown) - _takeHeight - sizes.dockGap;
+    // there, and the message never does: it takes of this room, so that nothing
+    // on the page moves to another place when it comes.
+    double room(EntrySizes sizes) =>
+        height - sizes.bar - sizes.dockHeight(context, width, null) - _takeHeight - sizes.dockGap;
     // The total and two parts, or else the smallest.
-    final sizes = [EntrySizes.full, EntrySizes.middle].firstWhere(
-      (sizes) => room(sizes, null) >= 340,
-      orElse: () => EntrySizes.small,
-    );
-    // Less than one part to see: then everything scrolls.
-    _dockStays = room(sizes, notice) >= math.max(110, MediaQuery.textScalerOf(context).scale(80));
+    final sizes = [EntrySizes.full, EntrySizes.middle]
+        .firstWhere((sizes) => room(sizes) >= 340, orElse: () => EntrySizes.small);
+    // The width in a card: the page's margins, its padding and outline.
+    final part = EntryRowCard.height(context, width - 48);
+    final amount = EntryRowCard.amountRoom(context);
+    // Less than a whole part, or than an amount under a message: then
+    // everything scrolls.
+    _dockStays = room(sizes) >= math.max(part, amount + sizes.dockGap + 44);
 
+    final message = _message(l);
+    final take = _takeRest(l);
     final dock = EntryDock(
       sizes: sizes,
-      notice: notice,
-      above: _takeRest(l),
+      above: message == null && take == null
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (message != null)
+                  _Message(
+                    key: _messagePlace,
+                    text: message.text,
+                    onRetry: message.retry ? _save : null,
+                    maxHeight: math.max(
+                      44,
+                      _dockStays
+                          ? room(sizes) - amount - sizes.dockGap
+                          // Under the pinned amount.
+                          : height - sizes.bar - _pinnedHeight(context) - 24,
+                    ),
+                  ),
+                if (message != null && take != null) SizedBox(height: sizes.dockGap),
+                if (take != null) take,
+              ],
+            ),
       decimals: _decimals,
       onKey: _type,
       saveLabel: l.save,
-      saveReady: _ready,
+      saveReady: _canSend,
       saving: showsSpinner,
       onSave: _save,
     );
@@ -355,15 +407,69 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
         onEnter: isSaving ? null : _save,
         child: SafeArea(
           bottom: false,
-          // Not lazy lists: a part that lacks something is scrolled to.
+          // Not lazy lists: what lacks something is scrolled to.
           child: _dockStays
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [Expanded(child: SingleChildScrollView(child: parts)), dock],
                 )
-              : SingleChildScrollView(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [parts, dock]),
+              // Landscape, or very large text: everything scrolls, under the
+              // amount that is typed.
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _pinned(context, l),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [parts, dock]),
+                      ),
+                    ),
+                  ],
                 ),
+        ),
+      ),
+    );
+  }
+
+  double _pinnedHeight(BuildContext context) =>
+      MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3).scale(20) * 1.6 + 8;
+
+  /// The chosen part and its amount, which stay while everything scrolls.
+  Widget _pinned(BuildContext context, AppLocalizations l) {
+    final scheme = Theme.of(context).colorScheme;
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
+    // The part says it to a screen reader.
+    return ExcludeSemantics(
+      child: Container(
+        key: SplitEntryScreen.pinnedKey,
+        height: _pinnedHeight(context),
+        color: Theme.of(context).scaffoldBackgroundColor,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                l.splitPart(rows.indexOf(_chosen) + 1),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textScaler: scaler,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              flex: 2,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${_currency.symbol}${shownAmount(_chosen.amount)}',
+                  maxLines: 1,
+                  textScaler: scaler,
+                  style: AppTheme.money(20, weight: FontWeight.w800, color: scheme.onSurface),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -534,4 +640,115 @@ class _DashedOutline extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedOutline old) => old.color != color;
+}
+
+/// What is wrong, above the keypad. A long one scrolls in [maxHeight]; "Try
+/// Again" beside it is always in sight.
+class _Message extends StatefulWidget {
+  const _Message({super.key, required this.text, required this.onRetry, required this.maxHeight});
+
+  final String text;
+  final VoidCallback? onRetry;
+  final double maxHeight;
+
+  @override
+  State<_Message> createState() => _MessageState();
+}
+
+class _MessageState extends State<_Message> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final ink = scheme.onErrorContainer;
+    final style = TextStyle(fontSize: 14, height: 1.43, fontWeight: FontWeight.w600, color: ink);
+    final icon = Icon(Icons.error_outline_rounded, size: 20, color: ink);
+    final text = Scrollbar(
+      controller: _scroll,
+      child: SingleChildScrollView(
+        controller: _scroll,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(widget.text, style: style),
+      ),
+    );
+    final again = widget.onRetry == null
+        ? null
+        : Semantics(
+            button: true,
+            child: InkWell(
+              onTap: widget.onRetry,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        l.tryAgain,
+                        maxLines: 1,
+                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
+                        style: style.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: 44, maxHeight: widget.maxHeight),
+        child: Material(
+          key: SplitEntryScreen.messageKey,
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // "Try Again" goes under the text where beside it would leave
+              // the text a narrow column, and there is height for both.
+              final under = again != null &&
+                  widget.maxHeight >= 120 &&
+                  (constraints.maxWidth < 340 || MediaQuery.textScalerOf(context).scale(14) > 17);
+              final line = Row(
+                children: [
+                  const SizedBox(width: 12),
+                  icon,
+                  const SizedBox(width: 8),
+                  Expanded(child: text),
+                  if (again == null || under)
+                    const SizedBox(width: 12)
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.36),
+                      child: again,
+                    ),
+                ],
+              );
+              return under
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [Flexible(child: line), again],
+                    )
+                  : line;
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }

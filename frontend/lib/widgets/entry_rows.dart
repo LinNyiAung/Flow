@@ -43,6 +43,9 @@ class EntryRow {
   /// Where the row is on the page, to scroll to it.
   final GlobalKey key = GlobalKey();
 
+  /// And where its amount is: a part can be higher than the room for it.
+  final GlobalKey amountPlace = GlobalKey();
+
   CategoryPick? category;
 
   final String _startNote;
@@ -174,6 +177,27 @@ class EntryRowCard extends StatelessWidget {
   static Key noteKey(int index) => ValueKey('row-note-$index');
   static Key removeKey(int index) => ValueKey('row-remove-$index');
 
+  /// Whether a card whose content is [width] wide has its amount on a line of
+  /// its own.
+  static bool stacks(BuildContext context, double width) =>
+      width < 300 || MediaQuery.textScalerOf(context).scale(14) > 17;
+
+  static double _amountHeight(BuildContext context) =>
+      math.max(60, MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3).scale(20) * 1.6);
+
+  /// How high a card is, with a category name of two lines.
+  static double height(BuildContext context, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final line = Localizations.localeOf(context).languageCode == 'my' ? 1.6 : 1.4;
+    final texts = math.max(48.0, 2 * scaler.scale(15) * line + 4) + math.max(44.0, scaler.scale(13) * line + 4);
+    final amount = _amountHeight(context);
+    // Its padding and outline.
+    return 8 + (stacks(context, width) ? texts + amount : math.max(texts, amount));
+  }
+
+  /// How much of a card shows an amount.
+  static double amountRoom(BuildContext context) => _amountHeight(context) + 8;
+
   final EntryRow row;
   final int index;
 
@@ -234,7 +258,7 @@ class EntryRowCard extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     // Beside each other where both can be read, else the amount below.
-    final stacked = constraints.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(14) > 17;
+    final stacked = stacks(context, constraints.maxWidth);
     final remove = onRemove == null
         ? null
         : IconButton(
@@ -242,7 +266,8 @@ class EntryRowCard extends StatelessWidget {
             tooltip: l.removeNamed(name),
             icon: const Icon(Icons.close_rounded, size: 20),
             color: scheme.onSurfaceVariant,
-            visualDensity: VisualDensity.compact,
+            // At least 44 to tap, also where the theme is compact.
+            visualDensity: VisualDensity.standard,
             onPressed: onRemove,
           );
     final texts = Column(
@@ -361,7 +386,10 @@ class EntryRowCard extends StatelessWidget {
         ),
       );
 
-  Widget _amount(BuildContext context, AppLocalizations l) {
+  Widget _amount(BuildContext context, AppLocalizations l) =>
+      KeyedSubtree(key: row.amountPlace, child: _amountButton(context, l));
+
+  Widget _amountButton(BuildContext context, AppLocalizations l) {
     final scheme = Theme.of(context).colorScheme;
     final shown = '${currency.symbol}${shownAmount(row.amount)}';
     final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
@@ -377,7 +405,7 @@ class EntryRowCard extends StatelessWidget {
         onTap: onChoose,
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
-          height: math.max(60, scaler.scale(20) * 1.6),
+          height: _amountHeight(context),
           child: Padding(
             padding: const EdgeInsets.only(left: 4),
             // A long amount shrinks to the width that there is.
