@@ -4,6 +4,7 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:intl/intl.dart';
 
 import '../support/accounts.dart';
@@ -48,33 +49,18 @@ Future<void> saveAdd() async {
   await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
 }
 
-/// Picks a category through the category sheet (first main / first sub
-/// unless names are given).
-Future<(String, String)> pickCategory({String? main, String? sub}) async {
+/// Picks the first category of the category sheet.
+Future<(String, String)> pickCategory() async {
   step('pick category');
   await tap(find.byIcon(Icons.category_rounded).first);
   await waitFor(find.text(L.pickCategoryTitle));
-  final sheetTiles = find.byType(ListTile);
-  await waitFor(sheetTiles);
-  String mainName;
-  if (main != null) {
-    await tap(find.descendant(of: sheetTiles, matching: find.text(main)));
-    mainName = main;
-  } else {
-    final title = (T.widget<ListTile>(sheetTiles.first).title as Text).data!;
-    await tap(sheetTiles.first);
-    mainName = title;
-  }
-  await waitFor(find.text(L.chooseSubCategoryTitle));
-  String subName;
-  final subTiles = find.byType(ListTile);
-  if (sub != null) {
-    await tap(find.descendant(of: subTiles, matching: find.text(sub)));
-    subName = sub;
-  } else {
-    subName = (T.widget<ListTile>(subTiles.first).title as Text).data!;
-    await tap(subTiles.first);
-  }
+  final chips = find.byType(SheetChip);
+  await waitFor(chips);
+  final subName = T.widget<SheetChip>(chips.first).label;
+  // Its group is the first heading of the list.
+  final list = find.ancestor(of: chips.first, matching: find.byType(Column)).first;
+  final mainName = T.widget<Text>(find.descendant(of: list, matching: find.byType(Text)).first).data!;
+  await tap(chips.first);
   await settle(600);
   return (mainName, subName);
 }

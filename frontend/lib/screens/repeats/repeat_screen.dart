@@ -21,7 +21,7 @@ import 'package:frontend/utils/repeat_text.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
@@ -313,7 +313,6 @@ class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
   }
 
   Future<void> _pickCategory() async {
-    final l = AppLocalizations.of(context);
     final List<Category> categories;
     try {
       categories = await ApiService.getCategories(_repeat.type);
@@ -322,46 +321,18 @@ class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
       return;
     }
     if (!mounted) return;
-    final picked = await showAppBottomSheet<(Category, SubCategory)>(
-      context: context,
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Expanded(
-              child: ListView(
-                children: [
-                  for (final cat in categories)
-                    if (cat.subs.isNotEmpty)
-                      ExpansionTile(
-                        initiallyExpanded: cat.subById(_categoryId) != null,
-                        title: Text(categoryLabel(context, cat.mainCategory, cat.nameMy)),
-                        children: [
-                          for (final sub in cat.subs)
-                            ListTile(
-                              title: Text(categoryLabel(context, sub.name, sub.nameMy)),
-                              trailing: sub.id == _categoryId ? const Icon(Icons.check_circle_rounded) : null,
-                              onTap: () => Navigator.pop(sheetContext, (cat, sub)),
-                            ),
-                        ],
-                      ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+    final picked = await showCategorySheet(
+      context,
+      categories: [for (final cat in categories) if (cat.subs.isNotEmpty) cat],
+      chosen: CategoryPick(main: _mainCategory, sub: _subCategory, id: _categoryId),
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _categoryId = picked.$2.id;
-      _mainCategory = picked.$1.mainCategory;
-      _mainCategoryMy = picked.$1.nameMy;
-      _subCategory = picked.$2.name;
-      _subCategoryMy = picked.$2.nameMy;
+      _categoryId = picked.id;
+      _mainCategory = picked.main;
+      _mainCategoryMy = picked.mainMy;
+      _subCategory = picked.sub;
+      _subCategoryMy = picked.subMy;
     });
   }
 
@@ -371,32 +342,16 @@ class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
   }
 
   void _editSchedule() {
-    final l = AppLocalizations.of(context);
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l.repeatLabel, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            RecurrenceSettings(
-              initialRecurrence: TransactionRecurrence(enabled: true, config: _schedule),
-              transactionDate: _repeat.startsAt ?? DateTime.now(),
-              onRecurrenceChanged: (recurrence) {
-                final config = recurrence?.config;
-                if (config != null && mounted) setState(() => _schedule = config);
-              },
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(onPressed: () => Navigator.pop(sheetContext), child: Text(l.doneLabel)),
-            ),
-          ],
-        ),
-      ),
+    showRepeatSheet(
+      context,
+      initial: TransactionRecurrence(enabled: true, config: _schedule),
+      date: _repeat.startsAt ?? DateTime.now(),
+      // A repeat is stopped with its own button.
+      canBeOff: false,
+      onChanged: (recurrence) {
+        final config = recurrence?.config;
+        if (config != null && mounted) setState(() => _schedule = config);
+      },
     );
   }
 

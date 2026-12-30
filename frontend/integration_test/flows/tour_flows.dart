@@ -131,7 +131,7 @@ Future<void> mainScreenTour(AppLocalizations l) async {
     await tap(sw.last);
     await waitFor(find.byType(RecurrenceSettings));
     await settle(2000);
-    for (final f in [l.weekly, l.annually, l.monthly]) {
+    for (final f in [l.weekly, l.yearly, l.monthly]) {
       final ff = find.descendant(of: find.byType(RecurrenceSettings), matching: find.text(f));
       if (ff.evaluate().isNotEmpty) {
         await tap(ff.first);
