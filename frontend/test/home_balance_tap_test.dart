@@ -490,6 +490,26 @@ void main() {
     }
   }
 
+  for (final family in [false, true]) {
+    testWidgets('Accounts opened from the menu (family: $family): Home is read again', (tester) async {
+      final tx = await _pumpHome(tester, family: family);
+      final before = [tx.balanceFetches, tx.listFetches, tx.weekFetches, _budgets.fetches];
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text(AppLocalizations(const Locale('en')).accountsTitle),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Accounts page'), findsOneWidget);
+      expect([tx.balanceFetches, tx.listFetches, tx.weekFetches, _budgets.fetches], before);
+      await tester.tap(find.text('back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HeroCard), findsOneWidget);
+      expect([tx.balanceFetches, tx.listFetches, tx.weekFetches, _budgets.fetches], [for (final n in before) n + 1]);
+    });
+  }
+
   testWidgets('A visit to Settings without Accounts reads nothing again', (tester) async {
     ApiService.httpClientOverride = _noAccounts;
     addTearDown(() => ApiService.httpClientOverride = null);

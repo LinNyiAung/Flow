@@ -12,6 +12,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
+import 'package:frontend/widgets/app_drawer.dart';
 import 'package:frontend/widgets/figure_row.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -123,8 +124,12 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final archived = provider.archivedAccounts;
     final wallets = provider.familyWallet ?? const <FamilyWalletBalance>[];
     final shares = balanceShares(provider.accounts);
+    final fromMenu = AppDrawer.opened(context);
     return Scaffold(
+      drawer: fromMenu ? AppDrawer() : null,
+      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       appBar: AppBar(
+        leading: fromMenu ? const MenuButton() : null,
         title: Text(l.accountsTitle),
         actions: [
           IconButton(
