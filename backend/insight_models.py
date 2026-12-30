@@ -25,3 +25,5 @@ class InsightResponse(BaseModel):
     period_start: Optional[date] = None
     period_end: Optional[date] = None
     is_period_to_date: bool = False
+    # Nothing to report on yet: content is the welcome text, and the app shows its own page instead.
+    is_placeholder: bool = False

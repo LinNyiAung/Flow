@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan limit reached</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; background: #F6FAF8; color: #101815; font-family: Manrope, system-ui, sans-serif">
+  <div style="position: absolute; top: 0; left: 0; right: 0; height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 56px">
+    <img src="motion/face.svg" alt="" style="width: 36px; height: 36px">
+    <div style="font-size: 16px; line-height: 21px; font-weight: 700">Ko Toe Pwar</div>
+  </div>
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.54)"></div>
+  <section role="dialog" aria-labelledby="limit-title" style="position: relative; box-sizing: border-box; padding: 12px 24px 24px; border-radius: 28px 28px 0 0; background: #F6FAF8; display: flex; flex-direction: column; align-items: center; text-align: center">
+    <div aria-hidden="true" style="width: 32px; height: 4px; border-radius: 2px; background: #8A948E"></div>
+    <img src="motion/sleepy.svg" alt="" style="width: 160px; height: 200px; margin-top: 16px">
+    <h1 id="limit-title" style="margin: 14px 0 0; font-size: 20px; line-height: 27px; font-weight: 700">You've reached your limit</h1>
+    <p style="margin: 8px 0 0; font-size: 14px; line-height: 22px; font-weight: 500; color: #5A655F; text-wrap: balance">You've used all of your chat messages. It resets on 1 Jan 2027.</p>
+    <button style="width: 100%; min-height: 52px; margin-top: 20px; border: 0; border-radius: 20px; background: #0B6B54; color: #FFFFFF; font: 600 15px Manrope, system-ui, sans-serif">Upgrade</button>
+    <button style="min-height: 48px; margin-top: 6px; padding: 0 20px; border: 0; background: none; color: #0B6B54; font: 600 14px Manrope, system-ui, sans-serif">Not now</button>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

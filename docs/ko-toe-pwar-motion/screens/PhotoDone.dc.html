@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo, done</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: #F6FAF8; color: #101815; font-family: Manrope, system-ui, sans-serif">
+  <header style="height: 64px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px">
+    <button aria-label="Go back" style="width: 48px; height: 48px; border: 0; background: none; display: grid; place-items: center; color: #101815"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 11H7.83l4.88-4.88c.39-.39.39-1.03 0-1.42a.996.996 0 0 0-1.41 0l-6.59 6.59a.996.996 0 0 0 0 1.41l6.59 6.59a.996.996 0 1 0 1.41-1.41L7.83 13H19c.55 0 1-.45 1-1s-.45-1-1-1z"></path></svg></button>
+    <h1 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600">Image Input</h1>
+  </header>
+  <main style="flex: 1; min-height: 0; box-sizing: border-box; padding: 24px 20px; display: flex; flex-direction: column">
+    <div role="img" aria-label="The photo of the receipt" style="height: 180px; flex: none; border-radius: 20px; overflow: hidden; background: #CBB79A; display: flex; justify-content: center; align-items: flex-start">
+      <div style="width: 168px; height: 240px; margin-top: 22px; box-sizing: border-box; padding: 20px 18px; background: #FFFFFF; transform: rotate(-4deg); display: flex; flex-direction: column; gap: 13px">
+        <div style="width: 84px; height: 9px; align-self: center; border-radius: 3px; background: #3F4A45"></div>
+        <div style="display: flex; justify-content: space-between"><div style="width: 70px; height: 6px; background: #C6D0CB"></div><div style="width: 30px; height: 6px; background: #8A948E"></div></div>
+        <div style="display: flex; justify-content: space-between"><div style="width: 54px; height: 6px; background: #C6D0CB"></div><div style="width: 26px; height: 6px; background: #8A948E"></div></div>
+        <div style="display: flex; justify-content: space-between"><div style="width: 78px; height: 6px; background: #C6D0CB"></div><div style="width: 30px; height: 6px; background: #8A948E"></div></div>
+      </div>
+    </div>
+    <div role="status" style="flex: none; margin-top: 16px; display: flex; align-items: flex-end; gap: 4px">
+      <img src="motion/like.svg" alt="" style="width: 104px; height: 130px; flex: none">
+      <div style="margin-bottom: 48px; padding: 12px 14px; border-radius: 18px 18px 18px 6px; background: #E6EBE8; font-size: 14px; line-height: 21px; font-weight: 600">Done! Please check it before you save.</div>
+    </div>
+    <section style="flex: none; margin-top: 8px; box-sizing: border-box; padding: 18px; border-radius: 16px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(16, 24, 21, 0.08)">
+      <h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 700">Extracted Transaction</h2>
+      <div style="margin-top: 10px; font-size: 28px; line-height: 38px; font-weight: 800; color: #B3261E; font-variant-numeric: tabular-nums">Ks18,500</div>
+      <dl style="margin: 12px 0 0; display: grid; grid-template-columns: 100px minmax(0, 1fr); row-gap: 8px; font-size: 13px; line-height: 18px">
+        <dt style="font-weight: 500; color: #5A655F">Category</dt><dd style="margin: 0; font-weight: 600">Food &gt; Groceries</dd>
+        <dt style="font-weight: 500; color: #5A655F">Date</dt><dd style="margin: 0; font-weight: 600">30 Dec 2026</dd>
+      </dl>
+      <button style="width: 100%; min-height: 52px; margin-top: 18px; border: 0; border-radius: 20px; background: #0B6B54; color: #FFFFFF; font: 600 15px Manrope, system-ui, sans-serif">Save Transaction</button>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

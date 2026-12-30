@@ -16,6 +16,7 @@ import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -169,7 +170,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(MascotWait), findsOneWidget);
     expect(find.textContaining(RegExp('receipt', caseSensitive: false)), findsNothing);
     _reading!.complete(http.Response('{}', 503));
     await _settle(tester);

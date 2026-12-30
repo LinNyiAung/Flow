@@ -79,15 +79,6 @@ class AppTheme {
   static ButtonStyle errorButton(ColorScheme scheme) =>
       FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError);
 
-  /// Series ramp for pies and stacked bars, light mode.
-  static const chartRamp = <Color>[
-    Color(0xFF0B6B54),
-    Color(0xFF2F8E75),
-    Color(0xFF66B79F),
-    Color(0xFFA2D8C7),
-    Color(0xFFD6EDE5),
-  ];
-
   // ── Dark palette ───────────────────────────────────────────────
   static const darkPrimary = Color(0xFF0A7A5E); // filled buttons, keeps white ink
   static const darkPrimaryContainer = Color(0xFF00513F);
@@ -105,15 +96,6 @@ class AppTheme {
   static const darkGoldContainer = Color(0xFF38321A);
   static const darkOnGoldContainer = Color(0xFFF5EFDF);
   static const darkJadeLabel = Color(0xFF9DF2D6);
-
-  /// Chart ramp, dark. Reversed order — light hues read first on dark.
-  static const chartRampDark = <Color>[
-    Color(0xFF7FD9BE),
-    Color(0xFF4FB79A),
-    Color(0xFF2F8E75),
-    Color(0xFF1E6B58),
-    Color(0xFF124A3C),
-  ];
 
   /// Fallback for glyphs Manrope lacks: the bundled Noto Sans Myanmar
   /// (pubspec `fonts:`). Without it the web build shows empty boxes for
@@ -532,10 +514,6 @@ class AppTheme {
       ),
     );
   }
-
-  /// Chart ramp for the active brightness.
-  static List<Color> chartRampFor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? chartRampDark : chartRamp;
 
   /// Categorical series colours, for charts whose slices must be told apart
   /// (e.g. spending by category) — the jade ramp's greens all look alike

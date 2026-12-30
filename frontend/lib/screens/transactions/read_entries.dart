@@ -14,6 +14,7 @@ import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
@@ -34,6 +35,13 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
 
   /// Something was corrected or added: leaving asks first.
   bool isChanged = false;
+
+  /// What the last reading gave, until something is done with it or another
+  /// reading starts: as long, Ko Toe Pwar says that it is there to check.
+  List<HeldEntry>? justRead;
+
+  /// The [entries] that he did not read.
+  final Set<HeldEntry> _typed = {};
 
   /// The book the entries go to when it isn't the app's current one; null: the
   /// current book.
@@ -73,6 +81,7 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
       if (ticks) entry.isOn = true;
       isChanged = true;
       saveError = null;
+      justRead = null;
     });
   }
 
@@ -103,10 +112,13 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
     final typed = await _openForm(AddTransactionScreen(forReview: true, draftBook: book));
     if (typed == null || !mounted) return;
     holdBook();
+    final entry = HeldEntry(typed);
     setState(() {
-      entries.add(HeldEntry(typed));
+      _typed.add(entry);
+      entries.add(entry);
       isChanged = true;
       saveError = null;
+      justRead = null;
     });
   }
 
@@ -143,7 +155,47 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
       book: book,
       toFamily: toFamilyBook,
       together: together,
-      onError: (message) => setState(() => saveError = message),
+      onError: (message) => setState(() {
+        saveError = message;
+        justRead = null;
+      }),
+    );
+  }
+
+  /// Scrolls to what has [key], if it is not all on the screen; to its top
+  /// when it is higher than that (with large text).
+  void showOnScreen(
+    GlobalKey key, [
+    ScrollPositionAlignmentPolicy policy = ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+  ]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = key.currentContext;
+      if (target == null) return;
+      final isHigher = target.size!.height > Scrollable.of(target).position.viewportDimension;
+      Scrollable.ensureVisible(
+        target,
+        alignmentPolicy: isHigher ? ScrollPositionAlignmentPolicy.explicit : policy,
+        // At once behind another page: nothing moves there, and a scroll that
+        // waits to go on takes no taps.
+        duration: TickerMode.of(target) ? const Duration(milliseconds: 300) : Duration.zero,
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// Ko Toe Pwar with a thumbs up, above what was read. Null when that would
+  /// say too much: nothing was read, an amount is missing, or some of it may be
+  /// saved already.
+  Widget? buildReadDone() {
+    final read = justRead;
+    if (read == null || read.isEmpty) return null;
+    if (entries.any((entry) => entry.data.needsAmount || isMarked(entry))) return null;
+    return MascotSays(
+      key: ObjectKey(read), // once for each reading
+      pose: MascotPose.aibuddyHappy,
+      motion: MascotMotion.like,
+      text: AppLocalizations.of(context).mascotRead(entries.where((entry) => !_typed.contains(entry)).length),
+      size: entries.length == 1 ? 110 : 72,
     );
   }
 }

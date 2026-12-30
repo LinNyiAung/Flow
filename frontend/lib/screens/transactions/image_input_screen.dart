@@ -13,6 +13,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -83,6 +84,9 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   /// fails.
   _Reading? _reading;
 
+  /// What shows that a photo is being read.
+  final GlobalKey _readingKey = GlobalKey();
+
   /// The camera or the gallery gave no photo.
   String? _error;
 
@@ -96,6 +100,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     if (initial != null) {
       holdBook();
       entries.add(HeldEntry(initial));
+      justRead = [...entries];
       return;
     }
     final photo = widget.initialPhoto;
@@ -120,6 +125,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       _isProcessing = true;
       _isOpening = true;
       _error = null;
+      justRead = null;
     });
     final Uint8List bytes;
     try {
@@ -169,6 +175,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       _error = null;
       reading.error = null;
     });
+    showOnScreen(_readingKey);
 
     try {
       // Can take up to 90 s.
@@ -196,6 +203,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
         for (final entry in added) {
           _photos[entry] = reading.bytes;
         }
+        justRead = added;
         _reading = null;
         _isProcessing = false;
       });
@@ -298,7 +306,10 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
                   if (photo == null) _buildEmptyCapture(localizations),
                   if (photo != null) _buildImagePreview(localizations, photo, only),
                   if (entries.isEmpty && _isProcessing) _buildScanningPlaceholder(localizations),
-                  if (only != null) _buildExtractedResult(localizations, only),
+                  if (only != null) ...[
+                    if (_buildReplacing(localizations, [only]) case final replacing?) replacing,
+                    _buildExtractedResult(localizations, only),
+                  ],
                 ] else
                   _buildList(localizations),
               ],
@@ -334,18 +345,32 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   /// being read or could not be.
   Widget _buildAddAnother(AppLocalizations localizations) {
     final reading = _reading;
-    if (reading == null) {
-      return AddAnotherButton(onPressed: isSaving || _isProcessing ? null : () => addAnother(_photoChoices()));
-    }
+    if (reading != null && reading.replaces.isEmpty) return _buildReading(localizations, reading);
+    return AddAnotherButton(
+      onPressed: isSaving || _isProcessing || reading != null ? null : () => addAnother(_photoChoices()),
+    );
+  }
+
+  /// The photo that takes the place of [read], under the button that was tapped
+  /// for it; null when there is none.
+  Widget? _buildReplacing(AppLocalizations localizations, List<HeldEntry> read) {
+    final reading = _reading;
+    if (reading == null || !reading.replaces.contains(read.first)) return null;
+    return Padding(padding: const EdgeInsets.only(top: 10), child: _buildReading(localizations, reading));
+  }
+
+  /// A photo that is being read, or could not be, beside what was read before.
+  Widget _buildReading(AppLocalizations localizations, _Reading reading) {
     final error = _isProcessing ? null : reading.error;
     return Container(
+      key: _readingKey,
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
           _thumbnail(reading.bytes, width: double.infinity, height: 96),
-          if (_isProcessing) _buildScanningPlaceholder(localizations),
+          if (_isProcessing) _buildScanningPlaceholder(localizations, isSmall: true),
           if (error != null) _buildReadingError(localizations, error),
           TextButton(
             key: ImageInputScreen.dropPhotoKey,
@@ -370,10 +395,15 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     final walletOnly = ticked.length > 1;
     final notUsed =
         toFamilyBook && walletOnly ? ownAccountPicked(Provider.of<AccountProvider?>(context), ticked) : null;
+    final done = buildReadDone();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(height: 16),
+        // He takes no more room than his own height.
+        if (done == null)
+          SizedBox(height: 16)
+        else
+          Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: done),
         Text(localizations.entriesCount(entries.length), style: Theme.of(context).textTheme.titleMedium),
         SizedBox(height: 6),
         Text(
@@ -436,17 +466,22 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
 
   /// The photo that [read] were read from, the first of which is entry [index],
   /// with "Use a different photo".
-  Widget _photoRow(AppLocalizations localizations, int index, List<HeldEntry> read) => Row(
+  Widget _photoRow(AppLocalizations localizations, int index, List<HeldEntry> read) => Column(
         children: [
-          _thumbnail(_photos[read.first]!, width: 44, height: 44),
-          SizedBox(width: 8),
-          Flexible(
-            child: TextButton(
-              key: ImageInputScreen.otherPhotoKey(index),
-              onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: read),
-              child: Text(localizations.useDifferentPhotoButton),
-            ),
+          Row(
+            children: [
+              _thumbnail(_photos[read.first]!, width: 44, height: 44),
+              SizedBox(width: 8),
+              Flexible(
+                child: TextButton(
+                  key: ImageInputScreen.otherPhotoKey(index),
+                  onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: read),
+                  child: Text(localizations.useDifferentPhotoButton),
+                ),
+              ),
+            ],
           ),
+          if (_buildReplacing(localizations, read) case final replacing?) replacing,
         ],
       );
 
@@ -570,40 +605,33 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     );
   }
 
-  Widget _buildScanningPlaceholder(AppLocalizations localizations) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(top: 20),
-      padding: const EdgeInsets.symmetric(vertical: 40),
-      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(20)),
-      child: Column(
-        children: [
-          Icon(Icons.document_scanner_rounded, size: 40, color: AppTheme.accentFor(context)),
-          SizedBox(height: 14),
-          Text(localizations.analyzingReceipt, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-          SizedBox(height: 14),
-          SizedBox(
-            width: 160,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(color: AppTheme.accentFor(context), backgroundColor: scheme.primaryContainer),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  /// The photo is being read; [isSmall]: for more entries, under the others.
+  Widget _buildScanningPlaceholder(AppLocalizations localizations, {bool isSmall = false}) => Container(
+        key: isSmall ? null : _readingKey,
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 20),
+        padding: EdgeInsets.symmetric(vertical: isSmall ? 12 : 32, horizontal: 16),
+        decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(20)),
+        child: MascotWait(
+          pose: MascotPose.aibuddyHappy,
+          motion: MascotMotion.scan,
+          title: localizations.mascotReadingPhoto,
+          subtitle: localizations.mascotCheckBeforeSaving,
+          size: isSmall ? 120 : 220,
+        ),
+      );
 
   Widget _buildExtractedResult(AppLocalizations localizations, HeldEntry entry) {
     final scheme = Theme.of(context).colorScheme;
     final data = entry.data;
     final isInflow = data.type == TransactionType.inflow;
     final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
+    final done = buildReadDone();
 
-    return Container(
+    final card = Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(top: 20),
+      // He takes no more room than his own height.
+      margin: EdgeInsets.only(top: done == null ? 20 : 8),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Theme.of(context).cardTheme.color,
@@ -733,6 +761,12 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           ),
         ],
       ),
+    );
+    return Column(
+      children: [
+        if (done != null) Padding(padding: const EdgeInsets.only(top: 12), child: done),
+        card,
+      ],
     );
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -28,6 +29,7 @@ import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
+import 'package:frontend/widgets/stays_alive.dart';
 import '../../models/insight.dart';
 import '../../providers/insight_provider.dart';
 import '../../widgets/app_drawer.dart';
@@ -46,6 +48,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
   /// The `insightType` of the Custom tab; weekly / monthly insights are the others.
   static const String _customType = 'custom';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  /// When this screen opened, the insights it has shown since, and the one of
+  /// them that was written while it was open: "Your insights are ready!" is
+  /// said about that one, once.
+  final DateTime _openedAt = DateTime.now();
+  final Set<String> _shown = {};
+  String? _justWritten;
 
   @override
   void initState() {
@@ -169,7 +178,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
     // locked type has nothing to fetch (the server would answer 403).
     if (insightProvider.insightType == _customType) return;
     if (_isTypeLocked(insightProvider)) return;
+    _justWritten = null; // the page is replaced by the wait
     await insightProvider.fetchInsights(language: _wantedLanguage(insightProvider));
+    if (!mounted) return;
+    final insight = insightProvider.insight;
+    if (insight == null) return;
+    // The server answers the same way with a stored insight and with one it
+    // wrote for this request; only the time it was written tells. A time after
+    // now means that the phone's clock is wrong: then nothing is said.
+    final isNew = _shown.add(insight.id) &&
+        !insight.isPlaceholder &&
+        insight.generatedAt.isAfter(_openedAt) &&
+        insight.generatedAt.isBefore(DateTime.now().add(const Duration(seconds: 5)));
+    if (isNew) setState(() => _justWritten = insight.id);
   }
 
   @override
@@ -209,7 +230,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ],
             )
           : RefreshIndicator(
-              onRefresh: _fetchInsights,
+              // Ko Toe Pwar shows the wait: the arrow goes at once.
+              onRefresh: () async => unawaited(_fetchInsights()),
               color: AppTheme.accentFor(context),
               child: typeLocked
                   ? _buildLockedBody(insightProvider)
@@ -225,16 +247,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
     if (insightProvider.isLoading ||
         (insightProvider.insight == null && insightProvider.error == null)) {
-      return _buildLoading(localizations);
+      return _buildLoading(insightProvider, localizations);
     }
 
     // Full-page error only when there is no insight to show. (A failed
     // fetch clears the insight first, so a stale one never appears.)
     if (insightProvider.insight == null) {
-      return insightProvider.error != null
-          ? _buildError(insightProvider, localizations)
-          : _buildEmpty(localizations);
+      return _buildError(insightProvider, localizations);
     }
+    if (insightProvider.insight!.isPlaceholder) return _buildEmpty(insightProvider, localizations);
 
     final scheme = Theme.of(context).colorScheme;
     final insight = insightProvider.insight!;
@@ -257,6 +278,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
           padding: const EdgeInsets.only(bottom: 4),
         ),
         const SizedBox(height: 4),
+        if (insight.id == _justWritten)
+          StaysAlive(
+            key: ValueKey('insights-ready-${insight.id}'),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: MascotSays(
+                pose: MascotPose.ideaHappy,
+                motion: MascotMotion.celebrate,
+                text: localizations.mascotInsightsReady,
+                size: 110,
+              ),
+            ),
+          ),
         _headerCard(insightProvider, periodLabel, scheme),
         const SizedBox(height: 12),
         ..._fullReportSectionCards(insightProvider, insight, scheme),
@@ -594,6 +628,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
       await Navigator.pushNamed(context, '/subscription');
       return;
     }
+    // A translation that has to be fetched takes the page's place for a while:
+    // he doesn't come back with his news after it.
+    if (language == 'mm' && insightProvider.insight?.contentMm == null) _justWritten = null;
     final success = await insightProvider.showLanguage(language);
     if (!mounted || success) return;
     // The server says the plan has no translation (the app's plan was out of
@@ -676,25 +713,23 @@ class _InsightsScreenState extends State<InsightsScreen> {
     );
   }
 
-  Widget _buildLoading(AppLocalizations localizations) {
-    final scheme = Theme.of(context).colorScheme;
+  /// The space above Ko Toe Pwar on a page that he has to himself.
+  double get _spaceAbove => MediaQuery.sizeOf(context).height * 0.09;
+
+  Widget _buildLoading(InsightProvider insightProvider, AppLocalizations localizations) {
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        const Center(child: CircularProgressIndicator()),
-        const SizedBox(height: 24),
-        Center(
-          child: Text(
-            localizations.analyzingYourFinancialData,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Center(
-          child: Text(
-            localizations.thisMayTakeFewSeconds,
-            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-          ),
+        _periodToggle(insightProvider),
+        SizedBox(height: _spaceAbove),
+        MascotWait(
+          pose: MascotPose.ideaHappy,
+          motion: MascotMotion.chart,
+          title: insightProvider.insightType == 'monthly'
+              ? localizations.mascotMonthWorking
+              : localizations.mascotWeekWorking,
+          subtitle: localizations.thisMayTakeFewSeconds,
+          size: 260,
         ),
       ],
     );
@@ -717,18 +752,29 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final planLimit = insightProvider.errorPlanLimit;
     if (planLimit != null) return _buildPlanLimit(planLimit);
     final scheme = Theme.of(context).colorScheme;
-    final (message, details) =
-        _friendlyInsightError(insightProvider.error!, insightProvider.errorStatusCode, localizations,
+    final offline = isConnectionErrorMessage(insightProvider.error);
+    // Without a connection the error itself says what to do.
+    final (message, details) = offline
+        ? (insightProvider.error!, null)
+        : _friendlyInsightError(insightProvider.error!, insightProvider.errorStatusCode, localizations,
             code: insightProvider.errorCode);
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 100, horizontal: 32),
+      padding: EdgeInsets.symmetric(vertical: _spaceAbove, horizontal: 32),
       children: [
-        Center(child: Mascot(MascotPose.forError(insightProvider.error), size: 120)),
+        StaysAlive(
+          child: Center(
+            child: Mascot(
+              MascotPose.forError(insightProvider.error),
+              motion: offline ? MascotMotion.shrug : MascotMotion.oops,
+              size: mascotSizeFor(context, 200),
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
         Center(
           child: Text(
-            localizations.failedToLoadInsights,
-            style: Theme.of(context).textTheme.titleMedium,
+            offline ? localizations.mascotOffline : localizations.failedToLoadInsights,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.4),
             textAlign: TextAlign.center,
           ),
         ),
@@ -764,27 +810,35 @@ class _InsightsScreenState extends State<InsightsScreen> {
     );
   }
 
-  Widget _buildEmpty(AppLocalizations localizations) {
+  Widget _buildEmpty(InsightProvider insightProvider, AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 100, horizontal: 32),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 130),
       children: [
-        const Center(child: Mascot(MascotPose.ideaHappy, size: 120)),
-        const SizedBox(height: 16),
-        Center(
-          child: Text(
-            localizations.noInsightsAvailable,
-            style: Theme.of(context).textTheme.titleMedium,
-            textAlign: TextAlign.center,
+        ..._healthScoreAboveSwitch(scheme),
+        _periodToggle(insightProvider),
+        SizedBox(height: _spaceAbove),
+        StaysAlive(
+          key: const ValueKey('no-insights-yet'),
+          child: Center(
+            child: Mascot(
+              MascotPose.ideaHappy,
+              motion: MascotMotion.idea,
+              size: mascotSizeFor(context, 200),
+            ),
           ),
         ),
+        const SizedBox(height: 16),
+        Text(
+          localizations.mascotNoInsightsTitle,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.4),
+          textAlign: TextAlign.center,
+        ),
         const SizedBox(height: 8),
-        Center(
-          child: Text(
-            localizations.addTransactionsGoalsToGenerateInsights,
-            style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
-            textAlign: TextAlign.center,
-          ),
+        Text(
+          localizations.mascotNoInsightsBody,
+          style: TextStyle(fontSize: 14, height: 1.5, color: scheme.onSurfaceVariant),
+          textAlign: TextAlign.center,
         ),
       ],
     );

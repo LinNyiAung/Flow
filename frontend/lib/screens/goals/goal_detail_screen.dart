@@ -526,8 +526,22 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           // The goal is reached: Ko Toe Pwar with the trophy, above the
           // ACHIEVED header.
           if (achieved) ...[
-            const Center(child: Mascot(MascotPose.trophyJoy, size: 110)),
-            const SizedBox(height: 12),
+            Center(
+              child: Mascot(
+                MascotPose.trophyJoy,
+                motion: MascotMotion.trophy,
+                size: mascotSizeFor(context, 160),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: Text(
+                localizations.mascotGoalDone,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: scheme.onPrimaryContainer),
+              ),
+            ),
+            const SizedBox(height: 16),
           ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -61,6 +61,9 @@ class Insight {
   final DateTime? periodEnd;
   final bool isPeriodToDate;
 
+  /// Nothing to report on yet: [content] is the server's welcome text.
+  final bool isPlaceholder;
+
   Insight({
     required this.id,
     required this.bookId,
@@ -74,6 +77,7 @@ class Insight {
     this.periodStart,
     this.periodEnd,
     this.isPeriodToDate = false,
+    this.isPlaceholder = false,
   });
 
   factory Insight.fromJson(Map<String, dynamic> json) {
@@ -91,6 +95,7 @@ class Insight {
       periodStart: json['period_start'] is String ? parseCalendarDate(json['period_start']) : null,
       periodEnd: json['period_end'] is String ? parseCalendarDate(json['period_end']) : null,
       isPeriodToDate: json['is_period_to_date'] == true,
+      isPlaceholder: json['is_placeholder'] == true,
     );
   }
 }

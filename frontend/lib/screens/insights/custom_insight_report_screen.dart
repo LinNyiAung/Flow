@@ -17,6 +17,7 @@ import 'package:frontend/widgets/insight_markdown.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
+import 'package:frontend/widgets/stays_alive.dart';
 
 /// One saved custom insight: what was asked, the figures of the range and the
 /// written report, in English or (when it exists or can be made) Myanmar.
@@ -45,6 +46,10 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
   /// A delete is under way: the cached report disappears on purpose.
   bool _deleting = false;
   CustomInsight? _lastReport;
+
+  /// It was still being written when this screen showed it: once it is ready,
+  /// Ko Toe Pwar says so. Not for a report that was ready when it was opened.
+  bool _sawPending = false;
 
   @override
   void initState() {
@@ -138,14 +143,18 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
     context.watch<AuthProvider>();
     context.watch<PlanProvider>();
     final l = AppLocalizations.of(context);
+    final current = provider.detail(widget.reportId);
     // While it is being deleted the report is still shown (not a spinner) until
-    // the route has left.
-    final report = provider.detail(widget.reportId) ?? (_deleting ? _lastReport : null);
+    // the route has left; one that was being written, until the finished one is
+    // here.
+    final stays = _deleting || ((_lastReport?.isPending ?? false) && !_notFound && !_failed);
+    final report = current ?? (stays ? _lastReport : null);
     _lastReport = report;
+    if (report?.isPending ?? false) _sawPending = true;
 
     // A report that was still being written had its cached copy dropped when
     // the list saw it finish: fetch the finished one.
-    if (report == null && !_loading && !_notFound && !_failed && !_deleting) {
+    if (current == null && !_loading && !_notFound && !_failed && !_deleting) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _load());
     }
 
@@ -178,9 +187,12 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
     if (report == null) {
       if (_failed) {
         final provider = context.read<CustomInsightProvider>();
+        final offline = isConnectionErrorMessage(provider.lastError);
         return _message(
           icon: Icons.error_outline_rounded,
           pose: MascotPose.forError(provider.lastError),
+          motion: offline ? MascotMotion.shrug : MascotMotion.oops,
+          title: offline ? l.mascotOffline : null,
           text: customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt),
           action: FilledButton.icon(
             key: const Key('custom-report-retry'),
@@ -236,13 +248,39 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
         ),
         const SizedBox(height: 12),
         if (report.isPending)
-          _statusCard(l.customStatusPending, scheme.onSurfaceVariant, spinner: true)
+          _mascotCard(MascotWait(
+            pose: MascotPose.ideaHappy,
+            motion: MascotMotion.laptop,
+            title: l.mascotReportWriting,
+            subtitle: l.mascotReportLeave,
+            size: 220,
+          ))
+        else if (report.status == CustomInsightStatus.refused)
+          _statusCard(l.customStatusRefused, scheme.error)
         else if (!report.isReady)
-          _statusCard(
-            report.status == CustomInsightStatus.refused ? l.customStatusRefused : l.customStatusFailed,
-            scheme.error,
-          )
+          _mascotCard(Column(
+            children: [
+              Mascot(MascotPose.oopsSad, motion: MascotMotion.oops, size: mascotSizeFor(context, 200)),
+              const SizedBox(height: 16),
+              Text(
+                l.customStatusFailed,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.5),
+              ),
+            ],
+          ))
         else ...[
+          if (_sawPending) ...[
+            StaysAlive(
+              child: MascotSays(
+                pose: MascotPose.ideaHappy,
+                motion: MascotMotion.celebrate,
+                text: l.mascotReportReady,
+                size: 110,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (figures != null && figures.currencies.isNotEmpty) ...[
             CustomInsightFigureCards(figures),
             const SizedBox(height: 12),
@@ -271,28 +309,36 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
     );
   }
 
-  Widget _statusCard(String text, Color color, {bool spinner = false}) {
+  Widget _statusCard(String text, Color color) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            if (spinner) ...[
-              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color)),
-            ),
-          ],
+        child: SizedBox(
+          width: double.infinity,
+          child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color)),
         ),
       ),
     );
   }
 
+  Widget _mascotCard(Widget child) => Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+          child: SizedBox(width: double.infinity, child: child),
+        ),
+      );
+
   /// A full-page message. With [pose] (a failure with a retry) Ko Toe Pwar
-  /// stands in for the [icon].
-  Widget _message({required IconData icon, required String text, Key? key, Widget? action, MascotPose? pose}) {
+  /// stands in for the [icon], playing [motion]; a [title] goes above the text.
+  Widget _message({
+    required IconData icon,
+    required String text,
+    String? title,
+    Key? key,
+    Widget? action,
+    MascotPose? pose,
+    MascotMotion? motion,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     return Center(
       child: SingleChildScrollView(
@@ -301,12 +347,25 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
           key: key,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (pose != null) Mascot(pose, size: 120) else Icon(icon, size: 48, color: scheme.onSurfaceVariant),
+            if (pose != null)
+              Mascot(pose, motion: motion, size: mascotSizeFor(context, 200))
+            else
+              Icon(icon, size: 48, color: scheme.onSurfaceVariant),
             const SizedBox(height: 16),
+            if (title != null) ...[
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.4),
+              ),
+              const SizedBox(height: 8),
+            ],
             Text(
               text,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
+              style: title != null
+                  ? TextStyle(color: scheme.onSurfaceVariant)
+                  : Theme.of(context).textTheme.titleMedium,
             ),
             if (action != null) ...[const SizedBox(height: 16), action],
           ],

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ko Toe Pwar chat</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Noto+Sans+Myanmar:wght@400;700&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: #F6FAF8; color: #101815; font-family: Manrope, 'Noto Sans Myanmar', system-ui, sans-serif">
+  <header style="height: 64px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px">
+    <button aria-label="Open menu" style="width: 48px; height: 48px; border: 0; background: none; display: grid; place-items: center; color: #101815"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 18h16c.55 0 1-.45 1-1s-.45-1-1-1H4c-.55 0-1 .45-1 1s.45 1 1 1zm0-5h16c.55 0 1-.45 1-1s-.45-1-1-1H4c-.55 0-1 .45-1 1s.45 1 1 1zM3 7c0 .55.45 1 1 1h16c.55 0 1-.45 1-1s-.45-1-1-1H4c-.55 0-1 .45-1 1z"></path></svg></button>
+    <img src="motion/face.svg" alt="" style="width: 36px; height: 36px; flex: none">
+    <div style="flex: 1; min-width: 0; margin-left: 8px; display: flex; flex-direction: column; gap: 1px">
+      <h1 style="margin: 0; font-size: 16px; line-height: 21px; font-weight: 700">Ko Toe Pwar</h1>
+      <sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}"><div style="font-size: 11px; line-height: 15px; font-weight: 600; color: #0B6B54">Thinking...</div></sc-if>
+      <sc-if value="{{ idle }}" hint-placeholder-val="{{ true }}"><div style="font-size: 11px; line-height: 15px; font-weight: 600; color: #5A655F">Your AI money helper</div></sc-if>
+    </div>
+    <sc-if value="{{ busy }}" hint-placeholder-val="{{ false }}"><button aria-label="Stop response" onClick="{{ stop }}" style="width: 48px; height: 48px; border: 0; background: none; display: grid; place-items: center; color: #B3261E; cursor: pointer"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm3 14H9c-.55 0-1-.45-1-1V9c0-.55.45-1 1-1h6c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1z"></path></svg></button></sc-if>
+    <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}"><button aria-label="Clear history" onClick="{{ clear }}" style="width: 48px; height: 48px; border: 0; background: none; display: grid; place-items: center; color: #101815; cursor: pointer"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 16h2c.55 0 1 .45 1 1s-.45 1-1 1h-2c-.55 0-1-.45-1-1s.45-1 1-1zm0-8h5c.55 0 1 .45 1 1s-.45 1-1 1h-5c-.55 0-1-.45-1-1s.45-1 1-1zm0 4h4c.55 0 1 .45 1 1s-.45 1-1 1h-4c-.55 0-1-.45-1-1s.45-1 1-1zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM13 5h-2l-.71-.71c-.18-.18-.44-.29-.7-.29H6.41c-.26 0-.52.11-.7.29L5 5H3c-.55 0-1 .45-1 1s.45 1 1 1h10c.55 0 1-.45 1-1s-.45-1-1-1z"></path></svg></button></sc-if>
+  </header>
+  <div style="flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 16px 12px; font-size: 12px; line-height: 16px; font-weight: 600; color: #5A655F">
+    <span>Answers:</span>
+    <span style="padding: 6px 12px; border: 1px solid #0B6B54; border-radius: 8px; background: #B9E9D8; color: #05261E">Normal</span>
+    <span style="padding: 6px 12px; border: 1px solid #C6D0CB; border-radius: 8px">Concise</span>
+    <span style="padding: 6px 12px; border: 1px solid #C6D0CB; border-radius: 8px">Detailed</span>
+  </div>
+  <main style="flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 8px 16px">
+    <sc-if value="{{ welcome }}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; align-items: center; text-align: center">
+        <img src="motion/mingalaba.svg" alt="Ko Toe Pwar waving" style="width: 144px; height: 180px">
+        <h2 style="margin: 8px 0 0; font-size: 22px; line-height: 29px; font-weight: 600; letter-spacing: -0.22px; text-wrap: balance">Mingalaba! I'm Ko Toe Pwar, your money helper.</h2>
+        <p style="margin: 6px 0 0; font-size: 13px; line-height: 20px; font-weight: 500; color: #5A655F">I can help you analyze your spending, provide insights, and answer questions about your finances.</p>
+        <div style="align-self: stretch; margin-top: 20px; display: flex; flex-direction: column; gap: 8px; text-align: left">
+          <div style="font-size: 12px; line-height: 16px; font-weight: 700; color: #5A655F">Try asking me something like:</div>
+          <sc-for list="{{ suggestions }}" as="s" hint-placeholder-count="4">
+            <button onClick="{{ s.ask }}" style="min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid #C6D0CB; border-radius: 12px; background: #FFFFFF; color: #101815; font: 600 13px/18px Manrope, system-ui, sans-serif; text-align: left; cursor: pointer"><span>{{ s.q }}</span><svg width="18" height="18" viewBox="0 0 24 24" fill="#0B6B54" aria-hidden="true" style="flex: none"><path d="M9 6c0 .56.45 1 1 1h5.59L4.7 17.89a.996.996 0 1 0 1.41 1.41L17 8.41V14c0 .55.45 1 1 1s1-.45 1-1V6c0-.55-.45-1-1-1h-8c-.55 0-1 .45-1 1z"></path></svg></button>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{ talking }}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <div style="align-self: flex-end; max-width: 300px; box-sizing: border-box; padding: 12px 14px; border-radius: 18px 18px 6px 18px; background: #0B6B54; color: #FFFFFF; font-size: 14px; line-height: 21px; font-weight: 500">{{ question }}</div>
+        <sc-if value="{{ thinking }}" hint-placeholder-val="{{ false }}">
+          <div role="status" style="display: flex; align-items: flex-end; gap: 4px">
+            <img src="motion/thinking.svg" alt="" style="width: 112px; height: 140px; flex: none">
+            <div style="margin-bottom: 40px; padding: 12px 14px; border-radius: 18px 18px 18px 6px; background: #E6EBE8; font-size: 14px; line-height: 21px; font-weight: 500">Let me check your entries…</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ answering }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; align-items: flex-end; gap: 8px">
+            <img src="motion/face-nod.svg" alt="" style="width: 36px; height: 36px; flex: none">
+            <div style="padding: 12px 14px; border-radius: 18px 18px 18px 6px; background: #E6EBE8; font-size: 14px; line-height: 21px; font-weight: 500">{{ shown }}<span aria-hidden="true" style="display: inline-block; width: 7px; height: 15px; margin-left: 3px; vertical-align: -2px; background: #0B6B54"></span></div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; align-items: flex-end; gap: 8px">
+            <img src="motion/face.svg" alt="" style="width: 26px; height: 26px; flex: none">
+            <div style="padding: 12px 14px; border-radius: 18px 18px 18px 6px; background: #E6EBE8; font-size: 14px; line-height: 21px; font-weight: 500">{{ shown }}</div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+  </main>
+  <form onSubmit="{{ send }}" style="flex: none; margin: 8px 16px 16px; padding: 6px 6px 6px 18px; display: flex; align-items: center; gap: 8px; border: 1px solid #C6D0CB; border-radius: 28px; background: #FFFFFF">
+    <input aria-label="Ask about your finances" value="{{ draft }}" onChange="{{ type }}" placeholder="{{ hint }}" style="flex: 1; min-width: 0; height: 44px; border: 0; outline-offset: 4px; background: none; color: #101815; font: 500 15px Manrope, system-ui, sans-serif">
+    <button type="submit" aria-label="Send message" style="width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; display: grid; place-items: center; background: #0B6B54; color: #FFFFFF; cursor: pointer"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m3.4 20.4 17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.993.993 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"></path></svg></button>
+  </form>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["welcome","thinking","answering"],"default":"welcome"},"$preview":{"width":390,"height":844}}'>
+const SAMPLES = [
+  ['How much did I spend on food?', 'You spent Ks412,000 on food this month. Most of it was eating out. Want me to compare it with last month?'],
+  ['How much did I spend this month?', 'You spent Ks1,085,000 this month. Food was the biggest part, then transport.'],
+  ['What are my top spending categories?', 'Your top three this month are food, transport and phone bills.'],
+  ['Give me money-saving tips', 'Start with eating out, your biggest cost this month. A weekly limit for it would be a good first step. Shall we set one?']
+];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const start = (props && props.start) || 'welcome';
+    const a = SAMPLES[0];
+    this.state = { stage: start, question: start === 'welcome' ? '' : a[0], shown: start === 'answering' ? a[1].slice(0, 66) : '', draft: '' };
+  }
+  componentWillUnmount() { this.halt(); }
+  halt() { clearTimeout(this.wait); clearInterval(this.tick); }
+  ask(q) {
+    this.halt();
+    const found = SAMPLES.find((s) => s[0] === q);
+    const answer = found ? found[1] : 'This preview only knows its sample questions. In the app I would answer from your own entries.';
+    this.setState({ stage: 'thinking', question: q, shown: '', draft: '' });
+    this.wait = setTimeout(() => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.setState({ stage: 'done', shown: answer });
+        return;
+      }
+      let n = 0;
+      this.setState({ stage: 'answering', shown: '' });
+      this.tick = setInterval(() => {
+        n += 2;
+        if (n >= answer.length) { this.halt(); this.setState({ stage: 'done', shown: answer }); }
+        else this.setState({ shown: answer.slice(0, n) });
+      }, 60);
+    }, 3200);
+  }
+  renderVals() {
+    const { stage, question, shown, draft } = this.state;
+    const busy = stage === 'thinking' || stage === 'answering';
+    return {
+      question, shown, draft, busy, idle: !busy,
+      welcome: stage === 'welcome', talking: stage !== 'welcome',
+      thinking: stage === 'thinking', answering: stage === 'answering', done: stage === 'done',
+      hint: busy ? 'Ko Toe Pwar is thinking…' : 'Ask me about your finances...',
+      suggestions: SAMPLES.map((s) => ({ q: s[0], ask: () => this.ask(s[0]) })),
+      type: (e) => this.setState({ draft: e.target.value }),
+      send: (e) => { e.preventDefault(); const q = draft.trim(); if (q && !busy) this.ask(q); },
+      stop: () => { this.halt(); this.setState(shown ? { stage: 'done' } : { stage: 'welcome' }); },
+      clear: () => { this.halt(); this.setState({ stage: 'welcome', shown: '', question: '' }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

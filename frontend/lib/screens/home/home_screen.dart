@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/date_parsing.dart';
 import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/models/chat.dart';
 import 'package:frontend/models/plan_status.dart';
@@ -48,7 +49,9 @@ import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/spending_pace_card.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:frontend/widgets/stat_tile.dart';
+import 'package:lottie/lottie.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../providers/budget_provider.dart';
@@ -1227,6 +1230,53 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       headline = localizations.helloAi;
       body = localizations.askAboutYourFinances;
     }
+    // He greets in person only once it is known that nothing was asked yet.
+    final greets = chatProvider.isKnownEmpty;
+
+    // Wraps rather than "…": "ကိုတိုးပွားကို မေးပါ" at 360 px.
+    final askHim = Text(
+      localizations.askAi,
+      style: TextStyle(
+        fontSize: responsive.fs13,
+        fontWeight: FontWeight.w700,
+        color: scheme.tertiary,
+      ),
+    );
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (greets)
+          askHim
+        else
+          Row(
+            children: [
+              const Mascot.face(size: 32),
+              SizedBox(width: responsive.sp8),
+              Flexible(child: askHim),
+            ],
+          ),
+        SizedBox(height: responsive.sp8),
+        Text(
+          headline,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            fontSize: responsive.fontSize(mobile: 15),
+            color: scheme.onTertiaryContainer,
+          ),
+        ),
+        SizedBox(height: responsive.sp6),
+        Text(
+          body,
+          style: TextStyle(
+            fontSize: responsive.fs13,
+            fontWeight: FontWeight.w500,
+            color: scheme.onTertiaryContainer,
+          ),
+          // Beside him there is less room: his own short line is never cut.
+          maxLines: greets ? null : 2,
+          overflow: greets ? null : TextOverflow.ellipsis,
+        ),
+      ],
+    );
 
     return GestureDetector(
       onTap: () => Navigator.pushNamed(context, '/ai-chat'),
@@ -1237,47 +1287,15 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           color: scheme.tertiaryContainer,
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Mascot.face(size: 32),
-                SizedBox(width: responsive.sp8),
-                // Wraps rather than "…": "ကိုတိုးပွားကို မေးပါ" at 360 px.
-                Flexible(
-                  child: Text(
-                    localizations.askAi,
-                    style: TextStyle(
-                      fontSize: responsive.fs13,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.tertiary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: responsive.sp8),
-            Text(
-              headline,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                fontSize: responsive.fontSize(mobile: 15),
-                color: scheme.onTertiaryContainer,
-              ),
-            ),
-            SizedBox(height: responsive.sp6),
-            Text(
-              body,
-              style: TextStyle(
-                fontSize: responsive.fs13,
-                fontWeight: FontWeight.w500,
-                color: scheme.onTertiaryContainer,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
+        child: greets
+            ? Row(
+                children: [
+                  Expanded(child: words),
+                  SizedBox(width: responsive.sp8),
+                  const _GreetingMascot(),
+                ],
+              )
+            : words,
       ),
     );
   }
@@ -1898,4 +1916,99 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       _refreshData();
     }
   }
+}
+
+/// Ko Toe Pwar on the greeting card. The first time each day that he is in
+/// sight (the card is far down the page) he waves, once; otherwise he stands
+/// still.
+class _GreetingMascot extends StatefulWidget {
+  const _GreetingMascot();
+
+  @override
+  State<_GreetingMascot> createState() => _GreetingMascotState();
+}
+
+class _GreetingMascotState extends State<_GreetingMascot> {
+  /// The day of his last wave, on this device.
+  static const _wavedOnKey = 'mascot_waved_on';
+
+  ScrollPosition? _scroll;
+
+  /// This page is the one shown, and animations are on.
+  bool _canWave = false;
+
+  /// The day it was last looked up whether he waved.
+  String? _checkedOn;
+  bool _checking = false;
+  bool _looking = false;
+
+  /// The day he waves for; null while he stands still.
+  String? _waveOf;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scroll = Scrollable.maybeOf(context)?.position;
+    if (scroll != _scroll) {
+      _scroll?.removeListener(_look);
+      _scroll = scroll?..addListener(_look);
+    }
+    _canWave = (ModalRoute.of(context)?.isCurrent ?? true) && !MediaQuery.disableAnimationsOf(context);
+    _look();
+  }
+
+  @override
+  void dispose() {
+    _scroll?.removeListener(_look);
+    super.dispose();
+  }
+
+  /// After the layout: until then he is where he was before the page moved.
+  void _look() {
+    if (_looking) return;
+    _looking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _looking = false;
+      _waveIfDue();
+    });
+  }
+
+  /// His middle is on the page.
+  bool get _inSight {
+    final him = context.findRenderObject();
+    final page = _scroll?.context.storageContext.findRenderObject();
+    if (him is! RenderBox || page is! RenderBox || !him.hasSize) return false;
+    final middle = him.localToGlobal(him.size.center(Offset.zero), ancestor: page).dy;
+    return middle > 0 && middle < page.size.height;
+  }
+
+  Future<void> _waveIfDue() async {
+    if (!mounted || !_canWave || _checking) return;
+    final today = toCalendarDateString(DateTime.now());
+    if (_checkedOn == today || !_inSight) return;
+    _checking = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_wavedOnKey) != today) {
+        // Loaded first, so that he doesn't vanish for a moment before it.
+        await AssetLottie(MascotMotion.wave.asset).load();
+        if (!mounted) return;
+        setState(() => _waveOf = today);
+        await prefs.setString(_wavedOnKey, today);
+      }
+    } catch (e) {
+      debugPrint('Ko Toe Pwar could not wave: $e');
+    } finally {
+      _checkedOn = today;
+      _checking = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Mascot(
+        MascotPose.aibuddyHappy,
+        key: ValueKey(_waveOf),
+        motion: _waveOf == null ? null : MascotMotion.wave,
+        size: mascotSizeFor(context, 120),
+      );
 }

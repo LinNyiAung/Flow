@@ -39,6 +39,10 @@ class ChatProvider with ChangeNotifier {
 
   List<ChatMessage> _messages = [];
   bool _isLoading = false;
+
+  /// The history was read (or just cleared): [_messages] is all there is. Until
+  /// then, or after a read that failed, no messages says nothing.
+  bool _historyKnown = false;
   bool _isSendingMessage = false;
   String? _error;
 
@@ -81,6 +85,9 @@ class ChatProvider with ChangeNotifier {
 
   List<ChatMessage> get messages => _messages;
   bool get isLoading => _isLoading;
+
+  /// There is no conversation in this book, and that is known, not guessed.
+  bool get isKnownEmpty => _historyKnown && _messages.isEmpty;
   bool get isSendingMessage => _isSendingMessage;
   String? get error => _error;
   bool get isStreaming => _isStreaming;
@@ -181,6 +188,7 @@ class ChatProvider with ChangeNotifier {
     _streamSubscription = null;
     ApiService.cancelChatStream();
     _messages = [];
+    _historyKnown = false;
     _isLoading = false;
     _isSendingMessage = false;
     _error = null;
@@ -372,9 +380,11 @@ class ChatProvider with ChangeNotifier {
         _messages = history
             .where((m) => m.content.trim().isNotEmpty)
             .toList();
+        _historyKnown = true;
       }
     } catch (e) {
       if (requestId == _requestId) {
+        _historyKnown = false;
         _error = e.toString().replaceAll('Exception: ', '');
       }
     }
@@ -384,6 +394,7 @@ class ChatProvider with ChangeNotifier {
   }
 
   Future<bool> clearChatHistory() async {
+    final conversation = _conversationId;
     try {
       await _abortActiveStream();
       _streamingIndex = null;
@@ -391,6 +402,7 @@ class ChatProvider with ChangeNotifier {
       _isSendingMessage = false;
       await ApiService.clearChatHistory();
       _messages.clear();
+      if (conversation == _conversationId) _historyKnown = true;
       _currentStreamingMessage = '';
       notifyListeners();
       return true;

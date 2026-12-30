@@ -717,7 +717,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   }
 
   List<Widget> _content(AppLocalizations l) => switch (_page) {
-        _Page.hello => _heading(l.welcomeHelloTitle, l.welcomeHelloBody, MascotPose.aibuddyHappy, 180),
+        _Page.hello => _heading(l.welcomeHelloTitle, l.welcomeHelloBody, MascotPose.aibuddyHappy, MascotMotion.mingalaba, 260),
         _Page.currency => [
             ..._heading(l.welcomeCurrencyTitle, l.welcomeCurrencyBody),
             const SizedBox(height: 16),
@@ -758,7 +758,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
               ..._notRead(l, l.voiceMoveAccountsLoadFailed, _checkAccounts),
           ],
         _Page.reminder => [
-            ..._heading(l.welcomeReminderTitle, l.welcomeReminderBody, MascotPose.mailHappy),
+            ..._heading(l.welcomeReminderTitle, l.welcomeReminderBody, MascotPose.mailHappy, MascotMotion.reminder, 160),
             const SizedBox(height: 16),
             if (_reminderKnown == _Known.yes)
               DailyReminderCard(
@@ -770,7 +770,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
               ..._notRead(l, l.welcomeReminderNotRead, _checkReminder),
           ],
         _Page.ready => [
-            ..._heading(l.welcomeReadyTitle, l.welcomeReadyBody, MascotPose.quickaddJoy, 180),
+            ..._heading(l.welcomeReadyTitle, l.welcomeReadyBody, MascotPose.quickaddJoy, MascotMotion.quickadd, 260),
             const SizedBox(height: 24),
             FilledButton(onPressed: () => _finish(addEntry: true), child: Text(l.welcomeFirstEntry)),
             const SizedBox(height: 8),
@@ -780,9 +780,9 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
           ],
       };
 
-  List<Widget> _heading(String title, String body, [MascotPose? pose, double size = 120]) => [
+  List<Widget> _heading(String title, String body, [MascotPose? pose, MascotMotion? motion, double size = 120]) => [
         if (pose != null) ...[
-          Center(child: Mascot(pose, size: size)),
+          Center(child: Mascot(pose, motion: motion, size: mascotSizeFor(context, size))),
           const SizedBox(height: 16),
         ],
         Semantics(

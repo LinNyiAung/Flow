@@ -19,6 +19,7 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/spending_pace_card.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -146,6 +147,34 @@ void main() {
     await _openHome(tester);
     await _answer(tester, true);
     expect(find.text('is 2 ** 3 = 8?'), findsOneWidget);
+  });
+
+  testWidgets('the chat card greets in person only once the server said that there is no chat', (tester) async {
+    final him = find.byWidgetPredicate((w) => w is Mascot && w.pose == MascotPose.aibuddyHappy);
+    final face = find.byWidgetPredicate((w) => w is Mascot && w.pose == MascotPose.face);
+    await _openHome(tester);
+    expect(him, findsNothing, reason: 'still loading');
+    expect(face, findsOneWidget);
+    await _answer(tester, false);
+    expect(him, findsNothing, reason: 'not known: it could not be read');
+    expect(face, findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await _openHome(tester);
+    await _answer(tester, true);
+    expect(him, findsOneWidget);
+    expect(face, findsNothing);
+
+    // Read again (pull to refresh): he stays while it loads, and goes if it fails.
+    _server = Completer<bool>();
+    final chat = Provider.of<ChatProvider>(tester.element(find.byType(HomeScreen)), listen: false);
+    unawaited(chat.loadChatHistory());
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(chat.isLoading, isTrue);
+    expect(him, findsOneWidget);
+    await _answer(tester, false);
+    expect(him, findsNothing);
+    expect(face, findsOneWidget);
   });
 
   testWidgets('while the figures load it shows no zero and does not say that nothing was spent', (tester) async {

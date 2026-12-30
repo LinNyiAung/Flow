@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/plan_limit_text.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/mascot.dart';
 
 /// Shows the friendly "you've hit your plan's limit" sheet for [error]: what
 /// ran out (or isn't in the plan), when it resets, and an Upgrade button when
@@ -93,15 +94,26 @@ class PlanLimitSheet extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 52,
-          height: 52,
-          decoration: BoxDecoration(
-            color: scheme.tertiaryContainer,
-            shape: BoxShape.circle,
+        // He is only tired when the allowance is used up: a rest doesn't help
+        // with what the plan doesn't have, or with the monthly AI limit.
+        if (error.isLimitReached)
+          Center(
+            child: Mascot(
+              MascotPose.aibuddyHappy,
+              motion: MascotMotion.sleepy,
+              size: mascotSizeFor(context, 140),
+            ),
+          )
+        else
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: scheme.tertiaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(_icon, color: scheme.tertiary, size: 26),
           ),
-          child: Icon(_icon, color: scheme.tertiary, size: 26),
-        ),
         const SizedBox(height: 14),
         Text(
           _title(l),
