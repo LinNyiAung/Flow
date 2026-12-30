@@ -1584,7 +1584,6 @@ class AppLocalizations {
       'split': 'Split',
       'splitHint': 'Divide it over several categories',
       'splitTitle': 'Split entry',
-      'splitExplain': 'Each part becomes an entry of its own, with the same date and account.',
       'splitTotal': 'To divide: {amount}',
       'splitLeft': 'Left to divide: {amount}',
       'splitOver': 'Too much by {amount}',
@@ -3138,7 +3137,6 @@ class AppLocalizations {
       'split': 'ခွဲရန်', // needs native review
       'splitHint': 'အမျိုးအစားများစွာသို့ ခွဲဝေရန်', // needs native review
       'splitTitle': 'စာရင်းကို ခွဲရန်', // needs native review
-      'splitExplain': 'အပိုင်းတစ်ခုချင်းစီသည် ရက်စွဲနှင့် အကောင့်တူသော သီးခြားစာရင်း ဖြစ်သွားပါမည်။', // needs native review
       'splitTotal': 'ခွဲဝေရန် ပမာဏ: {amount}', // needs native review
       'splitLeft': 'ခွဲဝေရန် ကျန်ငွေ: {amount}', // needs native review
       'splitOver': '{amount} ပိုနေသည်', // needs native review
@@ -4872,7 +4870,6 @@ class AppLocalizations {
   String get split => translate('split');
   String get splitHint => translate('splitHint');
   String get splitTitle => translate('splitTitle');
-  String get splitExplain => translate('splitExplain');
   String splitTotal(String amount) => translate('splitTotal').replaceAll('{amount}', amount);
   String splitLeft(String amount) => translate('splitLeft').replaceAll('{amount}', amount);
   String splitOver(String amount) => translate('splitOver').replaceAll('{amount}', amount);

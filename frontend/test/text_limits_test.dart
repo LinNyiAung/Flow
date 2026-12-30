@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
-import 'package:frontend/utils/text_limits.dart';
-import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/note_dialog.dart';
 
 final _en = AppLocalizations(const Locale('en'));
@@ -79,10 +77,5 @@ void main() {
     await tester.tap(find.text(_en.dialogCancel));
     await tester.pumpAndSettle();
     expect(answers.single, isNull);
-  });
-
-  test('a part in Split has the same limit', () {
-    expect(EntryRow().noteLimit, noteMaxLength);
-    expect(EntryRow(note: 'c' * 700).noteLimit, 700);
   });
 }

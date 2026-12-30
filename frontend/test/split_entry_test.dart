@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
@@ -6,6 +7,7 @@ import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/text_limits.dart';
 
 import 'support/entry_rows_support.dart';
 
@@ -55,11 +57,13 @@ void main() {
   });
 
   group('the parts', () {
-    testWidgets('what is left shows live, Save is off until nothing is, the last part takes the rest', (tester) async {
+    testWidgets('what is left shows live, Save is pale until nothing is, the chosen part takes the rest',
+        (tester) async {
       await _splitStored(tester);
-      expect(find.text(en.splitTotal('Ks10,000')), findsOneWidget);
+      expect(find.text('Ks10,000'), findsOneWidget);
       expect(find.text(en.splitLeft('Ks10,000')), findsOneWidget);
       expect(find.descendant(of: categoryOf(0), matching: find.text('Lunch')), findsOneWidget);
+      expect(find.text(en.splitTakeRest('Ks10,000')), findsOneWidget);
       expect(saveIsOn(tester), isFalse);
 
       await fill(tester, 0, amount: '6,000');
@@ -68,10 +72,12 @@ void main() {
       await fill(tester, 1, amount: '5000', sub: 'Groceries');
       expect(find.text(en.splitOver('Ks1,000')), findsOneWidget);
       expect(saveIsOn(tester), isFalse);
+      await tapSave(tester);
+      expect(saves, isEmpty, reason: 'too much');
 
       expect(find.text(en.splitTakeRest('Ks4,000')), findsOneWidget);
       await _tap(tester, _takeRest);
-      expect(textIn(tester, amountOf(1)), '4000');
+      expect(textIn(tester, amountOf(1)), 'Ks4,000');
       expect(find.text(en.splitDone), findsOneWidget);
       expect(_takeRest, findsNothing);
       expect(saveIsOn(tester), isTrue);
@@ -120,64 +126,122 @@ void main() {
       await _splitStored(tester);
       await fill(tester, 0, amount: '6000');
       await fill(tester, 1, amount: '4000');
+      expect(saveIsOn(tester), isFalse);
       await tapSave(tester);
       expect(saves, isEmpty);
       expect(find.text(en.rowsToFix), findsOneWidget);
-      expect(find.text(en.chooseCategoryFallback), findsNWidgets(2));
+      final said = tester.widget<Text>(find.text(en.chooseCategoryFallback));
+      expect(said.style!.color, AppTheme.lightScheme.error);
+
+      await pick(tester, 1, 'Food', 'Groceries');
+      expect(find.text(en.rowsToFix), findsNothing);
+      expect(saveIsOn(tester), isTrue);
     });
 
-    testWidgets('an amount that is wrong says why Save stays off', (tester) async {
+    testWidgets('Save too early says what is missing at each part, until it is filled in', (tester) async {
       await _splitStored(tester);
-      await fill(tester, 0, amount: '5000.50');
-      await fill(tester, 1, amount: '4999.50', sub: 'Groceries');
-      expect(find.text(en.amountTooManyDecimals('MMK')), findsNWidgets(2));
-      expect(saveIsOn(tester), isFalse);
+      await tapSave(tester);
+      expect(saves, isEmpty);
+      expect(find.text(en.rowsToFix), findsOneWidget);
+      expect(find.text(en.validationAmountRequired), findsNWidgets(2));
+      await fill(tester, 0, amount: '4000');
+      expect(find.text(en.validationAmountRequired), findsOneWidget);
+      await fill(tester, 1, amount: '1000', sub: 'Groceries');
+      expect(find.text(en.validationAmountRequired), findsNothing);
+      expect(find.text(en.rowsToFix), findsNothing);
+      expect(find.text(en.splitLeft('Ks5,000')), findsNWidgets(2), reason: 'above, and why Save did nothing');
     });
 
-    for (final (typed, message) in [
-      ('1,5000', en.amountAmbiguousFormat),
-      ('0', en.validationAmountPositive),
-      ('1.2.3', en.validationAmountInvalid),
-      ('12.50', en.amountTooManyDecimals('MMK')),
-      ('1234567890123', en.validationAmountInvalid),
-      // What is no amount is not made one.
-      ('-500', en.validationAmountInvalid),
-      ('5oo', en.validationAmountInvalid),
-      ('1 500', en.validationAmountInvalid),
-    ]) {
-      testWidgets('an amount that is not one, or that kyat does not have, is pointed out: $typed', (tester) async {
-        await _splitStored(tester);
-        await fill(tester, 0, amount: typed);
-        // Leaves the field.
-        await fill(tester, 1, amount: '100', sub: 'Groceries');
-        expect(textIn(tester, amountOf(0)), typed);
-        expect(find.text(message), findsOneWidget);
-        expect(find.text(en.splitLeft('Ks9,900')), findsOneWidget, reason: 'it does not count');
-        expect(saveIsOn(tester), isFalse);
-      });
-    }
-
-    testWidgets('Myanmar digits are digits', (tester) async {
-      await _splitStored(tester, with_: {'amount': 2750});
-      await fill(tester, 0, amount: '1၅၀0');
-      expect(textIn(tester, amountOf(0)), '1500');
-      await fill(tester, 1, amount: '၁,၂၅၀', sub: 'Groceries');
-      expect(find.text(en.splitDone), findsOneWidget);
+    testWidgets('a zero is no amount', (tester) async {
+      await _splitStored(tester);
+      await fill(tester, 0, amount: '0');
+      await fill(tester, 1, amount: '10000', sub: 'Groceries');
       await tapSave(tester);
+      expect(saves, isEmpty);
+      expect(find.text(en.validationAmountPositive), findsOneWidget);
+    });
+
+    testWidgets('the keypad types into the chosen part: a new one is chosen, and another when it goes',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _splitStored(tester);
+      void chosen(int row) {
+        for (var i = 0; amountOf(i).evaluate().isNotEmpty; i++) {
+          expect(
+              tester.getSemantics(amountOf(i)),
+              containsSemantics(
+                  isButton: true, isSelected: i == row, label: en.amountLabel, value: textIn(tester, amountOf(i))),
+              reason: 'part $i');
+        }
+      }
+
+      chosen(0);
+      await press(tester, '7');
+      expect(textIn(tester, amountOf(0)), 'Ks7');
+      await _tap(tester, amountOf(1));
+      chosen(1);
+      await press(tester, '8');
+      expect(textIn(tester, amountOf(1)), 'Ks8');
+      await _tap(tester, find.byKey(SplitEntryScreen.addPartKey));
+      chosen(2);
+      await press(tester, '9');
+      expect(textIn(tester, amountOf(2)), 'Ks9');
+      await _tap(tester, removeOf(2));
+      chosen(1);
+      await press(tester, '1');
+      expect(textIn(tester, amountOf(1)), 'Ks81');
+      semantics.dispose();
+    });
+
+    testWidgets('kyat has 000 and no dot; dollars have the dot', (tester) async {
+      await _splitStored(tester);
+      expect(find.byKey(const ValueKey('keypad-.')), findsNothing);
+      await fill(tester, 0, amount: '5');
+      await _tap(tester, find.byKey(const ValueKey('keypad-000')));
+      expect(textIn(tester, amountOf(0)), 'Ks5,000');
+
+      await _splitStored(tester, with_: {'amount': 20, 'currency': 'usd'});
+      expect(find.byKey(const ValueKey('keypad-000')), findsNothing);
+      await fill(tester, 0, amount: '12.50');
+      expect(textIn(tester, amountOf(0)), r'$12.50');
+      expect(find.text(en.splitLeft(r'$7.50')), findsOneWidget);
+    });
+
+    testWidgets('a computer keyboard types too, Myanmar digits as well, and Enter saves', (tester) async {
+      await _splitStored(tester, with_: {'amount': 2750});
+      Future<void> type(String keys) async {
+        for (final key in keys.split('')) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit1, character: key);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await type('1၅၀0');
+      expect(textIn(tester, amountOf(0)), 'Ks1,500');
+      await _tap(tester, amountOf(1));
+      await type('၁၂၅၀');
+      expect(find.text(en.splitDone), findsOneWidget);
+      await pick(tester, 1, 'Food', 'Groceries');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
       expect([for (final p in _parts(0)) p['amount']], [1500.0, 1250.0]);
     });
 
-    testWidgets('Next on the keyboard goes from the amount to the note', (tester) async {
+    testWidgets('categories that can not be read: said above the keypad, and tried again', (tester) async {
+      categoriesFail = true;
       await _splitStored(tester);
-      await tester.showKeyboard(amountOf(0));
-      await tester.enterText(amountOf(0), '100');
-      await tester.testTextInput.receiveAction(TextInputAction.next);
-      await tester.pumpAndSettle();
-      expect(tester.testTextInput.isVisible, isTrue);
-      tester.testTextInput.enterText('bus');
-      await tester.pumpAndSettle();
-      expect(textIn(tester, noteOf(0)), 'bus');
-      expect(textIn(tester, amountOf(0)), '100');
+      await _tap(tester, categoryOf(1));
+      expect(find.text(en.genericErrorOccurred), findsOneWidget);
+      categoriesFail = false;
+      await pick(tester, 1, 'Food', 'Groceries');
+      expect(find.text(en.genericErrorOccurred), findsNothing);
+      expect(find.descendant(of: categoryOf(1), matching: find.text('Groceries')), findsOneWidget);
+    });
+
+    testWidgets('a note has the limit that notes have', (tester) async {
+      await _splitStored(tester);
+      await _tap(tester, noteOf(1));
+      expect(tester.widget<TextField>(find.byType(TextField)).maxLength, noteMaxLength);
     });
   });
 
@@ -230,8 +294,9 @@ void main() {
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
       await tapSave(tester);
       expect(find.text(en.saveMaybeStored), findsOneWidget);
-      expect(textIn(tester, amountOf(0)), '6000');
-      await tapSave(tester);
+      expect(find.byType(SnackBar), findsNothing, reason: 'said once, above the keypad');
+      expect(textIn(tester, amountOf(0)), 'Ks6,000');
+      await _tap(tester, find.text(en.tryAgain));
       expect(keyOf(saves[1]), isNotEmpty);
       expect(keyOf(saves[1]), keyOf(saves[0]));
       expect(saves[1].body, saves[0].body);
@@ -239,18 +304,23 @@ void main() {
 
     testWidgets('an older kyat entry with cents can still be divided', (tester) async {
       await _splitStored(tester, with_: {'amount': 1000.5});
-      expect(find.text(en.splitTotal('Ks1,000.50')), findsOneWidget);
+      expect(find.text('Ks1,000.50'), findsOneWidget);
+      expect(find.byKey(const ValueKey('keypad-.')), findsOneWidget, reason: 'it has cents');
       await fill(tester, 0, amount: '500');
+      await _tap(tester, amountOf(1));
       await _tap(tester, _takeRest);
-      expect(textIn(tester, amountOf(1)), '500.5');
+      expect(textIn(tester, amountOf(1)), 'Ks500.5');
       expect(find.text(en.splitDone), findsOneWidget);
     });
 
     testWidgets('a note of two lines keeps them when it is changed', (tester) async {
       await _splitStored(tester, with_: {'description': 'rice\nfish'});
-      await typeIn(tester, noteOf(0), 'rice\nfish and');
-      expect(textIn(tester, noteOf(0)), 'rice\nfish and');
-      expect(tester.takeException(), isNull);
+      await setNote(tester, 0, 'rice\nfish and');
+      expect(textIn(tester, noteOf(0)), 'rice fish and', reason: 'on one line here');
+      await fill(tester, 0, amount: '6000');
+      await fill(tester, 1, amount: '4000', sub: 'Groceries');
+      await tapSave(tester);
+      expect(_parts(0).first['description'], 'rice\nfish and');
     });
 
     for (final status in [404, 405]) {
@@ -261,7 +331,9 @@ void main() {
         await fill(tester, 1, amount: '4000', sub: 'Groceries');
         await tapSave(tester);
         expect(find.text(en.splitNotYet), findsOneWidget);
-        expect(textIn(tester, amountOf(1)), '4000');
+        expect(textIn(tester, amountOf(1)), 'Ks4,000');
+        await fill(tester, 1, amount: '3999');
+        expect(find.text(en.splitNotYet), findsNothing, reason: 'until something is changed');
       });
     }
 
@@ -299,9 +371,9 @@ void main() {
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
       await tapSave(tester);
       expect(find.text('server says split_total'), findsOneWidget);
-      expect(textIn(tester, amountOf(0)), '6000');
+      expect(textIn(tester, amountOf(0)), 'Ks6,000');
       expect(textIn(tester, noteOf(0)), 'mine');
-      expect(textIn(tester, amountOf(1)), '4000');
+      expect(textIn(tester, amountOf(1)), 'Ks4,000');
       expect(closedWith, notClosed);
     });
 
@@ -312,7 +384,7 @@ void main() {
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
       await tapSave(tester);
       expect(find.text(en.saveMaybeStored), findsOneWidget);
-      await tester.tap(find.byTooltip(en.close).last);
+      await tester.tap(find.byTooltip(en.goBack).last);
       await tester.pumpAndSettle();
       await tester.tap(find.text(en.discard));
       await tester.pumpAndSettle();
@@ -322,7 +394,7 @@ void main() {
     testWidgets('left without a try, the edit form stays open; leaving asks first when something was typed',
         (tester) async {
       await _splitStored(tester);
-      await tester.tap(find.byTooltip(en.close).last);
+      await tester.tap(find.byTooltip(en.goBack).last);
       await tester.pumpAndSettle();
       expect(find.byType(SplitEntryScreen), findsNothing, reason: 'nothing typed');
       expect(find.byType(EditTransactionScreen), findsOneWidget);
@@ -331,7 +403,7 @@ void main() {
 
       await _tap(tester, _splitRow);
       await fill(tester, 1, amount: '1');
-      await tester.tap(find.byTooltip(en.close).last);
+      await tester.tap(find.byTooltip(en.goBack).last);
       await tester.pumpAndSettle();
       expect(find.text(en.discardChanges), findsOneWidget);
       expect(find.byType(SplitEntryScreen), findsOneWidget);
@@ -371,11 +443,12 @@ void main() {
   });
 
   for (final (language, size, text) in [
-    ('en', const Size(320, 568), 1.0),
-    ('my', const Size(320, 568), 1.0),
-    ('en', const Size(320, 568), 2.0),
-    ('my', const Size(320, 568), 2.0),
-    ('my', const Size(320, 300), 2.0), // the keyboard is open
+    for (final size in const [Size(320, 568), Size(360, 640), Size(360, 740), Size(390, 844)])
+      for (final language in ['en', 'my'])
+        for (final text in [1.0, 1.3, 2.0]) (language, size, text),
+    ('en', const Size(800, 360), 1.0),
+    ('my', const Size(800, 360), 2.0),
+    ('my', const Size(320, 300), 2.0),
   ]) {
     testWidgets('fits: $language ${size.width}x${size.height}, text x$text', (tester) async {
       final l = language == 'my' ? my : en;
@@ -386,9 +459,10 @@ void main() {
       await _tap(tester, _splitRow);
       tester.view.physicalSize = size * 3;
       await tester.pumpAndSettle();
-      await typeIn(tester, amountOf(0), '123,456,789,013');
+      await fill(tester, 0, amount: '123456789013');
       expect(find.text(l.splitOver('Ks1')), findsOneWidget);
-      await typeIn(tester, amountOf(0), '6000');
+      await fill(tester, 0, amount: '6000');
+      await _tap(tester, amountOf(1));
       await _tap(tester, _takeRest);
       await tapSave(tester);
       expect(find.text(l.rowsToFix), findsOneWidget);

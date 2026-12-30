@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:frontend/models/transaction.dart';
@@ -6,13 +7,11 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/money.dart';
-import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/category_sheet.dart';
-import 'package:frontend/widgets/currency_sign.dart';
-import 'package:frontend/utils/text_limits.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
 /// What the edit form hands on to Split, which makes several entries of the
@@ -33,18 +32,13 @@ class EntryStart {
 
 /// One amount with its category and note, in a form that has several.
 class EntryRow {
-  EntryRow({this.category, String note = ''})
-      : note = TextEditingController(text: note),
-        _startNote = note,
+  EntryRow({this.category, this.note = ''})
+      : _startNote = note,
         _startCategory = category;
 
-  final TextEditingController amount = TextEditingController();
-  final TextEditingController note;
-
-  /// The most letters its note can have.
-  late final int noteLimit = lengthLimit(noteMaxLength, _startNote);
-  final FocusNode amountFocus = FocusNode();
-  final FocusNode noteFocus = FocusNode();
+  /// As it was typed on the keypad (see [typeAmount]); empty: none yet.
+  String amount = '';
+  String note;
 
   /// Where the row is on the page, to scroll to it.
   final GlobalKey key = GlobalKey();
@@ -55,24 +49,14 @@ class EntryRow {
   final CategoryPick? _startCategory;
 
   /// Whether anything is in it; a row with nothing is no entry.
-  bool get isUsed => amount.text.trim().isNotEmpty || note.text.trim().isNotEmpty || category != null;
+  bool get isUsed => amount.isNotEmpty || note.trim().isNotEmpty || category != null;
 
   /// Whether something was typed or picked here, beside what it came with.
   bool get hasChanges =>
-      amount.text.isNotEmpty ||
-      note.text != _startNote ||
+      amount.isNotEmpty ||
+      note != _startNote ||
       !(category?.isSame(_startCategory) ?? _startCategory == null);
-
-  void dispose() {
-    amount.dispose();
-    note.dispose();
-    amountFocus.dispose();
-    noteFocus.dispose();
-  }
 }
-
-/// An amount has at most 12 digits before the point (as on the entry forms).
-const double _amountLimit = 1e12;
 
 /// The smallest amount [currency] has, in hundredths: 100 for kyat, 1 for
 /// dollars.
@@ -84,109 +68,55 @@ String rowMoney(int hundredths, Currency currency) => hundredths % smallestUnit(
     ? formatMoney(hundredths / 100, currency)
     : '${currency.symbol}${NumberFormat('#,##0.00', 'en_US').format(hundredths / 100)}';
 
-/// A typed amount in whole hundredths, so that amounts add up exactly; or what
-/// is wrong with it. Decimals that [currency] does not have are wrong, unless
-/// [allowsHundredths] (an older kyat entry can have them).
-({int? hundredths, String? problem}) readRowAmount(
-  AppLocalizations l,
-  String text,
-  Currency currency, {
-  bool allowsHundredths = false,
-}) {
-  if (text.trim().isEmpty) return (hundredths: null, problem: l.validationAmountRequired);
-  final read = parseAmountInput(text);
-  final value = read.value;
-  if (value == null) {
-    return (
-      hundredths: null,
-      problem: switch (read.error) {
-        AmountInputError.notPositive => l.validationAmountPositive,
-        AmountInputError.ambiguous => l.amountAmbiguousFormat,
-        _ => l.validationAmountInvalid,
-      },
-    );
-  }
-  if (value >= _amountLimit) {
-    return (hundredths: null, problem: l.validationAmountInvalid);
-  }
-  final hundredths = (value * 100).round();
-  if (!allowsHundredths && hundredths % smallestUnit(currency) != 0) {
-    return (hundredths: null, problem: l.amountTooManyDecimals(currency.displayCode));
-  }
-  return (hundredths: hundredths, problem: null);
-}
-
 /// The rows of a form with several amounts, and the categories they choose
-/// from. The form calls [startRows] and [loadCategories] once.
+/// from. The form adds its first rows and calls [loadCategories] once.
 mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
   final List<EntryRow> rows = [];
-
-  /// Taken off the page; their fields may still be on it for a frame.
-  final List<EntryRow> _removed = [];
 
   List<Category> _categories = [];
   int _categoryRequest = 0;
   bool _loadingCategories = false;
-
-  /// After a Save that found something wrong, everything that is wrong shows.
-  bool _showsProblems = false;
+  bool get loadingCategories => _loadingCategories;
 
   TransactionType get rowsType;
-  Currency get rowsCurrency;
-
-  /// Whether an amount may have hundredths in a currency that has none.
-  bool get allowsHundredths => false;
 
   /// Something in a row changed, or a row came or went.
   void rowsChanged() => setState(() {});
 
-  void addRow(EntryRow row) {
-    row.amountFocus.addListener(_focusChanged);
-    rows.add(row);
-  }
+  /// The categories could not be read when one was to be picked.
+  void categoriesFailed();
+
+  void addRow(EntryRow row) => rows.add(row);
 
   void removeRow(EntryRow row) {
     rows.remove(row);
-    _removed.add(row);
     rowsChanged();
   }
 
-  // A wrong amount is pointed out once its field is left.
-  void _focusChanged() {
-    if (mounted) setState(() {});
+  /// The amount of [row] in whole hundredths, so that amounts add up exactly;
+  /// or what is wrong with it.
+  ({int? hundredths, String? problem}) amountOf(EntryRow row) {
+    final l = AppLocalizations.of(context);
+    if (row.amount.isEmpty) return (hundredths: null, problem: l.validationAmountRequired);
+    final hundredths = ((typedAmount(row.amount) ?? 0) * 100).round();
+    if (hundredths == 0) return (hundredths: null, problem: l.validationAmountPositive);
+    return (hundredths: hundredths, problem: null);
   }
 
-  ({int? hundredths, String? problem}) amountOf(EntryRow row) =>
-      readRowAmount(AppLocalizations.of(context), row.amount.text, rowsCurrency, allowsHundredths: allowsHundredths);
-
-  /// The sum of the amounts that can be read, in hundredths.
+  /// The sum of the amounts, in hundredths.
   int get rowsTotal => rows.fold(0, (sum, row) => sum + (amountOf(row).hundredths ?? 0));
 
   Iterable<EntryRow> get usedRows => rows.where((row) => row.isUsed);
+
+  /// Whether [row] has an amount and a category.
+  bool isComplete(EntryRow row) => row.category != null && amountOf(row).hundredths != null;
 
   /// What the person typed and picked in the rows, to know a try to save them
   /// again.
   String asTyped() => jsonEncode([
         for (final row in usedRows)
-          [amountOf(row).hundredths, row.category?.id, row.category?.main, row.category?.sub, row.note.text.trim()],
+          [amountOf(row).hundredths, row.category?.id, row.category?.main, row.category?.sub, row.note.trim()],
       ]);
-
-  /// Whether every used row can be saved. If not, the first that can't is
-  /// scrolled to, and all that is wrong is marked.
-  bool checkRows() {
-    for (final row in usedRows) {
-      final amountIsWrong = amountOf(row).hundredths == null;
-      if (!amountIsWrong && row.category != null) continue;
-      setState(() => _showsProblems = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final place = row.key.currentContext;
-        if (!mounted || place == null || !place.mounted) return;
-        Scrollable.ensureVisible(place, alignment: 0.1, duration: const Duration(milliseconds: 250));
-      });
-      return false;
-    }
-    return true;
-  }
 
   /// Reads the categories of [rowsType]; true when they are there.
   Future<bool> loadCategories() async {
@@ -206,13 +136,10 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
     return read != null;
   }
 
-  Future<void> _pickCategory(EntryRow row) async {
-    FocusManager.instance.primaryFocus?.unfocus();
+  Future<void> pickCategory(EntryRow row) async {
     // Not read yet, or not at the first try.
     if (_categories.isEmpty && !await loadCategories()) {
-      if (!mounted || _loadingCategories) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).genericErrorOccurred)));
+      if (mounted && !_loadingCategories) categoriesFailed();
       return;
     }
     if (!mounted) return;
@@ -221,39 +148,10 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
     row.category = pick;
     rowsChanged();
   }
-
-  /// [row] as it is on the page. [name] is what a screen reader calls it;
-  /// [below]: a widget under its amount.
-  Widget entryRow(EntryRow row, {required String name, required bool canRemove, Widget? below}) {
-    final l = AppLocalizations.of(context);
-    final typed = row.amount.text.trim().isNotEmpty;
-    final showsAmount = typed ? _showsProblems || !row.amountFocus.hasFocus : _showsProblems && row.isUsed;
-    return EntryRowCard(
-      key: row.key,
-      row: row,
-      index: rows.indexOf(row),
-      name: name,
-      currency: rowsCurrency,
-      loadingCategories: _loadingCategories,
-      amountProblem: showsAmount ? amountOf(row).problem : null,
-      categoryProblem: _showsProblems && row.isUsed && row.category == null ? l.chooseCategoryFallback : null,
-      onChanged: rowsChanged,
-      onPickCategory: () => _pickCategory(row),
-      onRemove: canRemove ? () => removeRow(row) : null,
-      below: below,
-    );
-  }
-
-  @override
-  void dispose() {
-    for (final row in [...rows, ..._removed]) {
-      row.dispose();
-    }
-    super.dispose();
-  }
 }
 
-/// The amount, category and note of one [EntryRow].
+/// The category, note and amount of one [EntryRow]. The keypad types into the
+/// [chosen] one.
 class EntryRowCard extends StatelessWidget {
   const EntryRowCard({
     super.key,
@@ -261,13 +159,14 @@ class EntryRowCard extends StatelessWidget {
     required this.index,
     required this.name,
     required this.currency,
-    required this.onChanged,
+    required this.chosen,
+    required this.onChoose,
     required this.onPickCategory,
+    required this.onNote,
     this.onRemove,
     this.loadingCategories = false,
     this.amountProblem,
-    this.categoryProblem,
-    this.below,
+    this.categoryProblem = false,
   });
 
   static Key amountKey(int index) => ValueKey('row-amount-$index');
@@ -281,210 +180,223 @@ class EntryRowCard extends StatelessWidget {
   /// "Part 1".
   final String name;
   final Currency currency;
-  final VoidCallback onChanged;
+  final bool chosen;
+  final VoidCallback onChoose;
   final VoidCallback onPickCategory;
+  final VoidCallback onNote;
 
   /// Null where the row can't go.
   final VoidCallback? onRemove;
   final bool loadingCategories;
   final String? amountProblem;
-  final String? categoryProblem;
 
-  final Widget? below;
+  /// The category is missing, and that is pointed out.
+  final bool categoryProblem;
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final amount = TextField(
-      key: amountKey(index),
-      controller: row.amount,
-      focusNode: row.amountFocus,
-      onChanged: (_) => onChanged(),
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      textInputAction: TextInputAction.next,
-      // Not to the category, which is no text field: the keyboard would close.
-      onEditingComplete: row.noteFocus.requestFocus,
-      inputFormatters: const [AmountDigitsFormatter()],
-      decoration: InputDecoration(
-        labelText: l.amountLabel,
-        floatingLabelBehavior: FloatingLabelBehavior.always,
-        isDense: true,
-        prefixIcon: CurrencySign(currency),
-        prefixIconConstraints: const BoxConstraints(minHeight: 48),
-        contentPadding: const EdgeInsets.fromLTRB(0, 14, 12, 14),
-        errorText: amountProblem,
-        errorMaxLines: 4,
-      ),
-    );
-    final category = _categoryField(context, l, scheme);
-    // Side by side where both can be read, else one under the other.
-    final wide = MediaQuery.sizeOf(context).width >= 360 && MediaQuery.textScalerOf(context).scale(14) <= 17;
-
+    final wrong = amountProblem != null || categoryProblem;
     return Semantics(
       container: true,
       explicitChildNodes: true,
       label: name,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+      child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Theme.of(context).cardTheme.color,
           borderRadius: BorderRadius.circular(16),
           boxShadow: const [BoxShadow(color: Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: wide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [Expanded(child: amount), const SizedBox(width: 8), Expanded(child: category)],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [amount, const SizedBox(height: 10), category],
-                    ),
+        child: Material(
+          color: Theme.of(context).cardTheme.color,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              width: 2,
+              color: chosen ? AppTheme.accentFor(context) : (wrong ? scheme.error : Colors.transparent),
             ),
-            if (below != null) below!,
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: noteKey(index),
-                    controller: row.note,
-                    maxLength: row.noteLimit,
-                    buildCounter: counterNearLimit,
-                    focusNode: row.noteFocus,
-                    // A note from the entry forms can have more than one line.
-                    minLines: 1,
-                    maxLines: 3,
-                    onChanged: (_) => onChanged(),
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      labelText: l.descriptionLabel,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                    ),
-                  ),
-                ),
-                if (onRemove == null)
-                  const SizedBox(width: 8)
-                else
-                  IconButton(
-                    key: removeKey(index),
-                    tooltip: l.removeNamed(name),
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: onRemove,
-                  ),
-              ],
+          ),
+          child: GestureDetector(
+            // Anywhere on the part chooses it; the amount is its button.
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: onChoose,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
+              child: LayoutBuilder(builder: _content),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _categoryField(BuildContext context, AppLocalizations l, ColorScheme scheme) {
-    final pick = row.category;
+  Widget _content(BuildContext context, BoxConstraints constraints) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    // Beside each other where both can be read, else the amount below.
+    final stacked = constraints.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(14) > 17;
+    final remove = onRemove == null
+        ? null
+        : IconButton(
+            key: removeKey(index),
+            tooltip: l.removeNamed(name),
+            icon: const Icon(Icons.close_rounded, size: 20),
+            color: scheme.onSurfaceVariant,
+            visualDensity: VisualDensity.compact,
+            onPressed: onRemove,
+          );
+    final texts = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_category(context, l, scheme), _note(context, l, scheme)],
+    );
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          button: true,
-          child: InkWell(
-            key: categoryKey(index),
-            onTap: loadingCategories ? null : onPickCategory,
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: categoryProblem == null ? scheme.outline : scheme.error),
+        Row(
+          crossAxisAlignment: stacked ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          children: [
+            Expanded(child: texts),
+            if (!stacked) ...[
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: BoxConstraints(minWidth: 72, maxWidth: constraints.maxWidth * 0.4),
+                child: _amount(context, l),
               ),
-              child: Row(
-                children: [
-                  if (loadingCategories && pick == null)
-                    const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                  else
-                    Icon(
-                      pick == null ? Icons.category_rounded : iconForCategory(pick.icon, pick.main),
-                      size: 20,
-                      color: pick == null ? scheme.onSurfaceVariant : AppTheme.accentFor(context),
-                    ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      pick == null ? l.chooseCategoryFallback : categoryLabel(context, pick.sub, pick.subMy),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: pick == null ? FontWeight.w500 : FontWeight.w600,
-                        color: pick == null ? scheme.onSurfaceVariant : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+              if (remove == null) const SizedBox(width: 6),
+            ],
+            if (remove != null) remove,
+          ],
         ),
-        if (categoryProblem != null)
+        if (stacked)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Padding(padding: const EdgeInsets.only(right: 6), child: _amount(context, l)),
+          ),
+        if (amountProblem case final problem?)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 0, 0),
-            child: Text(categoryProblem!, style: TextStyle(fontSize: 12, color: scheme.error)),
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+            child: Text(
+              problem,
+              textAlign: TextAlign.end,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
+            ),
           ),
       ],
     );
   }
-}
 
-/// The page of a form with several amounts: [children] scroll, the [footer]
-/// (how many, how much) stays in sight under them.
-class EntryRowsPage extends StatelessWidget {
-  const EntryRowsPage({super.key, required this.children, required this.footer});
-
-  final List<Widget> children;
-  final List<Widget> footer;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          Expanded(
-            // Not a lazy list: a row that is wrong is scrolled to.
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+  Widget _category(BuildContext context, AppLocalizations l, ColorScheme scheme) {
+    final pick = row.category;
+    final ink = categoryProblem ? scheme.error : scheme.onSurface;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: categoryKey(index),
+        onTap: loadingCategories ? null : onPickCategory,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: categoryProblem ? scheme.errorContainer : scheme.secondaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: loadingCategories && pick == null
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Icon(
+                          pick == null ? Icons.category_rounded : iconForCategory(pick.icon, pick.main),
+                          size: 22,
+                          color: categoryProblem ? scheme.onErrorContainer : AppTheme.accentFor(context),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    pick == null ? l.chooseCategoryFallback : categoryLabel(context, pick.sub, pick.subMy),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ink),
+                  ),
+                ),
+              ],
             ),
           ),
-          Container(
-            width: double.infinity,
-            // Large text over the keyboard of a small phone: it scrolls too.
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.4),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardTheme.color,
-              border: Border(top: BorderSide(color: scheme.outline)),
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: SafeArea(
-                top: false,
-                child: DefaultTextStyle.merge(
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
-                  child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 16, runSpacing: 4, children: footer),
+        ),
+      ),
+    );
+  }
+
+  Widget _note(BuildContext context, AppLocalizations l, ColorScheme scheme) => Semantics(
+        button: true,
+        child: InkWell(
+          key: noteKey(index),
+          onTap: onNote,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              // Under the category's name.
+              padding: const EdgeInsets.fromLTRB(58, 0, 6, 4),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                heightFactor: 1,
+                child: Text(
+                  row.note.isEmpty ? l.addNoteHint : row.note.replaceAll('\n', ' '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 ),
               ),
             ),
           ),
-        ],
+        ),
+      );
+
+  Widget _amount(BuildContext context, AppLocalizations l) {
+    final scheme = Theme.of(context).colorScheme;
+    final shown = '${currency.symbol}${shownAmount(row.amount)}';
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
+    return Semantics(
+      button: true,
+      selected: chosen,
+      label: l.amountLabel,
+      value: shown,
+      excludeSemantics: true,
+      onTap: onChoose,
+      child: InkWell(
+        key: amountKey(index),
+        onTap: onChoose,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: math.max(60, scaler.scale(20) * 1.6),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 4),
+            // A long amount shrinks to the width that there is.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                shown,
+                maxLines: 1,
+                textScaler: scaler,
+                style: AppTheme.money(
+                  20,
+                  weight: FontWeight.w800,
+                  color: row.amount.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
