@@ -70,7 +70,7 @@ void main() {
       await _open(tester, language: language);
       expect(_texts(tester, l), [
         l.dashboard,
-        l.menuMoney, l.transactions, l.budgets, l.goals,
+        l.menuMoney, l.transactions, l.accountsTitle, l.budgets, l.goals,
         l.menuAiHelper, l.aiAssistant, l.aiInsights,
         l.menuAnalysis, l.inflowAnalytics, l.outflowAnalytics, l.financialReports, l.familySpending,
         l.subscription, l.badgeFreeMonth, l.settings, l.drawerLogout,

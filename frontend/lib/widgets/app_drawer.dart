@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/widgets/android_download_link.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/plan_badge.dart';
@@ -56,6 +57,18 @@ class AppDrawer extends StatelessWidget {
       Navigator.pushNamed(context, routeName, arguments: _fromMenu);
     }
 
+    /// A move or a balance correction made on Accounts changes what Home shows,
+    /// and Home can't tell: it is read again however the person leaves Accounts,
+    /// unless they signed out there.
+    Future<void> openAccounts() async {
+      // The menu is gone by then.
+      final navigator = Navigator.of(context);
+      final userId = user?.id;
+      navigator.pop();
+      await navigator.pushNamed('/accounts', arguments: _fromMenu);
+      if (navigator.mounted && authProvider.user?.id == userId) await refreshHomeFigures(navigator.context);
+    }
+
     // The rows by what they are for. Plans stands with Settings under the list,
     // where it is always on the screen.
     final groups = <(String?, List<_DrawerNavItem>)>[
@@ -90,6 +103,12 @@ class AppDrawer extends StatelessWidget {
                 MaterialPageRoute(builder: (_) => TransactionsListScreen()),
               );
             },
+          ),
+          _DrawerNavItem(
+            icon: Icons.account_balance_wallet_rounded,
+            label: localizations.accountsTitle,
+            isActive: currentRoute == '/accounts',
+            onTap: openAccounts,
           ),
           _DrawerNavItem(
             icon: Icons.savings_rounded,
