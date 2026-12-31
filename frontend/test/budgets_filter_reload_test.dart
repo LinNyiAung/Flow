@@ -97,10 +97,12 @@ Future<void> _back(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Settings > Accounts and back twice, from whatever is shown.
+/// Settings, Accounts from its menu, and back twice, from whatever is shown.
 Future<void> _visitAccounts(WidgetTester tester) async {
   await _open(tester, '/settings');
-  await tester.tap(find.byKey(SettingsScreen.accountsRowKey));
+  await tester.tap(find.byIcon(Icons.menu_rounded));
+  await tester.pumpAndSettle();
+  await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(_l.accountsTitle)));
   await tester.pumpAndSettle();
   expect(find.text('Accounts page'), findsOneWidget);
   _reads.clear();

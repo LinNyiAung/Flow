@@ -464,18 +464,20 @@ void main() {
     }
   }
 
-  // Home -> Settings (the avatar, or the menu) -> Accounts -> back -> back.
+  // Home -> Settings (the avatar, or the menu) -> its menu -> Accounts -> back -> back.
   for (final viaDrawer in [false, true]) {
     for (final family in [false, true]) {
       testWidgets(
-          'Accounts opened through Settings (${viaDrawer ? 'menu' : 'avatar'}, family: $family): Home is read again',
+          'Accounts opened from the menu on Settings (${viaDrawer ? 'menu' : 'avatar'}, family: $family): Home is read again',
           (tester) async {
         ApiService.httpClientOverride = _noAccounts;
         addTearDown(() => ApiService.httpClientOverride = null);
         final tx = await _pumpHome(tester, family: family);
         await _openSettings(tester, viaDrawer: viaDrawer);
         final before = [tx.balanceFetches, tx.listFetches, tx.weekFetches, _budgets.fetches];
-        await tester.tap(find.byKey(SettingsScreen.accountsRowKey));
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(AppLocalizations(const Locale('en')).accountsTitle)));
         await tester.pumpAndSettle();
         expect(find.text('Accounts page'), findsOneWidget);
         // A move was made there.

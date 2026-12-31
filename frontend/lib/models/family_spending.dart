@@ -1,10 +1,9 @@
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 
-// The Family spending screen's data: `GET /api/family/spending` (one month,
-// per person it was for) and `GET /api/family/spending/person` (one person's
-// month in depth). Amounts are the family book's own split, the same as the
-// Reports "Who we spent on" rows.
+// `GET /api/family/spending/person`: one person's month in depth.
+// Amounts are the family book's own split, the same as the "Who we spent on"
+// rows of `GET /api/family/breakdown`.
 
 String? _string(dynamic v) => v is String ? v : null;
 double _double(dynamic v) => v is num ? v.toDouble() : 0.0;
@@ -22,80 +21,6 @@ DateTime? parseSpendingMonth(dynamic v) {
 /// `YYYY-MM` of [month].
 String spendingMonthParam(DateTime month) =>
     '${month.year.toString().padLeft(4, '0')}-${month.month.toString().padLeft(2, '0')}';
-
-/// One person (or Whole family) in a month.
-class FamilySpendingRow {
-  /// Null for the Whole family row.
-  final String? memberId;
-
-  /// The server's name ("Whole family" in English for that row: show the
-  /// app's own string instead).
-  final String displayName;
-
-  /// `active` or `former`.
-  final String status;
-  final double amount;
-  final double previousAmount;
-
-  const FamilySpendingRow({
-    this.memberId,
-    required this.displayName,
-    this.status = FamilyMember.statusActive,
-    required this.amount,
-    this.previousAmount = 0,
-  });
-
-  bool get isWholeFamily => memberId == null;
-  bool get isFormer => status == FamilyMember.statusFormer;
-
-  factory FamilySpendingRow.fromJson(Map<String, dynamic> json) => FamilySpendingRow(
-        memberId: _string(json['member_id']),
-        displayName: _string(json['display_name']) ?? '',
-        status: _string(json['status']) ?? FamilyMember.statusActive,
-        amount: _double(json['amount']),
-        previousAmount: _double(json['previous_amount']),
-      );
-}
-
-/// `GET /api/family/spending`: one month, largest first.
-class FamilySpendingOverview {
-  final Currency currency;
-
-  /// The 1st of the month.
-  final DateTime month;
-  final double total;
-  final double previousTotal;
-  final List<FamilySpendingRow> rows;
-
-  /// The currencies the family book has spending in.
-  final List<Currency> currencies;
-
-  /// The first month with spending in [currency]; null when there is none.
-  final DateTime? firstMonth;
-
-  const FamilySpendingOverview({
-    required this.currency,
-    required this.month,
-    required this.total,
-    this.previousTotal = 0,
-    required this.rows,
-    this.currencies = const [],
-    this.firstMonth,
-  });
-
-  factory FamilySpendingOverview.fromJson(Map<String, dynamic> json) => FamilySpendingOverview(
-        currency: Currency.fromString(_string(json['currency']) ?? 'usd'),
-        month: parseSpendingMonth(json['month']) ?? DateTime(DateTime.now().year, DateTime.now().month),
-        total: _double(json['total']),
-        previousTotal: _double(json['previous_total']),
-        rows: _maps(json['rows']).map(FamilySpendingRow.fromJson).toList(),
-        currencies: (json['currencies'] is List ? json['currencies'] as List : const [])
-            .whereType<String>()
-            .map(Currency.fromString)
-            .toList(),
-        firstMonth: parseSpendingMonth(json['first_month']),
-      );
-}
 
 class SubCategorySpending {
   final String subCategory;

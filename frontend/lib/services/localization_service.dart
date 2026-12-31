@@ -233,7 +233,6 @@ class AppLocalizations {
       'errorStopRecording': 'Failed to stop recording:',
 
       // Additions for Transactions List Screen
-      'allTransactionsTitle': 'All Transactions',
       'filtersSectionTitle': 'Filters',
       'transactionTypeFilterLabel': 'Transaction Type:',
       'filterChipAll': 'All',
@@ -1415,16 +1414,10 @@ class AppLocalizations {
       'forWhomTitle': 'Who was it for?',
       'forWhomHint': 'Pick one or more people, or the whole family.',
       'wholeFamily': 'Whole family',
-      'familySpending': 'Family spending',
-      'familySpendingTotal': 'Spent on the family',
       'familySpendingMore': '▲ {percent}% vs {month}',
       'familySpendingLess': '▼ {percent}% vs {month}',
       'familySpendingSame': 'Same as {month}',
       'familySpendingNoneBefore': 'Nothing in {month}',
-      'familySpendingNew': 'New',
-      'familySpendingNoneThisMonth': 'No family spending this month.',
-      'familySpendingNoneYet': 'No family spending yet. Spending you add in the family book shows here by person.',
-      'familySpendingCurrency': 'Currency',
       'familySpendingByCategory': 'By category',
       'familySpendingTrend': 'Last 6 months',
       'familySpendingBiggest': 'Biggest entries',
@@ -1611,7 +1604,7 @@ class AppLocalizations {
       'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
       'welcomeAccountsTitle': 'Add your accounts',
       'welcomeAccountsBody': 'Enter what you have now to see your balance.',
-      'welcomeAccountsLater': 'You can also do this later in Settings.',
+      'welcomeAccountsLater': 'You can also do this later under Accounts in the menu.',
       'welcomeAmountNow': 'Amount now',
       'welcomeAddAccount': 'Add another account',
       'welcomeAccountKind': 'What kind of account?',
@@ -1784,7 +1777,6 @@ class AppLocalizations {
       'errorStopRecording': 'အသံသွင်းခြင်း ရပ်ရန် မအောင်မြင်ပါ:',
 
       // Additions for Transactions List Screen
-      'allTransactionsTitle': 'ငွေစာရင်းသွင်းမှုများ အားလုံး',
       'filtersSectionTitle': 'စစ်ထုတ်မှုများ',
       'transactionTypeFilterLabel': 'ငွေစာရင်းသွင်းမှု အမျိုးအစား:',
       'filterChipAll': 'အားလုံး',
@@ -2953,17 +2945,10 @@ class AppLocalizations {
       'forWhomTitle': 'ဘယ်သူ့အတွက်လဲ',
       'forWhomHint': 'တစ်ယောက် သို့မဟုတ် အများကို ရွေးပါ၊ မဟုတ်ရင် မိသားစုတစ်ခုလုံးကို ရွေးပါ။',
       'wholeFamily': 'မိသားစုတစ်ခုလုံး',
-      'familySpending': 'မိသားစု အသုံးစရိတ်',
-      'familySpendingTotal': 'မိသားစုအတွက် သုံးစွဲငွေ',
       'familySpendingMore': '▲ {month}လထက် {percent}% ပိုများပါသည်',
       'familySpendingLess': '▼ {month}လထက် {percent}% လျော့နည်းပါသည်',
       'familySpendingSame': '{month}လနှင့် အတူတူ ဖြစ်ပါသည်',
       'familySpendingNoneBefore': '{month}လတွင် သုံးစွဲမှု မရှိခဲ့ပါ',
-      'familySpendingNew': 'အသစ်',
-      'familySpendingNoneThisMonth': 'ဤလတွင် မိသားစု သုံးစွဲမှု မရှိပါ။',
-      'familySpendingNoneYet':
-          'မိသားစု သုံးစွဲမှု မရှိသေးပါ။ မိသားစုစာအုပ်တွင် ထည့်သော သုံးစွဲမှုများကို လူအလိုက် ဤနေရာတွင် ပြပါမည်။',
-      'familySpendingCurrency': 'ငွေကြေး',
       'familySpendingByCategory': 'အမျိုးအစားအလိုက်',
       'familySpendingTrend': 'ပြီးခဲ့သော ၆ လ',
       'familySpendingBiggest': 'အများဆုံး သုံးစွဲမှုများ',
@@ -3150,7 +3135,7 @@ class AppLocalizations {
       'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
       'welcomeAccountsTitle': 'သင့်အကောင့်များကို ထည့်ပါ', // needs native review
       'welcomeAccountsBody': 'လက်ကျန်ငွေ မှန်ရန် ယခု ရှိတဲ့ ငွေ ထည့်ပါ။', // needs native review
-      'welcomeAccountsLater': 'နောက်မှလည်း ဆက်တင်များတွင် ထည့်နိုင်ပါတယ်။', // needs native review
+      'welcomeAccountsLater': 'နောက်မှလည်း မီနူးရှိ အကောင့်များတွင် ထည့်နိုင်ပါတယ်။', // needs native review
       'welcomeAmountNow': 'ယခု ရှိငွေ', // needs native review
       'welcomeAddAccount': 'နောက်ထပ် အကောင့် ထည့်ရန်', // needs native review
       'welcomeAccountKind': 'ဘယ်လို အကောင့်လဲ', // needs native review
@@ -3338,7 +3323,6 @@ class AppLocalizations {
 
 
   // Transactions List Screen Getters
-  String get allTransactionsTitle => translate('allTransactionsTitle');
   String get filtersSectionTitle => translate('filtersSectionTitle');
   String get transactionTypeFilterLabel => translate('transactionTypeFilterLabel');
   String get filterChipAll => translate('filterChipAll');
@@ -4703,8 +4687,6 @@ class AppLocalizations {
 
   /// "For whom" with nobody picked (no tags).
   String get wholeFamily => translate('wholeFamily');
-  String get familySpending => translate('familySpending');
-  String get familySpendingTotal => translate('familySpendingTotal');
 
   /// This month's spending against [month]'s, [percent] more or (below 0) less;
   /// null when nothing was spent then.
@@ -4718,11 +4700,6 @@ class AppLocalizations {
     return translate(key).replaceAll('{percent}', '${percent?.abs()}').replaceAll('{month}', formatShortMonth(month));
   }
 
-  /// Against a month with nothing in it, beside one row's amount.
-  String get familySpendingNew => translate('familySpendingNew');
-  String get familySpendingNoneThisMonth => translate('familySpendingNoneThisMonth');
-  String get familySpendingNoneYet => translate('familySpendingNoneYet');
-  String get familySpendingCurrency => translate('familySpendingCurrency');
   String get familySpendingByCategory => translate('familySpendingByCategory');
   String get familySpendingTrend => translate('familySpendingTrend');
   String get familySpendingBiggest => translate('familySpendingBiggest');

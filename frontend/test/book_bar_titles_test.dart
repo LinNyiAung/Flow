@@ -82,7 +82,7 @@ Map<String, (Widget Function(), String Function(AppLocalizations l))> get _scree
       'insights': (() => InsightsScreen(), (l) => l.aiInsights),
       'repeats': (() => const RepeatsScreen(), (l) => l.repeatsTitle),
       'reports': (() => ReportsScreen(), (l) => l.financialReports),
-      'transactions': (() => TransactionsListScreen(), (l) => l.allTransactionsTitle),
+      'transactions': (() => TransactionsListScreen(), (l) => l.transactions),
       'chat': (() => AiChatScreen(), (l) => l.aiAssistant),
     };
 

@@ -190,6 +190,7 @@ final Map<String, Widget Function()> _others = {
   'family invite': () => const FamilyInviteScreen(),
   "a person's month": () => FamilyPersonSpendingScreen(
         month: DateTime(2026, 12),
+        firstMonth: DateTime(2026),
         currency: Currency.mmk,
         memberId: 'm1',
         displayName: 'Ma Ma',

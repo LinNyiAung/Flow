@@ -431,7 +431,6 @@ void main() {
           testWidgets('Settings, ${has.name} ($at)', (tester) async {
             await _show(tester, SettingsScreen(), phone: phone, scale: scale, language: language, has: has,
                 then: () async {
-              expect(tester.widget<Text>(find.textContaining('KBZPay')).data, contains('WavePay'));
               await _lookThrough(tester);
             });
             _expectNoProblems();

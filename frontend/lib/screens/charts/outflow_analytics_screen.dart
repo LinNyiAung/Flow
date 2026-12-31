@@ -16,6 +16,7 @@ import 'package:frontend/widgets/account_filter.dart';
 import 'package:frontend/widgets/account_narrowing.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/by_account_card.dart';
+import 'package:frontend/widgets/by_person_card.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/money_axis.dart';
@@ -23,19 +24,30 @@ import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../models/account.dart';
+import '../../models/family.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
 import '../../services/localization_service.dart';
 import '../../widgets/app_drawer.dart';
+import '../family/family_person_spending_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
 
 enum TimePeriod { daily, monthly, yearly, custom }
 
 class OutflowAnalyticsScreen extends StatefulWidget {
-  const OutflowAnalyticsScreen({super.key, this.transactionLoader = ApiService.getTransactions});
+  const OutflowAnalyticsScreen({
+    super.key,
+    this.transactionLoader = ApiService.getTransactions,
+    this.byPersonLoader = ApiService.getFamilyBreakdown,
+    this.personLoader = ApiService.getFamilyPersonSpending,
+  });
 
   /// Where the transactions come from; replaceable in tests.
   final TransactionLoader transactionLoader;
+
+  /// The family book only: the amounts by person, and one person's month.
+  final ByPersonLoader byPersonLoader;
+  final PersonSpendingLoader personLoader;
 
   @override
   _OutflowAnalyticsScreenState createState() => _OutflowAnalyticsScreenState();
@@ -58,6 +70,10 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
   int _touchedPieIndex = -1;
   int _touchedBarIndex = -1;
   bool _isLoading = false;
+
+  /// The first and last day of the entries shown.
+  DateTime _shownFrom = DateTime(2020);
+  DateTime _shownTo = DateTime(2020);
 
   Currency? _selectedCurrency;
 
@@ -181,6 +197,8 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
           }
           return t.type == TransactionType.outflow;
         }).toList();
+        _shownFrom = startDate;
+        _shownTo = endDate;
         _recomputeDerivedData();
         _isLoading = false;
       });
@@ -216,6 +234,32 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
     final sortedEntries = categoryTotals.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return Map.fromEntries(sortedEntries);
+  }
+
+  /// Opens the page of a person, at the last month in which something shown
+  /// here was spent on them.
+  void _openPerson(BreakdownRow person) {
+    final months = [
+      for (final t in allEntries)
+        if (person.isWholeFamily ? t.forWhom.isEmpty : t.forWhom.contains(person.memberId))
+          DateTime(t.date.toLocal().year, t.date.toLocal().month),
+    ]..sort();
+    final now = DateTime.now();
+    final allTime = _shownFrom == DateTime(2020);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FamilyPersonSpendingScreen(
+          month: months.isEmpty ? DateTime(now.year, now.month) : months.last,
+          // A custom period doesn't know what was spent before it.
+          firstMonth: allTime && months.isNotEmpty ? months.first : DateTime(2020),
+          currency: _selectedCurrency ?? Currency.mmk,
+          memberId: person.memberId,
+          displayName: person.displayName,
+          loader: widget.personLoader,
+        ),
+      ),
+    );
   }
 
   /// How the bar chart groups transactions for the selected period.
@@ -453,6 +497,14 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                   const SizedBox(height: 16),
                   _buildCompositionInsight(categoryData, totalSpending),
                   const SizedBox(height: 16),
+                  if (isFamilyBook(context))
+                    ByPersonCard(
+                      start: _shownFrom,
+                      end: _shownTo,
+                      currency: _selectedCurrency ?? Currency.mmk,
+                      loader: widget.byPersonLoader,
+                      onSelected: _openPerson,
+                    ),
                 ],
                 if (accountRows.length >= 2) ...[
                   ByAccountCard(

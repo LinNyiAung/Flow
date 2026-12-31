@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/app_navigator.dart';
@@ -118,7 +118,8 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('personal: the chip says Personal with the person icon and ▾', (tester) async {
-    await _pump(tester, family: _FakeFamily(), books: BookModeProvider());
+    // Wide enough for all of it in the test font (each letter as wide as it is high).
+    await _pump(tester, family: _FakeFamily(), books: BookModeProvider(), width: 560);
     expect(_inChip(find.text('Personal')), findsOneWidget);
     expect(_inChip(find.byIcon(Icons.person_rounded)), findsOneWidget);
     expect(_inChip(find.byIcon(Icons.expand_more_rounded)), findsOneWidget);
@@ -304,6 +305,28 @@ void main() {
     final handle = tester.ensureSemantics();
     expect(find.bySemanticsLabel(en.bookChipLabel('Aung family')), findsOneWidget);
     handle.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  // In the test font a letter is as wide as it is high, plus the theme's
+  // letter spacing.
+  const personal = 8 * (14 + 0.25);
+  const wholePersonal = 8 + 16 + 5 + personal + 8;
+
+  testWidgets('the ▾ goes before "Personal" is cut', (tester) async {
+    await _pump(tester, family: _FakeFamily(), books: BookModeProvider(), chipMaxWidth: wholePersonal + 1);
+    final name = _inChip(find.text('Personal'));
+    expect(name, findsOneWidget);
+    expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse);
+    expect(tester.getSize(name).width, personal);
+    expect(_inChip(find.byIcon(Icons.expand_more_rounded)), findsNothing);
+  });
+
+  testWidgets('"Personal" is never cut: without room for all of it the chip keeps its icon and ▾', (tester) async {
+    await _pump(tester, family: _FakeFamily(), books: BookModeProvider(), chipMaxWidth: wholePersonal - 1);
+    expect(_inChip(find.text('Personal')), findsNothing);
+    expect(_inChip(find.byIcon(Icons.person_rounded)), findsOneWidget);
+    expect(_inChip(find.byIcon(Icons.expand_more_rounded)), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

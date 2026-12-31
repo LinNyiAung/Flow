@@ -381,15 +381,25 @@ void main() {
       // Wide enough, with the filter, Repeats and bell buttons, for the title and
       // the chip's name in the test font (each letter as wide as it is high).
       await pumpList(tester, books, const Locale('en'), 'Aung family', width: 560);
-      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.allTransactionsTitle), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.transactions), findsOneWidget);
       expect(inChip(find.text(en.bookPersonal)), findsOneWidget);
 
       await tester.runAsync(() => books.setMode(BookMode.family));
       await pumpList(tester, books, const Locale('en'), 'Aung family', width: 560);
       // The title stays plain; the chip names the family.
-      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.allTransactionsTitle), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.transactions), findsOneWidget);
       expect(inBar(find.textContaining(' · ')), findsNothing);
       expect(inChip(find.text('Aung family')), findsOneWidget);
+    });
+
+    testWidgets('the chip on the transactions list may use all the room up to the buttons', (tester) async {
+      await pumpList(tester, BookModeProvider(), const Locale('en'), 'Aung family', width: 390);
+      expect(tester.takeException(), isNull);
+      // The title starts where every other screen's does.
+      expect(tester.getRect(inBar(find.byType(AppBarTitle))).left, 56 + NavigationToolbar.kMiddleSpacing);
+      final chip = tester.getRect(find.byType(BookChip));
+      final repeats = tester.getRect(find.byKey(const ValueKey('entries-repeats')));
+      expect(chip.right, repeats.left);
     });
 
     testWidgets('switching from Transactions reopens Transactions', (tester) async {
@@ -477,7 +487,10 @@ void main() {
         await open();
         final bar = find.byType(AppBar);
         expect(find.descendant(of: bar, matching: find.text(l.aiMoneyHelper)), findsOneWidget);
-        expect(inChip(find.text(l.bookPersonal)), findsOneWidget);
+        // Only the icon and ▾ in the wide letters of the test font.
+        expect(inChip(find.byIcon(Icons.person_rounded)), findsOneWidget);
+        expect(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == l.bookChipLabel(l.bookPersonal)),
+            findsOneWidget);
         expect(tester.takeException(), isNull);
 
         await tester.runAsync(() => books.setMode(BookMode.family));
@@ -504,7 +517,7 @@ void main() {
       await pumpList(tester, books, const Locale('my'), _longMyName);
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byKey(BookChip.chipKey)).width, lessThanOrEqualTo(360 * 0.4));
-      final title = find.byWidgetPredicate((w) => w is AppBarTitle && w.text == my.allTransactionsTitle);
+      final title = find.byWidgetPredicate((w) => w is AppBarTitle && w.text == my.transactions);
       expect(title, findsOneWidget);
       // The title keeps room to be read (the list opened from a day has its
       // filter-clear action in the bar too).

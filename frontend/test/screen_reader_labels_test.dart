@@ -43,7 +43,7 @@ import 'package:frontend/screens/budgets/edit_budget_screen.dart';
 import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
 import 'package:frontend/screens/family/family_screen.dart';
-import 'package:frontend/screens/family/family_spending_screen.dart';
+import 'package:frontend/screens/family/family_person_spending_screen.dart';
 import 'package:frontend/screens/goals/add_goal_screen.dart';
 import 'package:frontend/screens/goals/goal_detail_screen.dart';
 import 'package:frontend/screens/goals/goal_history_screen.dart';
@@ -300,19 +300,18 @@ final Map<String, Widget Function()> screens = {
   'repeat': () => RepeatScreen(repeat: Repeat.fromJson(_repeat)),
   'accounts': () => const AccountsScreen(),
   'family': () => const FamilyScreen(),
-  'family spending': () => FamilySpendingScreen(
+  "a person's month": () => FamilyPersonSpendingScreen(
         now: () => DateTime(2026, 12, 20),
-        loader: (month, {currency}) async => FamilySpendingOverview(
+        month: DateTime(2026, 11),
+        firstMonth: DateTime(2026, 2),
+        currency: Currency.mmk,
+        displayName: 'Whole family',
+        loader: (month, {memberId, currency}) async => FamilyPersonSpending(
           currency: Currency.mmk,
           month: month,
-          total: 1000,
-          previousTotal: 0,
-          rows: const [
-            FamilySpendingRow(
-                memberId: null, displayName: 'Whole family', status: 'active', amount: 1000, previousAmount: 0),
-          ],
-          currencies: const [Currency.mmk, Currency.usd],
-          firstMonth: DateTime(2026, 2),
+          displayName: 'Whole family',
+          amount: 1000,
+          trend: [for (var m = 6; m <= 11; m++) MonthAmount(month: DateTime(2026, m), amount: 1000)],
         ),
       ),
   'notifications': () => NotificationsScreen(),
