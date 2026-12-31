@@ -5,6 +5,7 @@ import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/date_parsing.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/models/plan_status.dart';
@@ -45,6 +46,22 @@ String transactionsNetTotal(List<Transaction> transactions, Currency currency) {
     net += t.type == TransactionType.inflow ? t.amount : -t.amount;
   }
   return formatMoney(net, currency, showPlus: true);
+}
+
+/// [transactions] by the day they are dated, in the order they come.
+Map<DateTime, List<Transaction>> transactionsByDay(List<Transaction> transactions) {
+  final days = <DateTime, List<Transaction>>{};
+  for (final t in transactions) {
+    days.putIfAbsent(DateUtils.dateOnly(t.date), () => []).add(t);
+  }
+  return days;
+}
+
+/// A day's net total; null when it has none: several currencies can't be
+/// added, and moves alone are not income or spending.
+String? transactionsDayTotal(List<Transaction> day) {
+  final currencies = {for (final t in day) if (!t.isMove) t.currency};
+  return currencies.length == 1 ? transactionsNetTotal(day, currencies.first) : null;
 }
 
 class TransactionsListScreen extends StatefulWidget {
@@ -455,6 +472,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   @override
   Widget build(BuildContext context) {
     final transactions = _transactions;
+    final days = transactionsByDay(transactions);
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final hasActiveFilters = _selectedFilterType != null || _selectedStartDate != null ||
@@ -520,24 +538,12 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                             children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context).cardTheme.color,
-                                  borderRadius: BorderRadius.circular(16),
-                                  boxShadow: [
-                                    BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1)),
-                                  ],
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: Column(
-                                  children: [
-                                    for (final t in transactions) ...[
-                                      _buildTransactionRow(t),
-                                      if (t != transactions.last) Divider(height: 1),
-                                    ],
-                                  ],
-                                ),
-                              ),
+                              for (final (i, day) in days.entries.indexed) ...[
+                                // The last day may go on in what is not loaded yet.
+                                _buildDayHeading(day.key, day.value,
+                                    whole: !_hasMoreData || i < days.length - 1, first: i == 0),
+                                _buildDayCard(day.value),
+                              ],
                               if (_hasMoreData)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(vertical: 24),
@@ -895,7 +901,14 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
             ),
           ),
           SizedBox(width: 8),
-          Text(totalLabel, style: AppTheme.money(13, weight: FontWeight.w700, color: scheme.onSurface)),
+          // Drawn smaller when large text makes it wider than its half.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(totalLabel, style: AppTheme.money(13, weight: FontWeight.w700, color: scheme.onSurface)),
+            ),
+          ),
         ],
       ),
     );
@@ -1003,6 +1016,58 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       ),
     );
   }
+
+  /// "Today", "Yesterday" or the date, and what the day comes to ([whole]:
+  /// all of its entries are here).
+  Widget _buildDayHeading(DateTime day, List<Transaction> entries, {required bool whole, required bool first}) {
+    final localizations = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final now = DateTime.now();
+    final name = day == DateUtils.dateOnly(now)
+        ? localizations.todayLabel
+        : day == DateTime(now.year, now.month, now.day - 1)
+            ? localizations.yesterdayLabel
+            : AppDates.weekdayCompact(context, day, now: now);
+    final total = whole ? transactionsDayTotal(entries) : null;
+    return Padding(
+      key: ValueKey('day-heading-${toCalendarDateString(day)}'),
+      padding: EdgeInsets.fromLTRB(2, first ? 10 : 20, 2, 8),
+      // The total goes under the name when both don't fit on a line.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+          ),
+          if (total != null)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(total, style: AppTheme.money(13, weight: FontWeight.w600, color: scheme.onSurfaceVariant)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDayCard(List<Transaction> entries) => Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardTheme.color,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: const [BoxShadow(color: Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            for (final (i, t) in entries.indexed) ...[
+              if (i > 0) const Divider(height: 1),
+              _buildTransactionRow(t),
+            ],
+          ],
+        ),
+      );
 
   Widget _buildTransactionRow(Transaction transaction) {
     final localizations = AppLocalizations.of(context);

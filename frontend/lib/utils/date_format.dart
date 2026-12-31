@@ -30,6 +30,12 @@ class AppDates {
   static String weekdayIn(DateTime date, {String? locale}) =>
       DateFormat('EEE, d ${_month(locale)}', locale).format(date);
 
+  /// "Tue, 10 Nov"; "Mon, 10 Nov 2025" when [date] isn't in [now]'s year.
+  static String weekdayCompactIn(DateTime date, {String? locale, DateTime? now}) =>
+      date.year == (now ?? DateTime.now()).year
+          ? weekdayIn(date, locale: locale)
+          : DateFormat('EEE, d ${_month(locale)} y', locale).format(date);
+
   /// "10 Nov, 7:57 AM".
   static String dayTimeIn(DateTime date, {String? locale}) =>
       '${dayMonthIn(date, locale: locale)}, ${DateFormat('h:mm a', locale).format(date)}';
@@ -59,6 +65,9 @@ class AppDates {
 
   static String compactDay(BuildContext context, DateTime date, {DateTime? now}) =>
       compactDayIn(date, locale: dateLocaleOf(context), now: now);
+
+  static String weekdayCompact(BuildContext context, DateTime date, {DateTime? now}) =>
+      weekdayCompactIn(date, locale: dateLocaleOf(context), now: now);
 
   static String full(BuildContext context, DateTime date) => fullIn(date, locale: dateLocaleOf(context));
 
