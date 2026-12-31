@@ -22,7 +22,7 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy import cast, column, func
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -127,6 +127,12 @@ async def fetch_one(stmt, conn: Optional[AsyncConnection] = None) -> Optional[Di
 
 async def fetch_all(stmt, conn: Optional[AsyncConnection] = None) -> List[Dict[str, Any]]:
     return await _read(stmt, conn, lambda result: [_as_dict(r) for r in result.all()])
+
+
+async def fetch_tuples(stmt, conn: Optional[AsyncConnection] = None) -> Tuple[Tuple[str, ...], List[Any]]:
+    """The column names and the bare rows, for a read of very many rows: making their dicts takes longer than reading
+    them and holds the event loop up, so the caller does it in a thread."""
+    return await _read(stmt, conn, lambda result: (tuple(result.keys()), result.all()))
 
 
 async def fetch_value(stmt, conn: Optional[AsyncConnection] = None) -> Any:
