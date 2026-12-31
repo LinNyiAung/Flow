@@ -1667,6 +1667,7 @@ class ApiService {
     ResponseStyle? responseStyle,
     ChatMode mode = ChatMode.standard,
     void Function(ChatStreamMeta meta)? onMeta,
+    void Function(ChatLookingUp lookingUp)? onLookingUp,
   }) async* {
     final chatRequest = ChatRequest(
       message: message,
@@ -1761,6 +1762,11 @@ class ApiService {
           // to Standard) and carries no text.
           if (data.containsKey('mode_used')) {
             onMeta?.call(ChatStreamMeta.fromFrame(data));
+          }
+
+          // He is reading the entries before he answers; no text either.
+          if (data['looking_up'] is Map) {
+            onLookingUp?.call(ChatLookingUp.fromFrame(data));
           }
 
           final chunk = data['chunk'];

@@ -98,7 +98,7 @@ void main() {
   }
 
   ChatProvider provider([Stream<String> Function()? answer]) => ChatProvider(
-        streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+        streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
             answer?.call() ?? const Stream<String>.empty(),
       );
 

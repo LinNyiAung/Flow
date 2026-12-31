@@ -34,7 +34,7 @@ Future<void> _openChat(
 }) async {
   var calls = 0;
   final chat = ChatProvider(
-    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) {
+    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) {
       calls++;
       if (calls == 1 || later == null) return Stream<String>.fromIterable([firstReply]);
       return later();

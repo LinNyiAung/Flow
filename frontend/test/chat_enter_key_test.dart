@@ -23,7 +23,7 @@ final _phones = TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iO
 Future<List<String>> _open(WidgetTester tester, {Completer<void>? answer}) async {
   final sent = <String>[];
   final chat = ChatProvider(
-    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) async* {
+    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) async* {
       sent.add(message);
       if (sent.length > 1) await answer?.future;
       yield 'Hello there';

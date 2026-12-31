@@ -103,6 +103,28 @@ class ChatStreamMeta {
       );
 }
 
+/// The stream's `looking_up` frame: Ko Toe Pwar is reading the person's
+/// entries, over one period ([from] to [to], both ends included) or, with a
+/// date null, over several or all of them.
+class ChatLookingUp {
+  final DateTime? from;
+  final DateTime? to;
+
+  const ChatLookingUp({this.from, this.to});
+
+  factory ChatLookingUp.fromFrame(Map<dynamic, dynamic> frame) {
+    final dates = frame['looking_up'];
+    // Null for anything but a day of the calendar (no 31 February).
+    DateTime? day(String key) {
+      final value = dates is Map ? dates[key] : null;
+      final date = parseCalendarDateOrNull(value);
+      return date != null && toCalendarDateString(date) == value ? date : null;
+    }
+
+    return ChatLookingUp(from: day('date_from'), to: day('date_to'));
+  }
+}
+
 class ChatRequest {
   final String message;
   final List<ChatMessage>? chatHistory;
