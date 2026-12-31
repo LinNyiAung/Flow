@@ -2479,12 +2479,14 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
     stubenv.clear_fake_ai()
 
 
-def _sse(blocks, stop_reason):
+def _sse(blocks, stop_reason, usage=None):
     """One canned Claude answer as the real API streams it: server-sent events for these content blocks. A tool_use
-    block's `partial` (text) is sent as its arguments as is, e.g. arguments cut off half-way."""
+    block's `partial` (text) is sent as its arguments as is, e.g. arguments cut off half-way. `usage` is what the first
+    event reports. Without a stop_reason the answer is unfinished: its last events are missing."""
     events = [{"type": "message_start", "message": {
         "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-6", "content": [],
-        "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}}]
+        "stop_reason": None, "stop_sequence": None,
+        "usage": usage or {"input_tokens": 10, "output_tokens": 1}}}]
     for i, b in enumerate(blocks):
         start, deltas = dict(b), []
         if b["type"] == "text":
@@ -2500,24 +2502,33 @@ def _sse(blocks, stop_reason):
         events.append({"type": "content_block_start", "index": i, "content_block": start})
         events += [{"type": "content_block_delta", "index": i, "delta": d} for d in deltas]
         events.append({"type": "content_block_stop", "index": i})
-    events += [{"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-                "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
+    if stop_reason:
+        events += [{"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                    "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
 
 class RealClaude:
     """with RealClaude([(blocks, stop_reason), ...]) as bodies: the Claude client talks through the real SDK to these
-    canned answers, one per request (nothing leaves this process); `bodies` holds each request's JSON body."""
+    canned answers (see _sse), one per request (nothing leaves this process); `bodies` holds each request's JSON body.
+    An unfinished answer (stop_reason None) never ends; `hanging` is set once everything it has was read."""
 
     def __init__(self, answers):
         import httpx2  # the HTTP library the anthropic SDK is built on; it refuses an httpx client
 
         from ai_providers.clients.base import get_client
         self._claude, self.bodies, answers = get_client("claude"), [], list(answers)
+        self.hanging = asyncio.Event()
+
+        async def body(blocks, stop_reason, *usage):
+            yield _sse(blocks, stop_reason, *usage)
+            if not stop_reason:
+                self.hanging.set()
+                await asyncio.Event().wait()
 
         def answer(request):
             self.bodies.append(json.loads(request.content))
-            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(*answers.pop(0)))
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body(*answers.pop(0)))
         self._sdk = stubenv.REAL_ASYNC_ANTHROPIC(
             api_key="x", max_retries=0, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)))
 
@@ -2720,6 +2731,17 @@ async def _lookup_client_checks():
     check(said(items) == "Two taxis, and" and items[-1].finish == "length",
           "lookups_cut_off: a short answer cut off without a look-up still goes out", items)
 
+    # a refusal: what is still held back is not an answer either
+    refused = ([{"type": "text", "text": "I am going to"}], "refusal")
+    with RealClaude([refused]):
+        items = await ask(_lookup_prompt([], noted))
+    check(len(items) == 1 and (items[0].text, items[0].finish) == ("", "refusal"),
+          "lookups_refusal: a short text before it is dropped", items)
+    with RealClaude([([{"type": "text", "text": "x" * 300}, {**half, "partial": "{}"}], "tool_use"), refused]):
+        items = await ask(_lookup_prompt([], _found))
+    check(said(items) == "x" * 300 + "\n\n" + "I am going to" and items[-1].finish == "refusal",
+          "lookups_refusal: it goes out when text went out before", items)
+
     # 8. another model took over half-way through a round
     old = [{"type": "thinking", "thinking": "hm", "signature": "sig-old"}, {"type": "text", "text": "Looking."},
            {"type": "tool_use", "id": "toolu_old", "name": "find_entries", "input": {"text": "old"}}]
@@ -2888,15 +2910,17 @@ async def _lookup_runner_checks(uid):
     check(items[-1].completion.requests == () and items[-1].completion.input_tokens == 10,
           "run_stream: an answer of one request stays as it was", items[-1].completion)
 
-    # the second request fails: the first was billed, the backup answers
-    for kind in ("server", "fail_mid_stream"):  # (its one short piece of text was still held back)
+    # the second request fails: the first was billed, the backup answers. It never started (an HTTP error): no row for
+    # it. It broke while its first text was held back: what the provider had reported by then.
+    broken = ("claude", "rejected", None, True, 10, len(stubenv.FAKE_STREAM_PARTS[0]) // 4)
+    for kind, second in (("server", []), ("fail_mid_stream", [broken])):
         await start()
         items = [x async for x in stream(_lookup_prompt([[_find("a")]], failing(kind)))]
         rows = await new_rows()
-        check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+        check(rows == [("claude", "rejected", None, *REAL), *second, ("openai", "used", "claude", *REAL)]
               and text_of(items) == stubenv.FAKE_REPLY and items[-1].fallback_from == "claude"
               and items[-1].target.provider == "openai",
-              f"run_stream_lookups: {kind} after a round -> 'rejected' for the round, the backup answers", (rows, items))
+              f"run_stream_lookups: {kind} after a round -> 'rejected' for what started, the backup answers", (rows, items))
     await start()
     items = [x async for x in stream(_lookup_prompt([[_find("a")]], failing("refusal")))]
     rows = await new_rows()
@@ -2926,6 +2950,14 @@ async def _lookup_runner_checks(uid):
               and text_of(items) == stubenv.FAKE_REPLY,
               f"run_stream_lookups: cut off inside a look-up{label} -> 'rejected', the backup answers", (rows, items))
 
+    await start()
+    with RealClaude([([{"type": "text", "text": "I am going to"}], "refusal")]):
+        items = [x async for x in stream(_lookup_prompt([], _found))]
+    rows = await new_rows()
+    check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+          and text_of(items) == stubenv.FAKE_REPLY,
+          "run_stream_lookups: a refusal after a short text -> 'rejected', the backup answers", (rows, items))
+
     # the person leaves
     await start()
     await until(_lookup_prompt(two_rounds, _found), lambda x: isinstance(x, LookupRound))
@@ -2948,33 +2980,60 @@ async def _lookup_runner_checks(uid):
     rows = await new_rows()
     check(task.cancelled() and rows == [("claude", "cancelled", None, *REAL)],
           "run_stream_lookups: cancelled while a look-up runs -> one 'cancelled' row", rows)
+
+    # ... while request 2 is on its way: its input tokens are the provider's, its output what came so far. (17,000 in,
+    # mostly the look-up's answer; the output is an estimate, so the row is marked as one.)
+    round_one = ([{"type": "tool_use", "id": "toolu_1", "name": "find_entries", "input": {"text": "a"}}], "tool_use",
+                 {"input_tokens": 5000, "output_tokens": 1})
+    big = {"input_tokens": 12000, "cache_read_input_tokens": 4000, "cache_creation_input_tokens": 1000, "output_tokens": 1}
+    for label, blocks, texts, tokens_out in (
+            ("before it sent anything", [], [], 1),
+            ("while its text is held back", [{"type": "thinking", "thinking": "t" * 80, "signature": "s"},
+                                             {"type": "text", "text": "y" * 200}], [], 70),
+            ("after its text went out", [{"type": "text", "text": "y" * 400}], ["y" * 400], 100)):
+        await start()
+        items = []
+
+        async def read_on():
+            async for x in stream(_lookup_prompt([], _found)):
+                items.append(x)
+        claude = RealClaude([round_one, (blocks, None, big)])
+        with claude:
+            task = asyncio.create_task(read_on())
+            await asyncio.wait_for(claude.hanging.wait(), 10)
+            task.cancel()
+            await asyncio.wait([task], timeout=10)
+        rows = await new_rows()
+        cached = [(r["cached_input_tokens"], r["cache_write_tokens"]) for r in (await usage_rows())[seen:]]
+        check(task.cancelled() and isinstance(items[0], LookupRound) and items[1:] == texts
+              and rows == [("claude", "cancelled", None, False, 5000, 5), ("claude", "cancelled", None, True, 17000, tokens_out)]
+              and cached == [(0, 0), (4000, 1000)],
+              f"run_stream_lookups: left {label} -> request 2 recorded with its real input tokens", (rows, cached, items))
+    # ... as text goes out that a finished request had held back, and between the text of a round and its look-ups
     await start()
-    prompt = _lookup_prompt(two_rounds, _found, system="s" * 400)
-    items = await until(prompt, lambda x: isinstance(x, str))
+    items = await until(_lookup_prompt(two_rounds, _found), lambda x: isinstance(x, str))
     rows = await new_rows()
-    check(rows == [("claude", "cancelled", None, *REAL)] * 2
-          + [("claude", "cancelled", None, True, (400 + len(prompt.user)) // 4, len(items[-1]) // 4)],
-          "run_stream_lookups: closed after text -> both rounds and an estimate of the last request", rows)
+    check(items[2:] == [stubenv.FAKE_REPLY] and rows == [("claude", "cancelled", None, *REAL)] * 3,
+          "run_stream_lookups: closed at the held-back answer -> the usage the provider reported, once per request", rows)
     await start()
-    prompt = _lookup_prompt([[{"name": "a", "input": {}}]], _found, system="")
-    items = await until(prompt, lambda x: isinstance(x, str))
+    items = await until(_lookup_prompt(long_first, _found), lambda x: x == "\n\n")
     rows = await new_rows()
-    check(len(prompt.user) // 4 < 15 and rows[1:] == [("claude", "cancelled", None, True, 15, len(items[-1]) // 4)],
-          "run_stream_lookups: the estimate is never below what the round before it had in and out", rows)
+    check(len(items) == 2 and rows == [("claude", "cancelled", None, *REAL)],
+          "run_stream_lookups: closed at the blank line before the look-ups -> one row, as reported", rows)
+
     # text went out in round 1, then request 2 fails: too late for the backup
-    await start()
-    items, err = [], None
-    prompt = _lookup_prompt(long_first, failing("server"), system="s" * 400)
-    try:
-        async for x in stream(prompt):
-            items.append(x)
-    except stubenv.FakeAPIError as e:
-        err = e
-    rows = await new_rows()
-    check(err is not None and [type(x) for x in items] == [str, str, LookupRound]
-          and rows == [("claude", "cancelled", None, *REAL),
-                       ("claude", "cancelled", None, True, (400 + len(prompt.user)) // 4, 0)],
-          "run_stream_lookups: a failure after a round's text raises; round 1's text isn't counted again", (err, rows))
+    for kind, second in (("server", []), ("fail_mid_stream", [("claude", "cancelled", *broken[2:])])):
+        await start()
+        items, err = [], None
+        try:
+            async for x in stream(_lookup_prompt(long_first, failing(kind))):
+                items.append(x)
+        except stubenv.FakeAPIError as e:
+            err = e
+        rows = await new_rows()
+        check(err is not None and [type(x) for x in items] == [str, str, LookupRound]
+              and rows == [("claude", "cancelled", None, *REAL), *second],
+              f"run_stream_lookups: {kind} after a round's text raises; 'cancelled' for what started", (err, rows))
 
     # 10. a prompt made per target
     made = []

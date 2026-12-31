@@ -7,7 +7,7 @@ has been yielded, after which any error propagates to the caller.
 Usage rows: one per billed answer: "used" for the answer returned, "rejected" for a billed answer that was unusable
 (the next target was then tried), "cancelled" for a stream cut short after text went out. Attempts that failed with
 an error (HTTP error, timeout) were not billed and record nothing. An answer with look-ups has one row per provider
-request, and its finished rounds are recorded even when no text went out.
+request that started, also when it is cut short before any text went out.
 """
 import asyncio
 import contextvars
@@ -25,7 +25,7 @@ from .clients.base import ProviderClient, get_client, request_timeout
 from .errors import AllProvidersFailed, ProviderFailure, UnusableAnswer, classify, redact
 from .features import CLAUDE_EFFORT, FEATURES
 from .settings import chain
-from .types import Completion, LookupRound, Prompt, Target
+from .types import Completion, LookupRound, Prompt, RequestInProgress, Target
 
 T = TypeVar("T")
 logger = logging.getLogger(__name__)
@@ -195,21 +195,19 @@ def _billed_before_error(e: BaseException) -> Completion | None:
     return c if isinstance(c, Completion) else None
 
 
-def _cut_short(prompt: Prompt, text: str, final: Completion | None, rounds: list[Completion]) -> Completion:
-    """The usage of the request a stream was cut short in: the provider's when it already reported it, else estimated:
-    the prompt's characters // 4 in (at least what the round of look-ups before it had in and out: this request
-    carries all of that again), the characters it yielded // 4 out."""
+def _cut_short(prompt: Prompt, text: str, final: Completion | None) -> Completion:
+    """The usage of a stream without look-ups that was cut short after `text` went out: the provider's when it already
+    reported it, else estimated: the prompt's characters // 4 in, the characters yielded // 4 out."""
     if _billed(final) and not final.estimated:
         return final
-    before = rounds[-1].input_tokens + rounds[-1].output_tokens if rounds else 0
-    return Completion(text, max((len(prompt.system) + len(prompt.user)) // 4, before), len(text) // 4, "stop",
+    return Completion(text, (len(prompt.system) + len(prompt.user)) // 4, len(text) // 4, "stop",
                       served_model=final.served_model if final else None, estimated=True)
 
 
 def _record_cancelled(feature: str, user_id: str | None, book_id: str | None, t: Target, requests: list[Completion],
                       failures: list[ProviderFailure]) -> None:
     """A stream that ended early (closed by its consumer, cancelled, or a provider error after text went out): the
-    provider billed these requests, so schedule one usage row for each (outcome "cancelled").
+    provider billed these requests, so schedule one usage row for each (outcome "cancelled"); none, nothing to do.
     Never awaits: this runs on the GeneratorExit / CancelledError path."""
     c = _combined(requests)
     if c is None or not (user_id or book_id):
@@ -297,8 +295,8 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
     once the first non-empty chunk is out, any error propagates. A refusal or an empty answer before
     the first chunk counts as unusable and moves on (its usage is recorded as "rejected").
     A stream that ends early after text went out (closed by the consumer, cancelled, or a provider error)
-    still records one usage row ("cancelled"; see _cut_short), plus one per finished round of look-ups; those are
-    recorded without text too ("cancelled" when the consumer left, "rejected" when the next target is tried).
+    still records one usage row ("cancelled"; see _cut_short). With look-ups, every request that started has its row,
+    text or not: "cancelled" when the consumer left or text went out, "rejected" when the next target is tried.
     `user_id` / `book_id`: as for run().
     """
     failures: list[ProviderFailure] = []
@@ -308,22 +306,28 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
             failures.append(_not_configured(t))
             continue
         parts: list[str] = []
-        current = 0                      # parts[current:] is the text of the request in progress
-        rounds: list[Completion] = []    # the finished requests before it, each of which asked for look-ups
         final: Completion | None = None
+        rounds: list[Completion] = []    # the finished requests that asked for look-ups
+        in_progress: RequestInProgress | None = None   # with look-ups: the request after them
 
-        def cancelled() -> list[Completion]:
-            """What to record when the stream is cut short: the request in progress only once text went out."""
-            return [*rounds, _cut_short(p, "".join(parts[current:]), final, rounds)] if parts else rounds
+        def cut_short() -> list[Completion]:
+            """The requests to record when the stream breaks or its consumer leaves."""
+            if in_progress is None:
+                return [_cut_short(p, "".join(parts), final)] if parts else []
+            last = final or (in_progress.used() if in_progress.used else None)
+            return [*rounds, last] if last else rounds
         try:
             p = prompt if isinstance(prompt, Prompt) else await prompt(t)
-            async with aclosing(client.stream(t.model, p, effort=_effort(feature, t))) as items:
+            kwargs = {"effort": _effort(feature, t)}
+            if p.lookups is not None and client.supports_lookups:
+                in_progress = kwargs["in_progress"] = RequestInProgress()
+            async with aclosing(client.stream(t.model, p, **kwargs)) as items:
                 async for item in items:
                     if isinstance(item, Completion):
                         final = item
                     elif isinstance(item, LookupRound):
                         rounds.append(item.spent)
-                        current = len(parts)
+                        in_progress.used = None  # that request is done; the next one hasn't started
                         yield item
                     elif item:
                         parts.append(item)
@@ -332,7 +336,7 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
                 _check_answer(final or Completion("", 0, 0, "stop"))
         except UnusableAnswer as e:
             if parts:
-                _record_cancelled(feature, user_id, book_id, t, cancelled(), failures)
+                _record_cancelled(feature, user_id, book_id, t, cut_short(), failures)
                 raise  # never stitch text from two providers together
             await _rejected(feature, user_id, book_id, t, _combined([*rounds, final] if final else rounds), failures)
             failures.append(_unusable(t, e))
@@ -340,12 +344,12 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
         except Exception as e:
             f = classify(e, t.provider, t.model)
             if parts:
-                _record_cancelled(feature, user_id, book_id, t, cancelled(), failures)
+                _record_cancelled(feature, user_id, book_id, t, cut_short(), failures)
                 # Too late to switch providers, but a provider failure still counts towards cool-off and status.
                 if f is not None:
                     await _record_failure(f)
                 raise
-            await _rejected(feature, user_id, book_id, t, _combined(rounds), failures)
+            await _rejected(feature, user_id, book_id, t, _combined(cut_short()), failures)
             if f is None:
                 raise
             await _record_failure(f)
@@ -353,8 +357,8 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
             continue
         except BaseException:
             # The consumer closed the stream (GeneratorExit) or the request was cancelled (CancelledError): still
-            # record what the provider billed. No text and no finished round of look-ups: nothing to record.
-            _record_cancelled(feature, user_id, book_id, t, cancelled(), failures)
+            # record what the provider billed (see cut_short).
+            _record_cancelled(feature, user_id, book_id, t, cut_short(), failures)
             raise
         text = "".join(parts)
         c = _combined([*rounds, final or Completion("", 0, 0, "stop")], text)

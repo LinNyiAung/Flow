@@ -9,12 +9,13 @@ import base64
 import logging
 import os
 from contextlib import aclosing
+from functools import partial
 from typing import AsyncIterator
 
 import anthropic
 
 from ..errors import redact
-from ..types import Completion, LookupCall, LookupRound, Lookups, Prompt
+from ..types import Completion, LookupCall, LookupRound, Lookups, Prompt, RequestInProgress
 from .base import DEFAULT_TIMEOUT
 
 # Models whose safety classifiers can decline a request: ask the API to re-run a declined request on its default
@@ -89,10 +90,23 @@ def _completion(message, prompt: Prompt | None = None) -> Completion:
                       served_model=served, cached_input_tokens=read, cache_write_tokens=write)
 
 
+def _used_so_far(stream, prompt: Prompt) -> Completion:
+    """What a request has used, from the part of its answer that has come. The provider reports the input tokens with its
+    first event and the output tokens with its last; until then they are at least the characters received // 4."""
+    message = stream.current_message_snapshot
+    c = _completion(message, prompt)
+    c.text = ""
+    if message.stop_reason is None:
+        chars = sum(len(getattr(b, "text", None) or getattr(b, "thinking", None) or "") for b in message.content)
+        c.output_tokens = max(c.output_tokens, chars // 4)
+        c.estimated = True
+    return c
+
+
 def _turn(message) -> tuple[list, list]:
-    """(blocks to send back, look-ups asked for) of an answer. The blocks go back unchanged,
-    thinking included. When another model took over half-way (a `fallback` block), the thinking and the look-ups before
-    the last such block belong to the model that declined: they are neither sent back nor counted."""
+    """(blocks to send back, look-ups asked for) of an answer. The blocks go back unchanged, thinking included. When
+    another model took over half-way (a `fallback` block), the thinking and the look-ups before the last such block
+    belong to the model that declined: they are neither sent back nor counted."""
     blocks = list(message.content)
     start = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=0)
     echo = [b for i, b in enumerate(blocks)
@@ -168,10 +182,11 @@ class ClaudeClient:
                 return _completion(await s.get_final_message(), prompt)
         return _completion(await self._messages().create(**kwargs), prompt)
 
-    async def stream(self, model: str, prompt: Prompt, *,
-                     effort: str | None = None) -> AsyncIterator[str | LookupRound | Completion]:
+    async def stream(self, model: str, prompt: Prompt, *, effort: str | None = None,
+                     in_progress: RequestInProgress | None = None) -> AsyncIterator[str | LookupRound | Completion]:
         if prompt.lookups is not None:
-            async with aclosing(self._stream_with_lookups(model, prompt, prompt.lookups, effort)) as items:
+            async with aclosing(self._stream_with_lookups(model, prompt, prompt.lookups, effort,
+                                                          in_progress or RequestInProgress())) as items:
                 async for item in items:
                     yield item
             return
@@ -184,22 +199,25 @@ class ClaudeClient:
         done.text = ""
         yield done
 
-    async def _stream_with_lookups(self, model: str, prompt: Prompt, lookups: Lookups,
-                                   effort: str | None) -> AsyncIterator[str | LookupRound | Completion]:
+    async def _stream_with_lookups(self, model: str, prompt: Prompt, lookups: Lookups, effort: str | None,
+                                   in_progress: RequestInProgress) -> AsyncIterator[str | LookupRound | Completion]:
         """One request per round of look-ups, then the one that answers. Each request's text is held back until it is
         longer than HOLD_BACK_CHARS or the request ends without asking for a look-up. What is still held when it does
-        ask is dropped, also when the look-up is cut off and never runs: "Let me check..." is not an answer. Text
-        already sent is followed by a blank line before the look-ups run."""
+        ask is dropped, also when the look-up is cut off and never runs: "Let me check..." is not an answer. Nor is the
+        start of a refused one, unless text of this stream went out before. Text already sent is followed by a blank
+        line before the look-ups run."""
         kwargs = self._request(model, prompt, effort)
         kwargs["tools"] = [{"name": s.name, "description": s.description, "input_schema": strict_schema(s.schema),
                             "strict": True} for s in lookups.specs]
-        rounds = 0
+        rounds, any_sent = 0, False
         while True:
             if rounds >= lookups.max_rounds:
                 kwargs["tool_choice"] = {"type": "none"}
             held, sent = "", False
             async with self._messages().stream(**kwargs) as s:
                 async for event in s:
+                    if event.type == "message_start":
+                        in_progress.used = partial(_used_so_far, s, prompt)
                     if event.type != "text" or not event.text:
                         continue
                     if sent:
@@ -207,7 +225,7 @@ class ClaudeClient:
                         continue
                     held += event.text
                     if len(held) > HOLD_BACK_CHARS:
-                        sent = True
+                        sent = any_sent = True
                         yield held
                 final = await s.get_final_message()
             done = _completion(final, prompt)
@@ -215,7 +233,7 @@ class ClaudeClient:
             echo, uses = _turn(final)
             # Any other stop reason means no look-up to run: max_tokens can cut one off half-way through its input.
             if not uses or final.stop_reason != "tool_use" or rounds >= lookups.max_rounds:
-                if held and not sent and not uses:
+                if held and not sent and not uses and (any_sent or done.finish != "refusal"):
                     yield held
                 yield done
                 return

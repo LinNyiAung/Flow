@@ -86,3 +86,10 @@ class LookupRound:
     that asked for them used (text "")."""
     calls: tuple[LookupCall, ...]
     spent: Completion
+
+
+@dataclass
+class RequestInProgress:
+    """How the runner knows what a request with look-ups has used when it is cut short. The client sets `used` once the
+    provider has started to answer; it gives the usage so far (text ""). The runner clears it at each LookupRound."""
+    used: Callable[[], Completion] | None = None

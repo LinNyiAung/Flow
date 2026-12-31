@@ -21,7 +21,7 @@ class ProviderClient(Protocol):
 
         With `prompt.lookups` (clients with supports_lookups only) an answer can take several provider requests: each
         one that asked for look-ups gives a LookupRound with its own usage, before they run; the Completion is the
-        last request's only."""
+        last request's only. These clients also take `in_progress` (a RequestInProgress to keep up to date)."""
 
     async def transcribe(self, model: str, audio: bytes, filename: str, language: str | None) -> Completion:
         """Speech to text. Claude raises NotImplementedError."""

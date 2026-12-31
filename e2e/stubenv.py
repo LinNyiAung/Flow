@@ -625,11 +625,11 @@ def _lookup_round(kind, k):
             for i, item in enumerate(rounds[n])]
 
 
-def _claude_message(text, stop_reason, model, content=None):
+def _claude_message(text, stop_reason, model, content=None, tokens_out=FAKE_USAGE[1]):
     if content is None:
         content = [_ns(type="text", text=text)] if text else []
     return _ns(id="msg_fake", type="message", role="assistant", model=model, content=content, stop_reason=stop_reason,
-               usage=_ns(input_tokens=FAKE_USAGE[0], output_tokens=FAKE_USAGE[1], cache_read_input_tokens=0,
+               usage=_ns(input_tokens=FAKE_USAGE[0], output_tokens=tokens_out, cache_read_input_tokens=0,
                          cache_creation_input_tokens=0))
 
 
@@ -650,8 +650,9 @@ def _claude_has_image(k):
 
 
 class _FakeClaudeStream:
-    """Async context manager like anthropic's message stream: async text_stream, its events ("text" ones only) by
-    iterating the stream itself, plus get_final_message()."""
+    """Async context manager like anthropic's message stream: async text_stream, its events (message_start, then "text"
+    ones only) by iterating the stream itself, current_message_snapshot (what has come so far: the input tokens are
+    known from message_start on, the output tokens only at the end), plus get_final_message()."""
 
     def __init__(self, kind, k, error=None):
         self._kind = kind
@@ -685,8 +686,14 @@ class _FakeClaudeStream:
         return gen()
 
     async def __aiter__(self):
+        self.current_message_snapshot = _claude_message("", None, self._model, tokens_out=1)
+        yield _ns(type="message_start", message=self.current_message_snapshot)
+        text = ""
         async for part in self.text_stream:
+            text += part
+            self.current_message_snapshot = _claude_message(text, None, self._model, tokens_out=1)
             yield _ns(type="text", text=part)
+        self.current_message_snapshot = await self.get_final_message()
 
     async def get_final_message(self):
         return _claude_message(self._text, self._stop, self._model, self._blocks)
