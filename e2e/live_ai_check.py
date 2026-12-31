@@ -6,6 +6,19 @@ Costs real money (a first round is ~45 provider calls; see the report's cost lin
     2. Keys come from the environment: OPENAI_API_KEY, GOOGLE_API_KEY (and ANTHROPIC_API_KEY for Claude).
        Or pass --env-file to load them from backend/.env (they are never printed).
     3. LIVE_AI=1 python e2e/live_ai_check.py [--env-file] [--only extraction,receipts,audio,budgets,insights,chat,schemas]
+       --env-file can name another file than this folder's backend/.env: --env-file C:/projects/Flow/backend/.env
+
+The area `lookups` (live_lookups.py) measures what a chat question costs with and without Ko Toe Pwar's look-ups: 16
+questions to Claude alone about a made-up book, a few minutes. It runs only when named, by itself, and needs the test
+Postgres but no stub server. In PowerShell, in the project's folder, with a Python that has backend/requirements.txt:
+
+    $env:LIVE_AI = "1"
+    python e2e/live_ai_check.py --only lookups --env-file C:/projects/Flow/backend/.env
+
+It says the most it should cost before it starts, stops by itself at $1.00, and shows a short summary and where its
+report is (e2e/.data/live_lookups_<date>.md). To try it first with a pretend AI, for nothing and without LIVE_AI or keys:
+
+    python e2e/live_ai_check.py --only lookups --dry-run
 
 What it guards against: it only ever talks to the LOCAL test database (DATABASE_URL is forced to it before any
 backend import, and it refuses to run otherwise), it sends no notifications, and it never prints a key. The report
@@ -35,16 +48,16 @@ REPORT = os.path.join(HERE, ".data", "live_ai_report.md")
 KEYS = ("OPENAI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY")
 
 
-def _guard_and_load(env_file: bool) -> None:
+def _guard_and_load(env_file: str) -> None:
     """Point every database access at the local test DB, keep the fake AI out, and (only when asked) load the keys
-    from backend/.env without letting it change anything else."""
+    from env_file ("": none) without letting it change anything else."""
     if os.environ.get("LIVE_AI") != "1":
         sys.exit("Refusing to run: set LIVE_AI=1 (this calls the real AI providers and costs money).")
     os.environ["DATABASE_URL"] = LOCAL_DB
     os.environ.pop("E2E_FAKE_AI", None)
     import dotenv
     if env_file:
-        values = dotenv.dotenv_values(os.path.join(BACKEND, ".env"))
+        values = dotenv.dotenv_values(env_file)
         for k in KEYS:  # the keys only: nothing else from .env (its DATABASE_URL may be production's)
             if values.get(k) and not os.environ.get(k):
                 os.environ[k] = values[k]
@@ -53,6 +66,22 @@ def _guard_and_load(env_file: bool) -> None:
     if os.environ.get("DATABASE_URL") != LOCAL_DB:
         sys.exit("Refusing to run: DATABASE_URL is not the local test database.")
     sys.path.insert(0, BACKEND)
+
+
+def _measure_lookups(env_file: str, dry_run: bool) -> None:
+    """The area `lookups`: the fake AI and no key at all in a dry run, else Claude's key alone."""
+    if dry_run:
+        os.environ.update(E2E_FAKE_AI="1", E2E_PG_URL=LOCAL_DB)
+        import stubenv  # noqa: F401 - before any backend module: no .env, no network
+    else:
+        _guard_and_load(env_file)
+        for k in KEYS:
+            if k != "ANTHROPIC_API_KEY":
+                os.environ.pop(k, None)
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            sys.exit("No ANTHROPIC_API_KEY found. Add --env-file and the path of the file that has it.")
+    import live_lookups
+    live_lookups.main(dry_run)
 
 
 # ------------------------------------------------------------------------------------------------------- helpers
@@ -492,10 +521,19 @@ async def run(only, uid, book, expect, started):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--env-file", action="store_true", help="load the API keys (only) from backend/.env")
+    p.add_argument("--env-file", nargs="?", default="", const=os.path.join(BACKEND, ".env"), metavar="PATH",
+                   help="load the API keys (only) from this file (backend/.env when no path is given)")
     p.add_argument("--only", default="", help="comma-separated areas: " + "extraction,receipts,audio,budgets,"
-                                               "insights,chat,schemas")
+                                               "insights,chat,schemas; or lookups, by itself")
+    p.add_argument("--dry-run", action="store_true", help="lookups only: a pretend AI, nothing is sent or paid")
     a = p.parse_args()
+    only = {x.strip() for x in a.only.split(",") if x.strip()}
+    if "lookups" in only:
+        if len(only) > 1:
+            p.error("lookups runs by itself: --only lookups")
+        return _measure_lookups(a.env_file, a.dry_run)
+    if a.dry_run:
+        p.error("--dry-run is for --only lookups")
     _guard_and_load(a.env_file)
     print("keys present: " + ", ".join(f"{k}={'yes' if os.environ.get(k) else 'no'}" for k in KEYS))
     sys.path.insert(0, HERE)
@@ -508,7 +546,6 @@ def main():
         sys.exit(f"The local stub server isn't running on {STUB} (start the e2e setup first).")
     started = datetime.now().astimezone()
     uid, book, expect = _setup(c, local_today(default_zone()))
-    only = {x.strip() for x in a.only.split(",") if x.strip()}
     asyncio.run(run(only, uid, book, expect, started))
 
 
