@@ -90,9 +90,9 @@ def _completion(message, prompt: Prompt | None = None) -> Completion:
 
 
 def _turn(message) -> tuple[list, list]:
-    """(blocks to send back, look-ups to run) of an answer that asked for look-ups. The blocks go back unchanged,
+    """(blocks to send back, look-ups asked for) of an answer. The blocks go back unchanged,
     thinking included. When another model took over half-way (a `fallback` block), the thinking and the look-ups before
-    the last such block belong to the model that declined: they are neither sent back nor run."""
+    the last such block belong to the model that declined: they are neither sent back nor counted."""
     blocks = list(message.content)
     start = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=0)
     echo = [b for i, b in enumerate(blocks)
@@ -187,8 +187,9 @@ class ClaudeClient:
     async def _stream_with_lookups(self, model: str, prompt: Prompt, lookups: Lookups,
                                    effort: str | None) -> AsyncIterator[str | LookupRound | Completion]:
         """One request per round of look-ups, then the one that answers. Each request's text is held back until it is
-        longer than HOLD_BACK_CHARS or the request ends without look-ups to run; what is still held when it does ask
-        for look-ups is dropped, and text already sent is followed by a blank line."""
+        longer than HOLD_BACK_CHARS or the request ends without asking for a look-up. What is still held when it does
+        ask is dropped, also when the look-up is cut off and never runs: "Let me check..." is not an answer. Text
+        already sent is followed by a blank line before the look-ups run."""
         kwargs = self._request(model, prompt, effort)
         kwargs["tools"] = [{"name": s.name, "description": s.description, "input_schema": strict_schema(s.schema),
                             "strict": True} for s in lookups.specs]
@@ -211,10 +212,10 @@ class ClaudeClient:
                 final = await s.get_final_message()
             done = _completion(final, prompt)
             done.text = ""
+            echo, uses = _turn(final)
             # Any other stop reason means no look-up to run: max_tokens can cut one off half-way through its input.
-            echo, uses = _turn(final) if final.stop_reason == "tool_use" and rounds < lookups.max_rounds else ([], [])
-            if not uses:
-                if held and not sent:
+            if not uses or final.stop_reason != "tool_use" or rounds >= lookups.max_rounds:
+                if held and not sent and not uses:
                     yield held
                 yield done
                 return

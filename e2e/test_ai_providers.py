@@ -2707,10 +2707,18 @@ async def _lookup_client_checks():
         items = await ask(_lookup_prompt([], noted))
     check(len(items) == 1 and (items[0].text, items[0].finish) == ("", "length") and ran == [] and len(bodies) == 1,
           "lookups_cut_off: nothing runs; no text and finish length", (items, ran))
-    with RealClaude([([{"type": "text", "text": "Your taxis: "}, half], "max_tokens")]):
+    with RealClaude([([{"type": "text", "text": "Let me check..."}, half], "max_tokens")]):
         items = await ask(_lookup_prompt([], noted))
-    check(said(items) == "Your taxis: " and items[-1].finish == "length" and ran == [],
-          "lookups_cut_off: text that was held back still goes out", (items, ran))
+    check(len(items) == 1 and (items[0].text, items[0].finish) == ("", "length") and ran == [],
+          "lookups_cut_off: a short text before it is dropped, as before any look-up", (items, ran))
+    with RealClaude([([{"type": "text", "text": "x" * 300}, half], "max_tokens")]):
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "x" * 300 and items[-1].finish == "length" and ran == [],
+          "lookups_cut_off: text already sent stays, with finish length", (items, ran))
+    with RealClaude([([{"type": "text", "text": "Two taxis, and"}], "max_tokens")]):
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "Two taxis, and" and items[-1].finish == "length",
+          "lookups_cut_off: a short answer cut off without a look-up still goes out", items)
 
     # 8. another model took over half-way through a round
     old = [{"type": "thinking", "thinking": "hm", "signature": "sig-old"}, {"type": "text", "text": "Looking."},
@@ -2729,6 +2737,12 @@ async def _lookup_client_checks():
           and ran == [("find_entries", {"text": "new"})] and said(items) == "Two taxis.",
           "lookups_after_fallback: the thinking and look-up before the fallback block are dropped, the block stays, "
           "only the look-up after it runs", (sent[1:], ran))
+
+    ran.clear()
+    with RealClaude([([old[2], fallback, *answer], "end_turn")]) as bodies:
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "Two taxis." and items[-1].finish == "stop" and ran == [] and len(bodies) == 1,
+          "lookups_after_fallback: a look-up left before the block doesn't hide the short answer after it", items)
 
     # step 5: the whole loop through the real SDK
     with RealClaude([(new, "tool_use"), ([{"type": "text", "text": "y" * 300}], "end_turn")]) as bodies:
@@ -2901,15 +2915,16 @@ async def _lookup_runner_checks(uid):
           "run_stream_lookups: an error of the request itself still raises, with the round recorded", (err, rows))
 
     # 7. cut off inside a look-up's arguments: no answer, so the backup is asked
-    await start()
     half = {"type": "tool_use", "id": "toolu_1", "name": "find_entries", "input": {}, "partial": '{"text": "ta'}
-    with RealClaude([([half], "max_tokens")]):
-        items = [x async for x in stream(_lookup_prompt([], _found))]
-    rows = await new_rows()
-    check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
-          and [type(x) for x in items] == [str] * (len(items) - 1) + [runner.RunResult]
-          and text_of(items) == stubenv.FAKE_REPLY,
-          "run_stream_lookups: cut off inside a look-up -> the backup answers", (rows, items))
+    for label, blocks in (("", [half]), (" after a short text", [{"type": "text", "text": "Let me check..."}, half])):
+        await start()
+        with RealClaude([(blocks, "max_tokens")]):
+            items = [x async for x in stream(_lookup_prompt([], _found))]
+        rows = await new_rows()
+        check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+              and [type(x) for x in items] == [str] * (len(items) - 1) + [runner.RunResult]
+              and text_of(items) == stubenv.FAKE_REPLY,
+              f"run_stream_lookups: cut off inside a look-up{label} -> 'rejected', the backup answers", (rows, items))
 
     # the person leaves
     await start()
