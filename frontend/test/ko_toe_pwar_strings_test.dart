@@ -94,6 +94,27 @@ void main() {
     expect(my.privacyPolicySubtitle, contains('ဒီဇင်ဘာ ၂၀၂၆'));
   });
 
+  test('no text says records are used to improve AI: there is no AI model of our own', () {
+    for (final l in [en, my]) {
+      for (final text in [
+        l.privacyPolicyBody,
+        l.privacyUseInfoBody,
+        l.privacyAiProcessingBody,
+        l.termsDataProcessingBody,
+      ]) {
+        expect(text, isNot(matches(RegExp(r'improve our AI|AI algorithm|our AI models|anonymi[sz]ed', caseSensitive: false))));
+        expect(text, isNot(contains('အမည်ဝှက်')));
+      }
+    }
+    // No promise on the providers' behalf: what they do is up to their own terms.
+    expect(
+        en.privacyAiProcessingBody,
+        endsWith('We have no AI models of our own, and we do not use your records to train any. '
+            'The outside AI providers handle what we send them under their own terms.'));
+    expect(my.privacyAiProcessingBody, contains('AI မော်ဒယ်'));
+    expect(my.privacyAiProcessingBody, contains('လေ့ကျင့်ရန် ကျွန်ုပ်တို့ အသုံးမပြုပါ။'));
+  });
+
   test('no app text names an AI company or model', () {
     final names = RegExp(r'open\s?ai|gemini|claude|chat\s?gpt|\bgpt|anthropic|\bgoogle\b', caseSensitive: false);
     final lines = File('lib/services/localization_service.dart').readAsLinesSync();
