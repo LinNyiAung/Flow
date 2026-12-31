@@ -230,12 +230,14 @@ void main() {
     testWidgets('it goes on an error, and when the answer ends without text', (tester) async {
       final (chat, streamer) = await _asked(tester);
       streamer.looks.single(_june);
+      expect(chat.lookingUp, isNotNull);
       streamer.answers.single.addError(Exception('boom'));
       await tester.pump(const Duration(milliseconds: 20));
       expect(chat.lookingUp, isNull);
 
       await chat.sendMessage('Again?');
       streamer.looks.last(_june);
+      expect(chat.lookingUp, isNotNull);
       await streamer.answers.last.close();
       await tester.pump(const Duration(milliseconds: 20));
       expect(chat.lookingUp, isNull);
@@ -244,18 +246,51 @@ void main() {
     testWidgets('it goes on stop, on a book switch and when the history is cleared', (tester) async {
       final (chat, streamer) = await _asked(tester);
       streamer.looks.single(_june);
+      expect(chat.lookingUp, isNotNull);
       await chat.stopStreaming();
       expect(chat.lookingUp, isNull);
 
       await chat.sendMessage('Again?');
       expect(chat.lookingUp, isNull);
       streamer.looks.last(_june);
+      expect(chat.lookingUp, isNotNull);
       chat.resetBook();
       expect(chat.lookingUp, isNull);
 
       await chat.sendMessage('And again?');
       streamer.looks.last(_june);
+      expect(chat.lookingUp, isNotNull);
       await chat.clearChatHistory();
+      expect(chat.lookingUp, isNull);
+    });
+
+    testWidgets('it goes when a new question is sent while it shows', (tester) async {
+      final (chat, streamer) = await _asked(tester);
+      streamer.looks.single(_june);
+      expect(chat.lookingUp, isNotNull);
+      await chat.sendMessage('And buses?');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(chat.lookingUp, isNull);
+      expect(_says(en.mascotChecking), findsOneWidget);
+    });
+
+    testWidgets('it stays while the text has nothing to read yet', (tester) async {
+      final (chat, streamer) = await _asked(tester);
+      streamer.looks.single(_june);
+      for (final sign in ['\n\n', '•']) {
+        streamer.answers.single.add(sign);
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.pump();
+        expect(_says('Looking at June 2026…'), findsOneWidget, reason: sign);
+      }
+      // A frame that comes now still counts: nothing has been read.
+      streamer.looks.single(_look(null, null));
+      await tester.pump();
+      expect(_says(en.mascotLookingThrough), findsOneWidget);
+      streamer.answers.single.add(' Taxis: Ks9,000.');
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      expect(_waiting, findsNothing);
       expect(chat.lookingUp, isNull);
     });
 

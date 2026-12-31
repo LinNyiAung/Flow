@@ -589,7 +589,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     // The answer as it is drawn; while only its first sign ("•", "#") is there,
     // there is nothing to read yet.
     final text = isUser ? message.content : readableMarkdown(message.content, streaming: isStreamingMessage);
-    if (isStreamingMessage && text.trim().isEmpty) {
+    if (isStreamingMessage && nothingToReadYet(message.content)) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: AfterAMoment(
