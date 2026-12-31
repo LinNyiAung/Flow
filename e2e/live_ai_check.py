@@ -8,8 +8,8 @@ Costs real money (a first round is ~45 provider calls; see the report's cost lin
     3. LIVE_AI=1 python e2e/live_ai_check.py [--env-file] [--only extraction,receipts,audio,budgets,insights,chat,schemas]
        --env-file can name another file than this folder's backend/.env: --env-file C:/projects/Flow/backend/.env
 
-The area `lookups` (live_lookups.py) measures what a chat question costs with and without Ko Toe Pwar's look-ups: 16
-questions to Claude alone about a made-up book, a few minutes. It runs only when named, by itself, and needs the test
+The area `lookups` (live_lookups.py) measures what a chat question costs with and without Ko Toe Pwar's look-ups: 18
+questions (9, each asked both ways) to Claude alone about a made-up book and a made-up family's, a few minutes. It runs only when named, by itself, and needs the test
 Postgres but no stub server. In PowerShell, in the project's folder, with a Python that has backend/requirements.txt:
 
     $env:LIVE_AI = "1"

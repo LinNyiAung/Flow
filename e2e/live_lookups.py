@@ -1,9 +1,9 @@
 """The `lookups` area of live_ai_check.py: what a chat question costs, and how often the answer is right, with Ko Toe
 Pwar's look-ups and without them (spec: docs/superpowers/specs/2026-12-31-chat-look-ups-design.md, "Measuring").
 
-It makes a book up (14 months, about 900 entries, always the same ones for the same day), works the true answers out here
-from those rows, asks 8 questions both ways through the app's own chat (financial_chatbot.stream_chat) and writes a
-report. "Without" is the admin number chat_lookup_rounds at 0. Only Claude is called: the chat's search, which asks OpenAI
+It makes a book up (14 months, about 900 entries, always the same ones for the same day) and a small one of a family, works
+the true answers out here from those rows, asks 9 questions both ways through the app's own chat
+(financial_chatbot.stream_chat), the last one about the family's book, and writes a report. "Without" is the admin number chat_lookup_rounds at 0. Only Claude is called: the chat's search, which asks OpenAI
 for embeddings, is off, as in the app when they are not to be had. A dry run first checks the verdicts themselves on made-up
 answers (SELF_CHECK) and stops when one is judged wrongly.
 
@@ -125,6 +125,42 @@ def made_up_entries(today: date) -> List[Entry]:
     return sorted(out, key=lambda e: (e.day, e.hour))
 
 
+class Shared(NamedTuple):
+    """An entry of the made-up family's book, in kyat."""
+    day: date
+    main: str
+    sub: str
+    amount: int
+    description: str
+    people: Tuple[str, ...]   # who it was for; nobody: the whole family
+
+
+FAMILY = ("Mum", "Dad", "Thiri")   # Mum has the app, the others are members without it
+ABOUT = "Thiri"                    # the one question 9 is about
+FAMILY_MONTHS = 4
+
+
+def made_up_family(today: date) -> List[Shared]:
+    """The family's book up to `today`, the same every month but for the amounts. Those are multiples of 600, so what is
+    for two or three people divides evenly and there is only one true share. No description says who an entry was for."""
+    rng = random.Random(SEED + 1)
+    every_month = [
+        (1, HOME, "Rent", 400_000, 400_200, "House rent", ()), (4, FOOD, "Groceries", 30_000, 90_000, "City Mart", ()),
+        (6, HEALTH, "Pharmacy", 12_000, 36_000, "Vitamins", ("Mum", "Thiri")),
+        (8, SHOPPING, "Clothing", 24_000, 60_000, "Shoes", ("Dad", "Thiri")),
+        (11, FUN, "Movies & Streaming", 18_000, 48_000, "Cinema tickets", FAMILY),
+        (13, MOVE, "Taxi", 6_000, 15_000, "Taxi to school", (ABOUT,)),
+        (15, FOOD, "Groceries", 30_000, 90_000, "Vegetables and rice", ()),
+        (17, FOOD, "Restaurants", 36_000, 90_000, "Dinner out", FAMILY),
+        (20, SHOPPING, "Clothing", 24_000, 60_000, "A new longyi", ("Dad",)),
+        (22, FOOD, "Coffee & Snacks", 6_000, 18_000, "Bubble tea", (ABOUT,)),
+        (24, SHOPPING, "Clothing", 24_000, 60_000, "Handbag", ("Mum",)),
+        (27, FOOD, "Groceries", 30_000, 90_000, "Fruit and eggs", ())]
+    out = [Shared(month_back(today, back).replace(day=day), main, sub, rng.randrange(low, high, 600), what, people)
+           for back in range(FAMILY_MONTHS - 1, -1, -1) for day, main, sub, low, high, what, people in every_month]
+    return [e for e in out if e.day <= today]
+
+
 def spent(entries: List[Entry], which: Callable[[Entry], bool] = lambda e: True) -> int:
     """The kyat spent on the entries `which` picks."""
     return sum(e.amount for e in entries if e.type == "outflow" and e.currency == "mmk" and which(e))
@@ -145,6 +181,8 @@ class Question:
     on: Optional[date] = None       # the day a right answer names, when the question is when
     compared: Tuple[date, ...] = ()   # the two months whose spending `needs` are, when the question is which was more
     top: Optional[date] = None      # the month a right answer names, when the question is which was the highest
+    family: bool = False            # asked about the made-up family's book
+    whole: Optional[int] = None     # not the answer: the whole of the entries of which `needs` is one person's share
     # The look-ups the fake AI asks for in a dry run (stubenv's STUB_LOOKUPS): the ones a good answer would need.
     dry_run: tuple = ()
 
@@ -153,8 +191,9 @@ def _month_dates(first: date) -> dict:
     return {"date_from": first.isoformat(), "date_to": first.replace(day=monthrange(first.year, first.month)[1]).isoformat()}
 
 
-def questions(entries: List[Entry], today: date, months_my) -> List[Question]:
-    """The 8 questions with their true answers, worked out from `entries`. months_my: the app's Myanmar month names."""
+def questions(entries: List[Entry], shared: List[Shared], today: date, months_my) -> List[Question]:
+    """The 9 questions with their true answers, worked out from `entries` and, the last one, from the family's `shared`.
+    months_my: the app's Myanmar month names."""
     def look(name: str, **values) -> dict:
         return {"name": name, "input": values}
 
@@ -175,6 +214,8 @@ def questions(entries: List[Entry], today: date, months_my) -> List[Question]:
     top_spent = spent(entries, in_month(top))
     wallet = spent(entries, lambda e: e.account == WALLET and in_month(wallet_month)(e))
     last_spent = spent(entries, in_month(last_month))
+    hers = [e for e in shared if ABOUT in e.people and in_month(last_month)(e)]
+    her_share, whole = sum(e.amount // len(e.people) for e in hers), sum(e.amount for e in hers)
     return [
         Question(f"How much did I spend on taxis in {taxi_month:%B}?", "en", ks(taxis), today, (taxis,),
                  dry_run=([look("add_up", category="Taxi", **_month_dates(taxi_month))],)),
@@ -199,6 +240,10 @@ def questions(entries: List[Entry], today: date, months_my) -> List[Question]:
         Question("ပြီးခဲ့တဲ့လက စုစုပေါင်း ဘယ်လောက် သုံးခဲ့လဲ။", "my", ks(last_spent), today, (last_spent,)),
         Question("How much have I spent on piano lessons?", "en", "nothing: never bought", today,
                  dry_run=([look("find_entries", text="piano")], [look("find_entries", category="Music")])),
+        Question(f"How much did we spend on {ABOUT} last month?", "en",
+                 f"{ks(her_share)}: {ABOUT}'s share of {len(hers)} entries of {ks(whole)} in all, some of them for several people",
+                 today, (her_share,), family=True, whole=whole,
+                 dry_run=([look("add_up", person=ABOUT, **_month_dates(last_month))],)),
     ]
 
 
@@ -298,7 +343,8 @@ def _rounded(truth: float, read: Read) -> bool:
 
 
 def judge(q: Question, answer: str) -> str:
-    """Whether the true figures are in the answer and, for questions 2, 4 and 5, said of the right months."""
+    """Whether the true figures are in the answer and, for questions 2, 4 and 5, said of the right months. For question 9
+    an answer that also has the whole of the shared entries is for a person to read: which of the two does it give?"""
     read = Read(answer, q.today)
     if not q.needs:
         return _never_bought(read)
@@ -306,7 +352,7 @@ def judge(q: Question, answer: str) -> str:
     if any(n < 1000 or not _rounded(n, read) for n in missing):   # below 1,000: a day of the month
         return WRONG
     verdict = (_which_was_more(q, read) if q.compared else _which_month(q, read) if q.top else
-               _which_day(q, read) if q.on else RIGHT)
+               _which_day(q, read) if q.on else READ_IT if q.whole and float(q.whole) in figures(answer) else RIGHT)
     return READ_IT if missing and verdict == RIGHT else verdict
 
 
@@ -412,7 +458,8 @@ def _which_was_more(q: Question, read: Read) -> str:
     return RIGHT if swapped == {False} and not unclear and claims == {more} else READ_IT
 
 
-# Made-up answers and what they must be judged: (today, question, answer, verdict). {0} and {1}: the true figures.
+# Made-up answers and what they must be judged: (today, question, answer, verdict). {0} and {1}: the true figures; {whole}:
+# question 9's whole entries.
 _NEW_YEARS_EVE, _MID_MONTH = date(2026, 12, 31), date(2026, 12, 15)   # question 2: more this month, more in June
 SELF_CHECK = [
     (_NEW_YEARS_EVE, 1, "You spent **Ks{0:,}** on taxis in August.", RIGHT),
@@ -497,16 +544,27 @@ SELF_CHECK = [
     (_NEW_YEARS_EVE, 8, "You spent Ks45,123 on piano lessons.", WRONG),
     (_NEW_YEARS_EVE, 8, "Your piano lessons came to 250 baht in all.", WRONG),
     (_NEW_YEARS_EVE, 8, "Piano lessons: $20", WRONG),
+    # 9: one person's share of shared entries, last month
+    (_NEW_YEARS_EVE, 9, "You spent **Ks{0:,}** on Thiri last month.", RIGHT),
+    (_NEW_YEARS_EVE, 9, "In November, Ks{0:,} went on Thiri. That counts only her share of what was for several people.", RIGHT),
+    (_NEW_YEARS_EVE, 9, "Thiri: Ks{0:,} last month, about Ks9,000 more than in October.", RIGHT),
+    (_NEW_YEARS_EVE, 9, "You spent Ks{whole:,} on Thiri last month.", WRONG),
+    (_NEW_YEARS_EVE, 9, "You spent Ks30,000 on Thiri last month.", WRONG),
+    (_NEW_YEARS_EVE, 9, "I can only see who this month's spending was for: Ks104,300 for Thiri so far.", WRONG),
+    (_NEW_YEARS_EVE, 9, "I can't see who last month's spending was for.", WRONG),
+    (_NEW_YEARS_EVE, 9, "The entries for Thiri come to Ks{whole:,}; her share of them is Ks{0:,}.", READ_IT),
+    (_NEW_YEARS_EVE, 9, "You spent Ks{whole:,} on Thiri last month (Ks{0:,} if you split it).", READ_IT),
+    (_NEW_YEARS_EVE, 9, "About Ks107,000 on Thiri last month.", READ_IT),
 ]
 
 
 def self_check(months_my) -> int:
     """Judge SELF_CHECK's answers; stops the script when one is judged otherwise than it must be. How many there were."""
-    asked = {day: questions(made_up_entries(day), day, months_my) for day in (_NEW_YEARS_EVE, _MID_MONTH)}
+    asked = {day: questions(made_up_entries(day), made_up_family(day), day, months_my) for day in (_NEW_YEARS_EVE, _MID_MONTH)}
     bad = []
     for day, number, answer, verdict in SELF_CHECK:
         q = asked[day][number - 1]
-        text = answer.format(*q.needs)
+        text = answer.format(*q.needs, whole=q.whole)
         got = judge(q, text)
         if got != verdict:
             bad.append(f"  question {number}, {day}: \"{text}\" was judged \"{got}\", must be \"{verdict}\"")
@@ -537,27 +595,56 @@ class Asked:
         return float(sum(r["estimated_cost_usd"] for r in self.usage))
 
 
+async def _category_ids() -> Callable[[str, str, str], str]:
+    """What gives the id of a category by its type, main and sub."""
+    from sql import categories
+    index = await categories.load_index()
+
+    def category(type_: str, main: str, sub: str) -> str:
+        found = index.resolve(type_, main, sub)
+        if found is None:
+            sys.exit(f"The local test database has no category {main} > {sub}: use a fresh one.")
+        return found.id
+    return category
+
+
 async def _make_book(entries: List[Entry]) -> str:
     """The made-up person's book in the database, written straight to the tables; returns its id."""
     from decimal import Decimal
-    from sql import accounts, books, categories, transactions
+    from sql import accounts, books, transactions
     person = await _make_person("en")
     book = await books.ensure_personal_book(person)
     ids = {CASH: str(uuid.uuid4()), WALLET: str(uuid.uuid4())}
     await accounts.create_account(ids[CASH], book, "cash", CASH, "mmk", Decimal(200_000))
     await accounts.create_account(ids[WALLET], book, "mobile_wallet", WALLET, "mmk", Decimal(500_000))
-    index = await categories.load_index()
-
-    def category(e: Entry) -> str:
-        found = index.resolve(e.type, e.main, e.sub)
-        if found is None:
-            sys.exit(f"The local test database has no category {e.main} > {e.sub}: use a fresh one.")
-        return found.id
-
+    category = await _category_ids()
     await transactions.insert_many([
-        {"_id": str(uuid.uuid4()), "book_id": book, "type": e.type, "category_id": category(e), "amount": e.amount,
-         "currency": e.currency, "date": datetime(e.day.year, e.day.month, e.day.day, e.hour), "description": e.description,
-         "account_id": ids.get(e.account)} for e in entries])
+        {"_id": str(uuid.uuid4()), "book_id": book, "type": e.type, "category_id": category(e.type, e.main, e.sub),
+         "amount": e.amount, "currency": e.currency, "date": datetime(e.day.year, e.day.month, e.day.day, e.hour),
+         "description": e.description, "account_id": ids.get(e.account)} for e in entries])
+    return book
+
+
+async def _make_family_book(entries: List[Shared]) -> str:
+    """The made-up family's book, the same way; Mum has added every entry. Returns its id."""
+    from sql import books, families, transactions
+    from sql.db import transaction
+    family, members = str(uuid.uuid4()), {name: str(uuid.uuid4()) for name in FAMILY}
+    await families.insert_family(family, "Live lookups")
+    book = await books.create_family_book(family)
+    for name, member in members.items():
+        if name == FAMILY[0]:
+            await families.insert_member(member, family, name, "account", "owner", await _make_person("en"))
+        else:
+            await families.insert_member(member, family, name, "placeholder", None)
+    ids, category = [str(uuid.uuid4()) for _ in entries], await _category_ids()
+    await transactions.insert_many([
+        {"_id": i, "book_id": book, "type": "outflow", "category_id": category("outflow", e.main, e.sub),
+         "amount": e.amount, "currency": "mmk", "date": datetime(e.day.year, e.day.month, e.day.day, 12),
+         "description": e.description, "added_by_member_id": members[FAMILY[0]]} for i, e in zip(ids, entries)])
+    async with transaction():
+        for i, e in zip(ids, entries):
+            await families.set_beneficiaries(i, [members[name] for name in e.people])
     return book
 
 
@@ -572,8 +659,8 @@ async def _make_person(language: str) -> str:
 class Measuring:
     def __init__(self, today: date, dry_run: bool, say: Callable[[str], None]):
         self.today, self.dry_run, self.say = today, dry_run, say
-        self.entries = made_up_entries(today)
-        self.book = ""
+        self.entries, self.shared = made_up_entries(today), made_up_family(today)
+        self.book = self.family_book = ""
         self.model = ""
         self.asked = {True: [], False: []}      # with look-ups, without: Asked, in the order they were asked
         self.stopped = ""                       # why no more questions are asked
@@ -599,17 +686,19 @@ class Measuring:
         a.usage = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == a.asker).order_by(ai_usage.c.created_at))
 
     async def _ask(self, a: Asked) -> None:
-        """Ask one question. Each has a person of its own asking about the same book, so its ai_usage rows are known also
-        when several are asked at the same time; the prompt says nothing of a person but the name and language."""
+        """Ask one question. Each has a person of its own asking about the one book (or the family's, whose members they
+        are not: the chat doesn't look at that, its route does), so its ai_usage rows are known also when several are asked
+        at the same time; the prompt says nothing of a person but the name and language."""
         from ai_chatbot import financial_chatbot
         a.asker = await _make_person(a.question.language)
         text = a.question.text
         if self.dry_run:
             text += f"\nSTUB_LOOKUPS {json.dumps(a.question.dry_run, ensure_ascii=False)}"
         parts: List[str] = []
+        book = self.family_book if a.question.family else self.book
         start = time.perf_counter()
         try:
-            async for chunk, _ in financial_chatbot.stream_chat(self.book, text, person_id=a.asker):
+            async for chunk, _ in financial_chatbot.stream_chat(book, text, person_id=a.asker):
                 if chunk:
                     if a.first_s is None:
                         a.first_s = time.perf_counter() - start
@@ -680,7 +769,8 @@ class Measuring:
         if self.dry_run:
             self.say(f"The verdicts were checked first: {self_check(MONTHS_MY)} made-up answers were judged as they should be.")
         self.book = await _make_book(self.entries)
-        todo = questions(self.entries, self.today, MONTHS_MY)
+        self.family_book = await _make_family_book(self.shared)
+        todo = questions(self.entries, self.shared, self.today, MONTHS_MY)
         most = sum(len(todo) * calculate_cost("claude", self.model, **tokens) for tokens in MOST_TOKENS.values())
         self.say(f"{2 * len(todo)} questions will be asked: {len(todo)} with look-ups, then the same {len(todo)} without.")
         if self.dry_run:
@@ -708,12 +798,16 @@ class Measuring:
             "budgets or goals. The true answers were worked out from the entries by this script, not by the look-ups. An "
             "answer is right when the true figure is in it, in full, and in questions 2, 4 and 5 also said of the right month. A "
             f"rounded one (Ks19.6K for Ks19,600) and whatever the script can't judge safely is \"{READ_IT}\".",
+            f"- Question 9 is about a second made-up book, a family's: {len(self.shared)} entries from {self.shared[0].day} to "
+            f"{self.shared[-1].day}. Some were for several people, and only {ABOUT}'s share of those counts. An answer that also "
+            f"has the total of the whole entries is \"{READ_IT}\".",
             "- Without look-ups is the app as it answers when the admin panel's \"Times he may look things up for one question\" "
             "is 0.",
             f"- AI model: {', '.join(served) or self.model}. Costs are the app's own records (ai_usage).",
             f"- Question 1 of each way was asked alone, then the others, up to {AT_ONCE} at the same time. The app keeps its "
             "fixed instructions ready at the AI for about 5 minutes (cached, a lower price), only when look-ups are on: "
-            "question 1 pays for that, the following ones use it.",
+            "question 1 pays for that, the following ones use it. Question 9 has instructions of its own (those for a "
+            "family) and pays for them itself.",
             "- The app's search for matching records was off, because it needs a second AI company. That hardly changes the "
             "answers without look-ups here: the search only covers the last 90 days, and most of these questions are about "
             "earlier ones. The live app has no working search at present either (31 December 2026). With a working one, those "
@@ -722,11 +816,10 @@ class Measuring:
         for lookups, name in ((True, "With look-ups"), (False, "Without look-ups")):
             lines += self._table(name, sorted(self.asked[lookups], key=lambda a: a.number))
         lines += ["## The answers", ""]
-        for number in range(1, 9):
+        for number in sorted({a.number for way in self.asked.values() for a in way}):
             pair = [(way, a) for way in (True, False) for a in self.asked[way] if a.number == number]
-            if pair:
-                q = pair[0][1].question
-                lines += [f"### {number}. {q.text}", "", f"True answer: {q.truth}", ""]
+            q = pair[0][1].question
+            lines += [f"### {number}. {q.text}", "", f"True answer: {q.truth}", ""]
             for way, a in pair:
                 lines += [f"**{'With' if way else 'Without'} look-ups: {a.verdict}**"
                           + (f" (problem: {a.problem})" if a.problem else ""), "",
@@ -776,9 +869,9 @@ class Measuring:
         if all(answered) and answered[0] != answered[1]:
             lines.append("- The two ways did not answer the same questions, so don't compare their averages.")
         first = next((a for a in _answered(self.asked[True]) if a.number == 1), None)
-        rest = [a for a in _answered(self.asked[True]) if a.number > 1]
+        rest = [a for a in _answered(self.asked[True]) if a.number > 1 and not a.question.family]
         if first and rest:
-            lines.append(f"- With look-ups the first question cost ${first.cost:.4f}, the following ones "
+            lines.append(f"- With look-ups the first question cost ${first.cost:.4f}, the following ones about the same book "
                          f"${sum(a.cost for a in rest) / len(rest):.4f} on average.")
             if first.usage and first.usage[0]["cached_input_tokens"]:
                 lines.append("- The first question found the instructions still ready from an earlier run, so its cost is not "
