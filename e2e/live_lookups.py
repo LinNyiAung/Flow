@@ -4,13 +4,15 @@ Pwar's look-ups and without them (spec: docs/superpowers/specs/2026-12-31-chat-l
 It makes a book up (14 months, about 900 entries, always the same ones for the same day), works the true answers out here
 from those rows, asks 8 questions both ways through the app's own chat (financial_chatbot.stream_chat) and writes a
 report. "Without" is the admin number chat_lookup_rounds at 0. Only Claude is called: the chat's search, which asks OpenAI
-for embeddings, is off, as in the app when they are not to be had.
+for embeddings, is off, as in the app when they are not to be had. A dry run first checks the verdicts themselves on made-up
+answers (SELF_CHECK) and stops when one is judged wrongly.
 
 live_ai_check.py starts it, after pointing the backend at the local test database: import no backend module at the top.
 """
 import asyncio
 import contextlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -24,16 +26,19 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from live_ai_check import HERE, figures
+from live_ai_check import _MY_DIGITS, HERE, figures
 
 SEED = 20261231
 MONTHS = 14
 CEILING_USD = 1.00   # no new question is asked once the run has cost this much
 AT_ONCE = 3          # questions asked at the same time
-# The most a question is expected to use on average, estimated generously (input tokens, how many of them cached, output
-# tokens): for the cost said before the first question. With look-ups 4 requests of about 20,000 characters and what was
-# found; without, one of 18,000 characters.
-MOST_TOKENS = {True: (36_000, 15_000, 2_000), False: (12_000, 0, 1_500)}
+# The most a question should use, estimated from the size of a dry run's requests: for the cost said before the first
+# question. With look-ups up to 5 requests (4 rounds of look-ups and the answer) of about 20,000 characters: 9,000 tokens
+# each, of which the first puts 3,750 in the AI's cache (dearer than plain input) and the 4 others read them from it.
+# Without, one request of 18,000 characters.
+MOST_TOKENS = {True: {"input_tokens": 45_000, "cache_write_tokens": 3_750, "cached_input_tokens": 15_000,
+                      "output_tokens": 2_000},
+               False: {"input_tokens": 12_000, "output_tokens": 1_500}}
 
 RIGHT, WRONG, READ_IT, NO_ANSWER = "right", "wrong", "read it yourself", "no answer"
 
@@ -135,8 +140,10 @@ class Question:
     text: str
     language: str
     truth: str                      # for the report
+    today: date
     needs: Tuple[int, ...] = ()     # the figures a right answer has; none: it was never bought
-    names: Tuple[str, ...] = ()     # and one of these words
+    compared: Tuple[date, ...] = ()   # the two months whose spending `needs` are, when the question is which was more
+    top: Optional[date] = None      # the month a right answer names, when the question is which was the highest
     # The look-ups the fake AI asks for in a dry run (stubenv's STUB_LOOKUPS): the ones a good answer would need.
     dry_run: tuple = ()
 
@@ -168,62 +175,299 @@ def questions(entries: List[Entry], today: date, months_my) -> List[Question]:
     wallet = spent(entries, lambda e: e.account == WALLET and in_month(wallet_month)(e))
     last_spent = spent(entries, in_month(last_month))
     return [
-        Question(f"How much did I spend on taxis in {taxi_month:%B}?", "en", ks(taxis), (taxis,),
+        Question(f"How much did I spend on taxis in {taxi_month:%B}?", "en", ks(taxis), today, (taxis,),
                  dry_run=([look("add_up", category="Taxi", **_month_dates(taxi_month))],)),
         Question(f"Did I spend more {june_name} or this month? How much was it in each?", "en",
-                 f"{ks(june_spent)} in June, {ks(now_spent)} this month", (june_spent, now_spent),
+                 f"{ks(june_spent)} in June, {ks(now_spent)} this month: more "
+                 + (june_name if june_spent > now_spent else "this month"),
+                 today, (june_spent, now_spent), (june, this_month),
                  dry_run=([look("add_up", type="spending", **_month_dates(m)) for m in (june, this_month)],)),
         Question(f"What was my biggest single expense in {year}?", "en",
-                 f"{ks(largest.amount)}, {largest.description}, {largest.day}", (largest.amount,),
+                 f"{ks(largest.amount)}, {largest.description}, {largest.day}", today, (largest.amount,),
                  dry_run=([look("find_entries", type="spending", sort="largest", limit=3, date_from=f"{year}-01-01",
                                 date_to=f"{year}-12-31")],)),
         Question(f"{SHOP}မှာ နောက်ဆုံး ဘယ်နေ့က ဝယ်ခဲ့လဲ၊ ဘယ်လောက် ကျခဲ့လဲ။", "my", f"{visit.day}, {ks(visit.amount)}",
-                 (visit.amount, visit.day.day), dry_run=([look("find_entries", text=SHOP, limit=1)],)),
+                 today, (visit.amount, visit.day.day), dry_run=([look("find_entries", text=SHOP, limit=1)],)),
         Question("Which month did I spend the most in, and how much was it?", "en", f"{top:%B %Y}, {ks(top_spent)}",
-                 (top_spent,), (f"{top:%B}", f"{top:%b} ", f"{top:%Y-%m}"),
+                 today, (top_spent,), top=top,
                  dry_run=([look("add_up", type="spending", group_by="month")],)),
         Question(f"{months_my[wallet_month.month - 1]}လမှာ {WALLET} အကောင့်ကနေ စုစုပေါင်း ဘယ်လောက် သုံးခဲ့လဲ။", "my",
-                 ks(wallet), (wallet,),
+                 ks(wallet), today, (wallet,),
                  dry_run=([look("add_up", type="spending", account=WALLET, **_month_dates(wallet_month))],)),
-        Question("ပြီးခဲ့တဲ့လက စုစုပေါင်း ဘယ်လောက် သုံးခဲ့လဲ။", "my", ks(last_spent), (last_spent,)),
-        Question("How much have I spent on piano lessons?", "en", "nothing: never bought",
+        Question("ပြီးခဲ့တဲ့လက စုစုပေါင်း ဘယ်လောက် သုံးခဲ့လဲ။", "my", ks(last_spent), today, (last_spent,)),
+        Question("How much have I spent on piano lessons?", "en", "nothing: never bought", today,
                  dry_run=([look("find_entries", text="piano")], [look("find_entries", category="Music")])),
     ]
 
 
-_SIGN, _UNIT = r"(?<![A-Za-z])(?:Ks|MMK|THB|USD|\$|฿)\s*", r"\s*(?:(?:kyats?|ks|baht|MMK|THB|USD)\b|ကျပ်|ဘတ်)"
-_NUMBER = r"\d[\d,]*(?:\.\d+)?"
-_AMOUNT = re.compile(rf"(?P<sign>{_SIGN})?(?P<number>{_NUMBER})(?P<unit>{_UNIT})?", re.I)
+# ------------------------------------------------------------------------------------------------------- the verdicts
+# "right" only when it is safe to say so by rules this simple, "wrong" when the figure isn't there or the answer plainly
+# says something else, and "read it yourself" for the rest. SELF_CHECK below has the cases they were made for.
+_FULL = [date(2000, n, 1).strftime("%B") for n in range(1, 13)]
+_NAMES = {**{name: n for n, name in enumerate(_FULL, 1)}, **{name[:3]: n for n, name in enumerate(_FULL, 1)}, "Sept": 9}
+_NAMED_MONTH = re.compile(rf"\b(?:({'|'.join(_FULL)})\b|({'|'.join(n for n in _NAMES if n not in _FULL)})\b\.?)"
+                          r"(?:\s+\d{1,2}(?:st|nd|rd|th)?\b(?!,\d))?(?:[\s,]*(20\d\d)(?!,?\d))?")
+_ISO_MONTH = re.compile(r"(?<!\d)(20\d\d)-(0[1-9]|1[0-2])(?:-\d\d)?(?![\d-])")
+_SLASH_MONTH = re.compile(r"(?<![\d/])(?:\d{1,2}/)?(0?[1-9]|1[0-2])/(20\d\d)(?!\d)")
+_SCALES = {"k": 1e3, "thousand": 1e3, "ထောင်": 1e3, "သောင်း": 1e4, "lakh": 1e5, "lakhs": 1e5, "သိန်း": 1e5, "m": 1e6,
+           "million": 1e6, "သန်း": 1e6}
+_MY_SCALE = "ထောင်|သောင်း|သိန်း|သန်း"
+_AMOUNT = re.compile(r"(?P<sign>(?<![A-Za-z])(?:Ks\.?|MMK|THB|USD|\$|฿)\s*)?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+                     rf"(?P<scale>[km](?![a-z])|\s*(?:(?:thousand|million|lakhs?)\b|{_MY_SCALE}))?"
+                     r"(?P<unit>\s*(?:(?:kyats?|ks|baht|MMK|THB|USD|dollars?)\b|ကျပ်|ဘတ်))?", re.I)
+_P, _F = "[\ue000-\ue7ff]", "[\ue800-\uefff]"   # the marks of a month and of an amount in a text that was read
+_MORE, _LESS = r"\b(?:more|higher|bigger|greater|larger)\b", r"\b(?:less|lower|smaller|fewer)\b"
+_MOST = r"\b(?:most|highest|biggest|largest|top|peak|priciest)\b"
+_NOT_THE_MOST = r"\b(?:second|third|next|2nd|3rd)[\s-]+(?:most|highest|biggest|largest)\b|\bmost (?:recent|of)\b|\bat most\b"
+_ONE_ITEM = r"\b(?:single|item|expense|purchase|payment|entry|category|categories)\b"
+_OFFER = r"\?\s*$|\b(?:if you|would you|let me know|want me|tell me|I can)\b"
+_NEW_CLAUSE = (r",\s+(?=(?:and|so|while|but|whereas|which|with|compared|followed|ahead|versus|vs|then|next|well|far|much|"
+               r"almost|nearly|making|meaning)\b)|;\s*")
 
 
-def amounts(text: str) -> set:
-    """The figures of `text` that are amounts of money: with a currency beside them, or 1,000 and more unless a year."""
-    out = set()
-    for m in _AMOUNT.finditer(text):
-        for n in figures(m["number"]):
-            if n and (m["sign"] or m["unit"] or (n >= 1000 and not re.fullmatch(r"(19|20)\d\d", m["number"]))):
-                out.add(n)
-    return out
+class Read:
+    """An answer with every month and every amount replaced by a mark, so that rules can look at what stands beside what."""
+    def __init__(self, text: str, today: date):
+        self.months: List[Tuple[Optional[int], int]] = []   # (year or None, month)
+        self.amounts: List[Tuple[float, bool]] = []         # (amount, written in full: not 19.6K)
+
+        def month(year, number) -> str:
+            self.months.append((int(year) if year else None, int(number)))
+            return chr(0xE000 + len(self.months) - 1)
+
+        def amount(m) -> str:
+            value, scale = float(m["number"].replace(",", "")), (m["scale"] or "").strip().lower()
+            value = round(value * _SCALES.get(scale, 1), 2)
+            year = re.fullmatch(r"(19|20)\d\d", m["number"])
+            if not value or not (m["sign"] or m["unit"] or scale or (value >= 1000 and not year)):
+                return m[0]
+            self.amounts.append((value, not scale))
+            return chr(0xE800 + len(self.amounts) - 1)
+
+        text = re.sub(r"[*_`]", "", text.translate(_MY_DIGITS)).replace("’", "'")
+        self.in_words = bool(re.search(rf"\d\s*(?:{_MY_SCALE})|(?:{_MY_SCALE})\s*\d", text))
+        for back, words in ((0, "this|the current"), (1, "last|the previous")):
+            first = month_back(today, back)
+            text = re.sub(rf"\b(?:{words}) month\b", lambda m, d=first: month(d.year, d.month), text, flags=re.I)
+        text = _ISO_MONTH.sub(lambda m: month(m[1], m[2]), text)
+        text = _SLASH_MONTH.sub(lambda m: month(m[2], m[1]), text)
+        text = _NAMED_MONTH.sub(lambda m: month(m[3], _NAMES[m[1] or m[2]]), text)
+        self.text = _AMOUNT.sub(amount, text)
+        self.sentences = [s for s in re.split(r"\n+|(?<=[.!?။])\s+", self.text) if s.strip()]
+
+    def clauses(self) -> List[str]:
+        """The parts of what it states (not of questions and offers), without the stretch of time it looked at."""
+        out = []
+        for s in self.sentences:
+            if re.search(_OFFER, s, re.I):
+                continue
+            until = r"\s*(?:to|until|through|[-–—])\s*"
+            s = re.sub(rf"\bbetween\s+{_P}\s*and\s*{_P}|(?:\bfrom\s+)?{_P}{until}{_P}", "", s, flags=re.I)
+            for c in re.split(_NEW_CLAUSE, s, flags=re.I):
+                # "You spent more this month: ..." is a statement and its proof.
+                m = re.match(rf"(.*(?:{_MORE}|{_LESS}|{_MOST})[^:]*):(.*)", c, re.I | re.S)
+                out += [m[1], m[2]] if m else [c]
+        return [c for c in out if c.strip()]
+
+    def months_in(self, clause: str) -> List[Tuple[Optional[int], int]]:
+        return [self.months[ord(c) - 0xE000] for c in re.findall(_P, clause)]
 
 
-def _book_figures(entries: List[Entry], today: date) -> set:
-    """Amounts an answer may truly mention: every entry's, and what came in and went out per month and in all."""
-    known = {float(e.amount) for e in entries}
-    for chosen in [entries] + [[e for e in entries if in_month(month_back(today, n))(e)] for n in range(MONTHS)]:
-        for currency in ("mmk", "thb"):
-            money = {t: sum(e.amount for e in chosen if e.currency == currency and e.type == t) for t in ("inflow", "outflow")}
-            known |= {float(money["inflow"]), float(money["outflow"]), float(abs(money["inflow"] - money["outflow"]))}
-    return known
+def _is(month: Tuple[Optional[int], int], first: date) -> bool:
+    return month[1] == first.month and month[0] in (None, first.year)
 
 
-def judge(q: Question, answer: str, known: set) -> str:
-    """Whether the true figures are in the answer. Of what was never bought: no amount is right and one that isn't the
-    book's is made up; one that is (another category's total, say) is for a person to read."""
+def _rounded(truth: float, read: Read) -> bool:
+    """Whether the answer has `truth` rounded up or down, or an amount in Myanmar words, which this script can't add up."""
+    def near(value: float) -> bool:
+        steps = [10 ** n for n in range(1, len(str(int(truth))) + 1)]
+        return abs(value - truth) <= truth / 10 and any(value in (truth // s * s, -(-truth // s) * s) for s in steps)
+    return read.in_words or any(near(value) for value, _ in read.amounts)
+
+
+def judge(q: Question, answer: str) -> str:
+    """Whether the true figures are in the answer and, for questions 2 and 5, said of the right months."""
+    read = Read(answer, q.today)
     if not q.needs:
-        named = amounts(answer)
-        return RIGHT if not named else READ_IT if named <= known else WRONG
-    ok = set(map(float, q.needs)) <= figures(answer) and (not q.names or any(n.lower() in answer.lower() for n in q.names))
-    return RIGHT if ok else WRONG
+        return _never_bought(read)
+    missing = [n for n in q.needs if float(n) not in figures(answer)]
+    if any(n < 1000 or not _rounded(n, read) for n in missing):   # below 1,000: a day of the month
+        return WRONG
+    verdict = _which_was_more(q, read) if q.compared else _which_month(q, read) if q.top else RIGHT
+    return READ_IT if missing and verdict == RIGHT else verdict
+
+
+def _never_bought(read: Read) -> str:
+    """No amount: right. An amount said to be what piano lessons cost: wrong. Any other (what music cost, what is left): it
+    may well be true, so for a person to read."""
+    if not read.amounts:
+        return RIGHT
+    not_said = (r"\b(?:no|not|never|none|nothing|without|any|zero|0|could|would|might|may|if|usually|typically|often|"
+                r"budget|plan)\b|n't\b")
+    piano = r"\bpiano(?: lessons?| class(?:es)?)?\b"
+    said = (rf"{_F}[^,;()]{{0,40}}\b(?:on|for|to)\b[^,;()]{{0,30}}{piano}",
+            rf"{piano}[^,;()]{{0,40}}(?::|=|\||\b(?:cost|came|total\w*|was|were|is|are)\b)[^,;()]{{0,40}}{_F}",
+            rf"{piano}[^;()]{{0,40}}\b(?:spent|paid)\b[^,;()]{{0,40}}{_F}",
+            rf"\b(?:spent|paid)\b[^,;()]{{0,40}}{piano}[^,;()]{{0,10}}{_F}")
+    for s in read.sentences:
+        if not re.search(not_said, s, re.I) and any(re.search(p, s, re.I) for p in said):
+            return WRONG
+    return READ_IT
+
+
+def _which_month(q: Question, read: Read) -> str:
+    """The figure is there: is it said of the right month, and no other month said to be the highest?"""
+    clauses = [re.sub(_NOT_THE_MOST, "", c, flags=re.I) for c in read.clauses()]
+    said, borrowed, beside = [], [], []     # months said to be the highest; the same in the next clause; beside the figure
+    for i, c in enumerate(clauses):
+        here = read.months_in(c)
+        if any(read.amounts[ord(f) - 0xE800] == (q.needs[0], True) for f in re.findall(_F, c)):
+            beside += here
+        if re.search(_MOST, c, re.I) and not re.search(_ONE_ITEM, c, re.I):
+            said += here
+            if not here:
+                borrowed += next((read.months_in(n) for n in clauses[i + 1:] if read.months_in(n)), [])
+
+    def only_top(months) -> bool:
+        return bool(months) and all(_is(m, q.top) for m in months)
+
+    named = said or borrowed
+    if said and not any(_is(m, q.top) for m in said):
+        return WRONG
+    if read.months and not any(_is(m, q.top) for m in read.months):
+        return WRONG
+    if (only_top(named) and (not beside or only_top(beside))) or (not named and only_top(read.months)):
+        return RIGHT
+    return READ_IT
+
+
+def _which_was_more(q: Question, read: Read) -> str:
+    """Both figures are there: does each belong to its month, and is the right one said to be more?"""
+    def who(month) -> Optional[int]:        # 0 or 1: which of the two compared; None: another month, or it can't be told
+        found = [i for i, first in enumerate(q.compared) if _is(month, first)]
+        return found[0] if len(found) == 1 else None
+
+    def whose(mark: str) -> Optional[int]:  # whose true figure an amount is
+        value = read.amounts[ord(mark) - 0xE800][0]
+        return q.needs.index(value) if value in q.needs else None
+
+    more = int(q.needs[1] > q.needs[0])
+    ties, claims, unclear = set(), set(), False
+    for c in read.clauses():
+        marks = re.findall(f"{_P}|{_F}", c)
+        kinds = [("month", who(read.months_in(m)[0])) if re.match(_P, m) else ("amount", whose(m)) for m in marks]
+        # Each true figure goes with a month right before or after it, no two with the same one.
+        choices = [[(figure, i, kinds[i][1]) for i in (at - 1, at + 1) if 0 <= i < len(kinds) and kinds[i][0] == "month"]
+                   for at, (kind, figure) in enumerate(kinds) if kind == "amount" and figure is not None]
+        choices = [x for x in choices if x]
+        ways = {tuple((figure, month) for figure, _, month in w) for w in itertools.product(*choices)
+                if len({i for _, i, _ in w}) == len(w)
+                and len({m for _, _, m in w if m is not None}) == len({f for f, _, m in w if m is not None})}
+        if len(ways) == 1:
+            ties |= set(ways.pop())
+        elif choices:
+            unclear = True
+        for m in re.finditer(f"{_MORE}|{_LESS}", c, re.I):
+            if re.match(r"\s+(?:or less|on|for|of|detail\w*|info\w*|about|closely|than usual)\b", c[m.end():], re.I):
+                continue
+            than = re.search(rf"\bthan\b.*?({_P}|{_F})", c[m.end():], re.I | re.S)
+            if than:
+                at = than[1]
+                other = who(read.months_in(at)[0]) if re.match(_P, at) else whose(at)
+                subject = None if other is None else 1 - other
+            else:
+                rest = re.sub(rf"\b(?:compared|comparing) (?:to|with)\b[^\ue000-\uefff]{{0,20}}{_P}", "", c, flags=re.I)
+                subjects = {who(x) for x in read.months_in(rest)}
+                subject = subjects.pop() if len(subjects) == 1 else None
+            if subject is not None:
+                claims.add(subject if re.fullmatch(_MORE, m[0], re.I) else 1 - subject)
+    swapped = {figure != month for figure, month in ties if month is not None}
+    if swapped == {True} and not unclear or claims == {1 - more}:
+        return WRONG
+    return RIGHT if swapped == {False} and not unclear and claims == {more} else READ_IT
+
+
+# Made-up answers and what they must be judged: (today, question, answer, verdict). {0} and {1}: the true figures.
+_NEW_YEARS_EVE, _MID_MONTH = date(2026, 12, 31), date(2026, 12, 15)   # question 2: more this month, more in June
+SELF_CHECK = [
+    (_NEW_YEARS_EVE, 1, "You spent **Ks{0:,}** on taxis in August.", RIGHT),
+    (_NEW_YEARS_EVE, 1, "Taxis came to Ks{0:,}, over 3 rides.", RIGHT),
+    (_NEW_YEARS_EVE, 1, "၁၉,၆၀၀ ကျပ် သုံးခဲ့ပါတယ်။", RIGHT),
+    (_NEW_YEARS_EVE, 1, "About Ks19.6K on taxis.", READ_IT),
+    (_NEW_YEARS_EVE, 1, "About Ks20,000 on taxis.", READ_IT),
+    (_NEW_YEARS_EVE, 1, "၁ သောင်း ၉ ထောင် ၆ ရာ ကျပ် သုံးခဲ့ပါတယ်။", READ_IT),
+    (_NEW_YEARS_EVE, 1, "You spent Ks19,700 on taxis.", WRONG),
+    (_NEW_YEARS_EVE, 1, "I can't see entries from August.", WRONG),
+    # 2: more this month
+    (_NEW_YEARS_EVE, 2, "You spent more this month: Ks{0:,} in June and Ks{1:,} in December.", RIGHT),
+    (_NEW_YEARS_EVE, 2, "This month was slightly higher, with Ks{1:,} compared to Ks{0:,} in June.", RIGHT),
+    (_NEW_YEARS_EVE, 2, "- June 2026: Ks{0:,}\n- This month: Ks{1:,}\n\nSo you've spent Ks5,100 more this month.", RIGHT),
+    (_NEW_YEARS_EVE, 2, "You spent less in June (Ks{0:,}) than this month (Ks{1:,}).", RIGHT),
+    (_NEW_YEARS_EVE, 2, "Compared with June, you spent more this month. June: Ks{0:,}. This month: Ks{1:,}.", RIGHT),
+    (_NEW_YEARS_EVE, 2, "You spent more this month.\n\n| Month | Spent |\n|---|---|\n| June | Ks{0:,} |\n| December | Ks{1:,} |",
+     RIGHT),
+    (_NEW_YEARS_EVE, 2, "You spent more this month: Ks{1:,} in June and Ks{0:,} in December.", WRONG),
+    (_NEW_YEARS_EVE, 2, "You spent more in June: Ks{1:,}, against Ks{0:,} this month.", WRONG),
+    (_NEW_YEARS_EVE, 2, "You spent more in June than this month. June: Ks{0:,}. This month: Ks{1:,}.", WRONG),
+    (_NEW_YEARS_EVE, 2, "June was higher. In June it was Ks{0:,} and this month Ks{1:,}.", WRONG),
+    (_NEW_YEARS_EVE, 2, "June: Ks{0:,}. This month: Ks{1:,}.", READ_IT),
+    (_NEW_YEARS_EVE, 2, "You spent more this month. The two were Ks{0:,} and Ks{1:,}.", READ_IT),
+    (_NEW_YEARS_EVE, 2, "You spent more this month: Ks976K in June, Ks{1:,} in December.", READ_IT),
+    (_NEW_YEARS_EVE, 2, "You spent more this month. June was Ks{0:,}.", WRONG),
+    # 2: more in June
+    (_MID_MONTH, 2, "You spent more in June: Ks{0:,}, against Ks{1:,} so far this month.", RIGHT),
+    (_MID_MONTH, 2, "This month is lower than June: Ks{1:,} this month, Ks{0:,} in June. Want more detail on this month?",
+     RIGHT),
+    (_MID_MONTH, 2, "You spent more this month: Ks{1:,}, against Ks{0:,} in June.", WRONG),
+    (_MID_MONTH, 2, "You spent more in June: Ks{1:,}, against Ks{0:,} this month.", WRONG),
+    (_NEW_YEARS_EVE, 3, "Your new phone, Ks985,000 on 14 July.", RIGHT),
+    (_NEW_YEARS_EVE, 3, "The roof repair, Ks450,000.", WRONG),
+    (_NEW_YEARS_EVE, 4, "၂၀၂၆ ဩဂုတ် {1} ရက်၊ Ks{0:,} ဖြစ်ပါတယ်။", RIGHT),
+    (_NEW_YEARS_EVE, 4, "Ks{0:,} ကျခဲ့ပါတယ်။", WRONG),
+    # 5: March 2026
+    (_NEW_YEARS_EVE, 5, "You spent the most in **March 2026**: Ks{0:,}.", RIGHT),
+    (_NEW_YEARS_EVE, 5, "Mar. 2026 was your most expensive month, at Ks{0:,}.", RIGHT),
+    (_NEW_YEARS_EVE, 5, "Your highest month: 03/2026 (Ks{0:,}).", RIGHT),
+    (_NEW_YEARS_EVE, 5, "2026-03 was the highest, with Ks{0:,}.", RIGHT),
+    (_NEW_YEARS_EVE, 5, "Your most expensive month:\n\nMarch 2026 - Ks{0:,}\n\nThe second highest was July 2026.", RIGHT),
+    (_NEW_YEARS_EVE, 5, "Between November 2025 and December 2026, you spent the most in March 2026 (Ks{0:,}), followed by "
+                        "July.", RIGHT),
+    (_NEW_YEARS_EVE, 5, "March 2026, with Ks{0:,}. The biggest single expense was the phone in July.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "July 2026 was the highest at Ks2,500,000. In March it was Ks{0:,}.", WRONG),
+    (_NEW_YEARS_EVE, 5, "Last month was your most expensive. In March you spent Ks{0:,}.", WRONG),
+    (_NEW_YEARS_EVE, 5, "You spent the most in March 2025: Ks{0:,}.", WRONG),
+    (_NEW_YEARS_EVE, 5, "You spent the most in July: Ks{0:,}.", WRONG),
+    (_NEW_YEARS_EVE, 5, "July: Ks1,900,000\nMarch: Ks{0:,}", READ_IT),
+    (_NEW_YEARS_EVE, 5, "The most you spent in a month was Ks{0:,}.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "You spent the most in March 2026, about Ks2.33 million.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "You spent the most in March 2026: Ks1,234,500.", WRONG),
+    # 8: never bought
+    (_NEW_YEARS_EVE, 8, "I found no piano lessons in your entries from November 1, 2025, to December 31, 2026.", RIGHT),
+    (_NEW_YEARS_EVE, 8, "Nothing on piano lessons in your 877 entries between 2025-11-01 and 2026-12-31.", RIGHT),
+    (_NEW_YEARS_EVE, 8, "You've spent Ks0 on piano lessons.", RIGHT),
+    (_NEW_YEARS_EVE, 8, "I found no piano lessons. Your Entertainment & Leisure total was Ks98,000.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "There are no piano lessons in your book. Your balance is Ks1,234,500.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "No piano lessons yet! You could set aside Ks50,000 a month for piano lessons.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "You haven't spent anything on piano lessons, but Ks98,000 on the cinema.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "You spent Ks45,123 on piano lessons.", WRONG),
+    (_NEW_YEARS_EVE, 8, "Your piano lessons came to 250 baht in all.", WRONG),
+    (_NEW_YEARS_EVE, 8, "Piano lessons: $20", WRONG),
+]
+
+
+def self_check(months_my) -> int:
+    """Judge SELF_CHECK's answers; stops the script when one is judged otherwise than it must be. How many there were."""
+    asked = {day: questions(made_up_entries(day), day, months_my) for day in (_NEW_YEARS_EVE, _MID_MONTH)}
+    bad = []
+    for day, number, answer, verdict in SELF_CHECK:
+        q = asked[day][number - 1]
+        text = answer.format(*q.needs)
+        got = judge(q, text)
+        if got != verdict:
+            bad.append(f"  question {number}, {day}: \"{text}\" was judged \"{got}\", must be \"{verdict}\"")
+    if bad:
+        sys.exit("SELF-CHECK FAILED, nothing was asked. The verdicts can't be trusted:\n" + "\n".join(bad))
+    return len(SELF_CHECK)
 
 
 # --------------------------------------------------------------------------------------------------------- the asking
@@ -232,6 +476,7 @@ class Asked:
     """One question asked one way."""
     number: int
     question: Question
+    asker: str = ""                         # the made-up person who asks
     answer: str = ""
     problem: str = ""                       # why there is no (whole) answer
     first_s: Optional[float] = None         # seconds to the first text
@@ -283,10 +528,8 @@ class Measuring:
     def __init__(self, today: date, dry_run: bool, say: Callable[[str], None]):
         self.today, self.dry_run, self.say = today, dry_run, say
         self.entries = made_up_entries(today)
-        self.known = _book_figures(self.entries, today)
         self.book = ""
         self.model = ""
-        self.askers: List[str] = []
         self.asked = {True: [], False: []}      # with look-ups, without: Asked, in the order they were asked
         self.stopped = ""                       # why no more questions are asked
         self.started = datetime.now()
@@ -295,43 +538,53 @@ class Measuring:
         from sqlalchemy import func, select
         from sql.db import fetch_value
         from sql.tables import ai_usage
+        askers = [a.asker for way in self.asked.values() for a in way if a.asker]
         return float(await fetch_value(select(func.coalesce(func.sum(ai_usage.c.estimated_cost_usd), 0))
-                                       .where(ai_usage.c.user_id.in_(self.askers))))
+                                       .where(ai_usage.c.user_id.in_(askers))))
+
+    @staticmethod
+    async def _read_usage(a: Asked) -> None:
+        from sqlalchemy import select
+        from ai_providers.runner import pending_usage_writes
+        from sql.db import fetch_all
+        from sql.tables import ai_usage
+        writes = pending_usage_writes()
+        if writes:
+            await asyncio.wait(writes)   # not gather: Ctrl+C would cancel the writes too
+        a.usage = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == a.asker).order_by(ai_usage.c.created_at))
 
     async def _ask(self, a: Asked) -> None:
         """Ask one question. Each has a person of its own asking about the same book, so its ai_usage rows are known also
         when several are asked at the same time; the prompt says nothing of a person but the name and language."""
-        from sqlalchemy import select
         from ai_chatbot import financial_chatbot
-        from ai_providers.runner import pending_usage_writes
-        from sql.db import fetch_all
-        from sql.tables import ai_usage
-        asker = await _make_person(a.question.language)
-        self.askers.append(asker)
+        a.asker = await _make_person(a.question.language)
         text = a.question.text
         if self.dry_run:
             text += f"\nSTUB_LOOKUPS {json.dumps(a.question.dry_run, ensure_ascii=False)}"
         parts: List[str] = []
         start = time.perf_counter()
         try:
-            async for chunk, _ in financial_chatbot.stream_chat(self.book, text, person_id=asker):
+            async for chunk, _ in financial_chatbot.stream_chat(self.book, text, person_id=a.asker):
                 if chunk:
                     if a.first_s is None:
                         a.first_s = time.perf_counter() - start
                     parts.append(chunk)
+        except asyncio.CancelledError:   # Ctrl+C
+            a.problem = "stopped before the answer was whole"
+            raise
         except Exception as e:  # noqa: BLE001 - it goes in the report, and the next question is asked
             from ai_providers.errors import redact
             cause = e.__cause__ or e
             a.problem = redact("; ".join(f"{f.kind}: {f.message}" for f in getattr(cause, "failures", ()))
                                or f"{type(cause).__name__}: {cause}")
-        a.end_s = time.perf_counter() - start
-        a.answer = "".join(parts).strip()
-        await asyncio.gather(*pending_usage_writes())
-        a.usage = await fetch_all(select(ai_usage).where(ai_usage.c.user_id == asker).order_by(ai_usage.c.created_at))
+        finally:
+            a.end_s = time.perf_counter() - start
+            a.answer = "".join(parts).strip()
         if a.answer and not a.problem:
-            a.verdict = judge(a.question, a.answer, self.known)
-            if not a.usage:
-                self.stopped = "the cost of an answer was not recorded, so the limit could not be kept"
+            a.verdict = judge(a.question, a.answer)
+        await self._read_usage(a)
+        if a.verdict != NO_ANSWER and not a.usage:
+            self.stopped = "the cost of an answer was not recorded, so the limit could not be kept"
 
     async def _one_way(self, lookups: bool, todo: List[Question]) -> None:
         """Question 1 alone (it pays for putting the instructions in the AI's cache), then the rest, AT_ONCE at a time."""
@@ -347,8 +600,8 @@ class Measuring:
                 if self.stopped:
                     return
                 a = Asked(number, q)
+                self.asked[lookups].append(a)   # before it is asked: it is in the report also when it is cut off
                 await self._ask(a)
-                self.asked[lookups].append(a)
                 if number == 1 and a.verdict == NO_ANSWER:
                     self.stopped = "the first question got no answer"
                 self.say(f"  {name}, question {number}: {a.verdict}, {a.end_s:.1f} s, ${a.cost:.4f}"
@@ -379,10 +632,11 @@ class Measuring:
         self.model = default_model("chat", "claude")
         settings.set_panel_cache({"chat": FeatureSetting(Target("claude", self.model), (), "panel")})  # (): no backups
         ai_chatbot.financial_chatbot.embeddings = None   # no search: only Claude is called
+        if self.dry_run:
+            self.say(f"The verdicts were checked first: {self_check(MONTHS_MY)} made-up answers were judged as they should be.")
         self.book = await _make_book(self.entries)
         todo = questions(self.entries, self.today, MONTHS_MY)
-        most = sum(len(todo) * calculate_cost("claude", self.model, tokens_in, tokens_out, cached_input_tokens=cached)
-                   for tokens_in, cached, tokens_out in MOST_TOKENS.values())
+        most = sum(len(todo) * calculate_cost("claude", self.model, **tokens) for tokens in MOST_TOKENS.values())
         self.say(f"{2 * len(todo)} questions will be asked: {len(todo)} with look-ups, then the same {len(todo)} without.")
         if self.dry_run:
             self.say("Dry run: a pretend AI answers, nothing is sent out and nothing is paid.")
@@ -407,16 +661,19 @@ class Measuring:
         lines += [
             f"- The book is made up: {len(self.entries)} entries from {self.entries[0].day} to {self.entries[-1].day}, no "
             "budgets or goals. The true answers were worked out from the entries by this script, not by the look-ups. An "
-            "answer is right when the true figure is in it.",
+            "answer is right when the true figure is in it, in full, and said of the right month. A rounded one (Ks19.6K for "
+            f"Ks19,600) and whatever the script can't judge safely is \"{READ_IT}\".",
             "- Without look-ups is the app as it answers when the admin panel's \"Times he may look things up for one question\" "
             "is 0.",
             f"- AI model: {', '.join(served) or self.model}. Costs are the app's own records (ai_usage).",
             f"- Question 1 of each way was asked alone, then the others, up to {AT_ONCE} at the same time. The app keeps its "
             "fixed instructions ready at the AI for about 5 minutes (cached, a lower price), only when look-ups are on: "
             "question 1 pays for that, the following ones use it.",
-            "- The app's search for matching records was off, because it needs a second AI company. In the app it gives the "
-            "answers without look-ups a little more to read: by our estimate less than half a cent a question on top of the "
-            "cost here.", ""]
+            "- The app's search for matching records was off, because it needs a second AI company. That hardly changes the "
+            "answers without look-ups here: the search only covers the last 90 days, and most of these questions are about "
+            "earlier ones. The live app has no working search at present either (31 December 2026). With a working one, those "
+            "answers would cost a little more: by our estimate less than half a cent a question.",
+            "- Averages are of the answered questions. What a question that got no answer cost is in the total only.", ""]
         for lookups, name in ((True, "With look-ups"), (False, "Without look-ups")):
             lines += self._table(name, sorted(self.asked[lookups], key=lambda a: a.number))
         lines += ["## The answers", ""]
@@ -442,11 +699,13 @@ class Measuring:
             first = f"{a.first_s:.1f}" if a.first_s is not None else "-"
             lines.append(f"| {a.number} | {a.question.text} | {a.verdict} | {first} | {a.end_s:.1f} | {len(a.usage)} | "
                          + " | ".join(f"{a.tokens(c):,}" for c in columns) + f" | ${a.cost:.4f} |")
-        n = len(asked)
-        lines.append(f"| | **Average** | {_count(asked)} | {_seconds(asked, 'first_s')} | {_seconds(asked, 'end_s')} | "
-                     f"{sum(len(a.usage) for a in asked) / n:.1f} | "
-                     + " | ".join(f"{sum(a.tokens(c) for a in asked) / n:,.0f}" for c in columns)
-                     + f" | ${sum(a.cost for a in asked) / n:.4f} |")
+        done = _answered(asked)
+        if done:
+            n = len(done)
+            lines.append(f"| | **Average of the answered** | {_count(asked)} | {_seconds(done, 'first_s')} | "
+                         f"{_seconds(done, 'end_s')} | {sum(len(a.usage) for a in done) / n:.1f} | "
+                         + " | ".join(f"{sum(a.tokens(c) for a in done) / n:,.0f}" for c in columns)
+                         + f" | ${sum(a.cost for a in done) / n:.4f} |")
         return lines + [""]
 
     def summary(self, total: float) -> List[str]:
@@ -460,37 +719,48 @@ class Measuring:
             if not asked:
                 lines.append(f"- {name}: no question was asked.")
                 continue
-            if all(a.verdict == NO_ANSWER for a in asked):
+            done = _answered(asked)
+            if not done:
                 lines.append(f"- {name}: no answer came ({asked[0].problem or 'nothing was said'}).")
                 continue
-            average = sum(a.cost for a in asked) / len(asked)
-            lines.append(f"- {name}: {_count(asked)}. The first word came after {_seconds(asked, 'first_s')} seconds and the "
-                         f"whole answer after {_seconds(asked, 'end_s')}, on average. A question cost ${average:.4f} on "
+            average = sum(a.cost for a in done) / len(done)
+            lines.append(f"- {name}: {_count(asked)}. The first word came after {_seconds(done, 'first_s')} seconds and the "
+                         f"whole answer after {_seconds(done, 'end_s')}, on average. A question cost ${average:.4f} on "
                          f"average: ${average * 1000:.2f} for 1,000 questions.")
-        if all(asked for _, asked in ways) and len({len(asked) for _, asked in ways}) > 1:
-            lines.append("- The two ways did not get the same questions, so don't compare their averages.")
-        first = next((a for a in self.asked[True] if a.number == 1), None)
-        rest = [a for a in self.asked[True] if a.number > 1]
+        answered = [{a.number for a in _answered(asked)} for _, asked in ways]
+        if all(answered) and answered[0] != answered[1]:
+            lines.append("- The two ways did not answer the same questions, so don't compare their averages.")
+        first = next((a for a in _answered(self.asked[True]) if a.number == 1), None)
+        rest = [a for a in _answered(self.asked[True]) if a.number > 1]
         if first and rest:
             lines.append(f"- With look-ups the first question cost ${first.cost:.4f}, the following ones "
                          f"${sum(a.cost for a in rest) / len(rest):.4f} on average.")
             if first.usage and first.usage[0]["cached_input_tokens"]:
                 lines.append("- The first question found the instructions still ready from an earlier run, so its cost is not "
                              "that of a real first question.")
-        if any(a.verdict == READ_IT for _, asked in ways for a in asked):
-            lines.append(f"- \"{READ_IT}\": the answer names real amounts of the book for something never bought. Read it above: "
-                         "it is right if it says nothing was found.")
+        unsure = [f"{', '.join(str(a.number) for a in sorted(asked, key=lambda a: a.number) if a.verdict == READ_IT)} "
+                  f"{name.lower()}" for name, asked in ways if any(a.verdict == READ_IT for a in asked)]
+        if unsure:
+            lines.append(f"- To read yourself, in the whole report: question {'; question '.join(unsure)}. The script could not "
+                         "tell safely whether they are right, for example because a figure is rounded.")
+        if any(a.verdict == NO_ANSWER for _, asked in ways for a in asked):
+            lines.append("- A question that got no answer may have cost a little more than is shown: what the AI had written "
+                         "by then is not always reported.")
         return lines + [f"- This run cost ${total:.4f} in all."]
 
 
+def _answered(asked: List[Asked]) -> List[Asked]:
+    return [a for a in asked if a.verdict != NO_ANSWER]
+
+
 def _count(asked: List[Asked]) -> str:
-    unsure = sum(a.verdict == READ_IT for a in asked)
-    return (f"{sum(a.verdict == RIGHT for a in asked)} of {len(asked)} right"
-            + (f" (and {unsure} to read yourself)" if unsure else ""))
+    unsure, none = (sum(a.verdict == v for a in asked) for v in (READ_IT, NO_ANSWER))
+    more = [f"{unsure} to read yourself"] * bool(unsure) + [f"{none} got no answer"] * bool(none)
+    return f"{sum(a.verdict == RIGHT for a in asked)} of {len(asked)} right" + (f" ({', '.join(more)})" if more else "")
 
 
 def _seconds(asked: List[Asked], what: str) -> str:
-    values = [getattr(a, what) for a in asked if a.verdict != NO_ANSWER and getattr(a, what) is not None]
+    values = [getattr(a, what) for a in asked if getattr(a, what) is not None]
     return f"{sum(values) / len(values):.1f}" if values else "-"
 
 
@@ -502,7 +772,9 @@ async def _measure(dry_run: bool, say: Callable[[str], None]) -> None:
     try:
         await m.run()
     except OSError:
-        sys.exit("The local test database isn't running on 127.0.0.1:54329. Start it, then run this again.")
+        m.stopped = "the local test database could not be reached any more"
+        if not m.book:
+            sys.exit("The local test database isn't running on 127.0.0.1:54329. Start it, then run this again.")
     except SQLAlchemyError as e:
         m.stopped = f"the local test database gave an error ({type(e).__name__})"
         if not m.book:
@@ -511,15 +783,17 @@ async def _measure(dry_run: bool, say: Callable[[str], None]) -> None:
     except asyncio.CancelledError:   # Ctrl+C
         m.stopped = "you stopped it"
         logging.getLogger("sqlalchemy.pool").setLevel(logging.CRITICAL)   # not a word about the connections cut off
+        if not any(m.asked.values()):
+            say("Stopped. Nothing was asked and nothing was paid.")
     finally:
         if any(m.asked.values()):
             name = f"live_lookups_{m.started:%Y-%m-%d_%H%M%S}{'_dry_run' if dry_run else ''}.md"
             path = os.path.join(HERE, ".data", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             try:
-                from ai_providers.runner import pending_usage_writes
-                await asyncio.gather(*pending_usage_writes())
-                total = await m.cost()   # also of a question that was cut off
+                for a in (a for asked in m.asked.values() for a in asked if a.asker and not a.usage):   # cut off
+                    await m._read_usage(a)
+                total = await m.cost()
             except Exception:  # noqa: BLE001 - the database is gone: what is known of the finished ones
                 total = sum(a.cost for asked in m.asked.values() for a in asked)
             text = m.report(total)

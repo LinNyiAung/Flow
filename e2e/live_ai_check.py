@@ -16,7 +16,8 @@ Postgres but no stub server. In PowerShell, in the project's folder, with a Pyth
     python e2e/live_ai_check.py --only lookups --env-file C:/projects/Flow/backend/.env
 
 It says the most it should cost before it starts, stops by itself at $1.00, and shows a short summary and where its
-report is (e2e/.data/live_lookups_<date>.md). To try it first with a pretend AI, for nothing and without LIVE_AI or keys:
+report is (e2e/.data/live_lookups_<date>.md). To try it first with a pretend AI, for nothing and without LIVE_AI or keys (it
+also checks first that made-up answers get the right verdict):
 
     python e2e/live_ai_check.py --only lookups --dry-run
 
