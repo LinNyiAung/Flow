@@ -3938,14 +3938,22 @@ async def chat_checks():
         admin_reset(c, AD)
 
         # --- the provider fails after the first chunk: chunks, then the error frame; nothing saved
-        put({"main": claude, "backups": None})
-        stubenv.set_fake_ai(claude="fail_mid_stream")
+        put({"main": {"provider": "gemini", "model": "gemini-3.5-flash-lite"}, "backups": None})
+        stubenv.set_fake_ai(gemini="fail_mid_stream")
         m0 = await n_messages()
         r, fr, called = chat({"message": "hi"})
         check(r.status_code == 200 and len(fr) >= 3 and meta_first(fr) and fr[1].get("chunk") and fr[-1].get("error")
-              and fr[-1].get("done") is True and called == ["claude"],
+              and fr[-1].get("done") is True and called == ["gemini"],
               "chat: a mid-stream failure ends with the error frame (no second provider)", f"{called} {fr}")
         check(await n_messages() == m0, "chat: a mid-stream failure is not saved to history")
+        admin_reset(c, AD)
+
+        # --- with look-ups the start of an answer is held back, so a failure there still moves to the backup
+        put({"main": claude, "backups": None})
+        stubenv.set_fake_ai(claude="fail_mid_stream")
+        r, fr, called = chat({"message": "hi"})
+        check(normal_reply(r, fr) and fr[-1]["full_response"] == stubenv.FAKE_REPLY and called == ["claude", "openai"],
+              "chat: a failure before any text went out is answered by the backup alone", f"{called} {fr}")
         admin_reset(c, AD)
 
         # --- refresh-data accepts and ignores ai_provider

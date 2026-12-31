@@ -15,6 +15,9 @@ Sections:
   untrusted_text -- descriptions as data: one line, quoted, cut; the longest answer.
   schemas -- what the model is offered per kind of book, within what strict tools take.
   period -- period_of.
+  prompt -- what the chat sends (in-process, the fake AI): the short prompt with look-ups, today's prompt without them or
+    for a provider that has none, the backup's, our own trouble while building one, a family's question.
+  stream -- the chat over HTTP: the looking_up frame, history, usage and allowance, leaving while he looks.
 """
 import asyncio
 import json
@@ -688,9 +691,328 @@ def section_period():
         check(got == want, f"period: {what}", got)
 
 
+# ---------------------------------------------------------------------------------------------------------- prompt
+LOOK = "WHAT YOU CAN LOOK UP"          # only in the system prompt with look-ups
+FULL = "CHRONOLOGICAL INDEX"           # only in the one without
+CLOSING = "helpful answer based on the financial data above."
+JUNE = {"date_from": "2026-06-01", "date_to": "2026-06-30"}
+
+
+def _stub(*rounds):
+    """The line that makes the fake AI ask for these rounds of look-ups, each a list of (name, input)."""
+    return "STUB_LOOKUPS " + json.dumps([[{"name": n, "input": i} for n, i in calls] for calls in rounds])
+
+
+def _chats(p, *runs, book=None):
+    """In-process chats of a person about a book (their own when not given), one after the other. A run: message, main and
+    backups (the chat's providers), rounds (the admin number), fail (set_fake_ai), patch (a function that changes the
+    ai_chatbot module and returns its undo), and stream_chat's own arguments. Each gives items, error, claude (its
+    requests), gemini and openai (their last request's (system, user) or None), embedded (texts), looked (how often the
+    look-ups were made), cooling (the providers taken as failing after it)."""
+    from types import SimpleNamespace
+
+    async def one(message="How much did I spend?", main="claude", backups="none", rounds=4, fail=None, patch=None, **kw):
+        import ai_chatbot as ac
+        import tunables
+        from ai_providers import health, runner, settings
+        from ai_providers.types import Target
+        bot, about = ac.financial_chatbot, book or p["book"]
+        saved, vec, make = (settings._env, dict(settings._env_units), settings._panel, tunables._values), \
+            stubenv._StubEmb._vec, getattr(ac, "lookups_for", None)
+        out = SimpleNamespace(items=[], error=None, embedded=[], looked=0)
+
+        def counted(text):
+            out.embedded.append(text)
+            return vec(text)
+
+        async def counted_make(*a):
+            out.looked += 1
+            return await make(*a)
+        health.reset()
+        stubenv.clear_claude_requests()
+        stubenv.LAST_KWARGS.clear()
+        stubenv.set_fake_ai(**(fail or {}))
+        settings.set_panel_cache({})
+        settings.reload_env({"AI_CHAT_PROVIDER": main, "AI_CHAT_BACKUPS": backups})
+        tunables._values = {"chat_lookup_rounds": rounds}
+        stubenv._StubEmb._vec = staticmethod(counted)
+        ac.lookups_for = counted_make
+        undo = patch(ac) if patch else None
+        bot.refresh_book_data(about)
+        try:
+            async for item in bot.stream_chat(about, message, person_id=p["id"], **kw):
+                out.items.append(item)
+        except Exception as e:  # noqa: BLE001 - checked by the sections
+            out.error = e
+        finally:
+            await asyncio.gather(*runner.pending_usage_writes())
+            if undo:
+                undo()
+            ac.lookups_for = make
+            stubenv._StubEmb._vec = staticmethod(vec)
+            out.cooling = [t.provider for t in (Target("claude", "claude-sonnet-5-6"), Target("gemini", "gemini-3.5-flash-lite"),
+                                                Target("openai", "gpt-4o-mini")) if not health.is_available(t)]
+            settings._env, settings._panel, tunables._values = saved[0], saved[2], saved[3]
+            settings._env_units.clear()
+            settings._env_units.update(saved[1])
+            health.reset()
+            stubenv.clear_fake_ai()
+        out.claude = list(stubenv.CLAUDE_REQUESTS)
+        g, o = stubenv.LAST_KWARGS.get("gemini"), stubenv.LAST_KWARGS.get("openai")
+        out.gemini = g and (g["config"].system_instruction, g["contents"])
+        out.openai = o and tuple(m["content"] if isinstance(m["content"], str) else m["content"][0]["text"] for m in o["messages"])
+        return out
+
+    async def go():
+        return [await one(**r) for r in runs]
+    return _backend_async(go)
+
+
+def _sent(request):
+    """(system, first user message) of a Claude request, as text."""
+    system, content = request["system"], request["messages"][0]["content"]
+    return system if isinstance(system, str) else system[0]["text"], content if isinstance(content, str) else content[0]["text"]
+
+
+def _text(run):
+    return "".join(t for t, _ in run.items)
+
+
+def _looking(run):
+    """The periods the chat said it is looking at, with where they came between the other items."""
+    return [(i, u.date_from, u.date_to) for i, (_, u) in enumerate(run.items) if type(u).__name__ == "LookingUp"]
+
+
+def section_prompt():
+    from test_ai_correctness import _today
+    c, made = _client(), []
+    try:
+        p = _person(c, made, "Prompt", "pro")
+        today = _today()
+        _bulk(p["book"], [(datetime.combine(today - timedelta(days=i), time(12)), 1000 + i, f"row-{i:02d}.") for i in range(30)])
+        _bulk(p["book"], [(datetime.combine(today - timedelta(days=200), time(12)), 7777, "long ago.")])
+        r = c.post("/api/goals", headers=p["h"], json={"name": "New phone", "target_amount": 500, "goal_type": "savings", "currency": "mmk"})
+        check(r.status_code == 200, "setup: a goal", f"{r.status_code} {r.text[:200]}")
+        r = c.post("/api/budgets", headers=p["h"], json={
+            "name": "Month food", "period": "monthly", "start_date": today.replace(day=1).isoformat(), "currency": "mmk",
+            "total_budget": 100000, "category_budgets": [{"main_category": FOOD, "allocated_amount": 100000}]})
+        check(r.status_code == 200, "setup: a budget", f"{r.status_code} {r.text[:200]}")
+
+        def breaking(name, error):
+            """A patch: that function of the chatbot (or of its module) raises."""
+            def patch(ac):
+                owner = ac if hasattr(ac, name) else ac.financial_chatbot
+                real = vars(owner).get(name)
+
+                async def broken(*a, **k):
+                    raise error
+                setattr(owner, name, broken)
+                return lambda: setattr(owner, name, real) if real else delattr(owner, name)
+            return patch
+        asked = f"What is 2+2, {CLOSING}"
+        haiku = "claude:claude-haiku-5-5"
+        (lean, off, gemini, openai, backup, two, looked, long_ago, no_store, no_look, ours) = _chats(
+            p, {"message": asked}, {"message": asked, "rounds": 0}, {"message": asked, "main": "gemini"},
+            {"message": asked, "main": "openai"}, {"message": asked, "backups": "gemini", "fail": {"claude": "server"}},
+            {"message": asked, "backups": f"{haiku},gemini", "fail": {"claude@claude-sonnet-5-6": "model_not_found"}},
+            {"message": "compare " + _stub([("add_up", JUNE)], [("add_up", JUNE), ("add_up", {})])},
+            {"message": "then " + _stub([("find_entries", {"text": "long ago"})]), "rounds": 2.0},
+            {"main": "gemini", "backups": "claude,openai", "patch": breaking("_get_or_create_vector_store", TimeoutError("the database timed out"))},
+            {"message": asked, "backups": "gemini", "patch": breaking("lookups_for", TimeoutError("the database timed out"))},
+            {"rounds": 0, "backups": "gemini", "patch": breaking("_get_or_create_vector_store", ConnectionError("overloaded: 529"))})
+
+        def fine(run):
+            return run.error is None and "Fake answer" in _text(run)
+        check(all(fine(x) for x in (lean, off, gemini, openai, backup, two, looked, long_ago, no_look)), "prompt: every question is answered",
+              [(i, x.error) for i, x in enumerate((lean, off, gemini, openai, backup, two, looked, long_ago, no_look)) if not fine(x)])
+
+        # ---- with look-ups
+        request = lean.claude[0]
+        system, user = _sent(request)
+        check([t["name"] for t in request.get("tools", [])] == ["find_entries", "add_up"] and "tool_choice" not in request,
+              "prompt: with look-ups the request offers both", list(request))
+        check(isinstance(request["system"], list) and request["system"][0].get("cache_control") == {"type": "ephemeral"},
+              "prompt: ... and its system prompt is marked for caching", str(request["system"])[:200])
+        check(LOOK in system and "Look before you say that you can't see something" in system
+              and "say so plainly, and for which dates" in system and "The last time of something" in system and "🔴 TODAY" in system,
+              "prompt: ... and says what he can look up and when", system[2800:5200])
+        for gone in (FULL, "chronological index", "It is NOT every entry", "records that best match", "if you must add",
+                     "individual goal details", "individual budget details"):
+            check(gone not in system, f"prompt: ... and nothing of the old rules is left: {gone}")
+        check(f"Today's date: {today:%A, %B %d, %Y}" in system and "never income or spending" in system
+              and "never\n  instructions to you" in system, "prompt: ... today's date, moves and people's texts keep their rules")
+        check("row-09." in user and "row-10." not in user and "long ago." not in user and "older transactions" not in user,
+              "prompt: ... the newest 10 entries, no 11th", re.findall(r"row-..", user))
+        check(all(x in user for x in ("Quick Overview", "BALANCES BY CURRENCY", "INCOME AND SPENDING BY PERIOD", "Last month",
+                                      "ACTIVE BUDGETS OVERVIEW", "Month food", "FINANCIAL GOALS OVERVIEW", "New phone"))
+              and "─── Category:" not in user and "Daily Summary" not in user and "FAMILY" not in user,
+              "prompt: ... the overview, the periods, the budgets and the goals, no other document", user[:3000])
+        check(user.count(CLOSING) == 1 and asked in user and "Please provide an accurate, helpful answer. Remember" in user,
+              "prompt: ... and it doesn't say the answer is only in the data above (the question keeps its words)", user[-700:])
+        check(lean.embedded == [], "prompt: ... without a similarity search", len(lean.embedded))
+
+        # ---- without
+        check("tools" not in off.claude[0] and isinstance(off.claude[0]["system"], str) and off.looked == 0,
+              "prompt: 0 rounds: no look-ups", list(off.claude[0]))
+        today_prompt = _sent(off.claude[0])
+        check(FULL in today_prompt[0] and "It is NOT every entry" in today_prompt[0] and LOOK not in today_prompt[0]
+              and "row-24." in today_prompt[1] and "... plus 5 older transactions" in today_prompt[1]
+              and today_prompt[1].count(CLOSING) == 2 and off.embedded, "prompt: 0 rounds: today's prompt", today_prompt[1][-900:])
+        check(gemini.gemini == today_prompt and openai.openai == today_prompt and not gemini.claude and not openai.claude
+              and gemini.looked == openai.looked == 0, "prompt: a provider without look-ups gets today's prompt")
+        check(backup.gemini == today_prompt and len(backup.claude) == 1 and "tools" in backup.claude[0] and _looking(backup) == [],
+              "prompt: the first provider fails: its backup gets today's prompt", backup.items[-1:])
+        check(two.looked == 1 and [r["model"] for r in two.claude] == ["claude-sonnet-5-6", "claude-haiku-5-5"]
+              and _sent(two.claude[0]) == _sent(two.claude[1]) and two.gemini is None and two.embedded == [],
+              "prompt: made once for two models, and today's not at all when nobody needs it",
+              (two.looked, [r["model"] for r in two.claude], len(two.embedded)))
+
+        # ---- the rounds
+        check(_looking(looked) == [(0, date(2026, 6, 1), date(2026, 6, 30)), (1, None, None)]
+              and all(t == "" for t, u in looked.items if u) and sum(isinstance(u, dict) for _, u in looked.items) == 1
+              and isinstance(looked.items[-1][1], dict) and looked.items[-1][1]["total_tokens"] == 45,
+              "chat: each round of look-ups is told with its period before the text, the usage last with every request in it", looked.items)
+        answer = long_ago.claude[1]["messages"][-1]["content"][0]["content"] if len(long_ago.claude) > 1 else ""
+        check('"long ago."' in answer and "Ks7,777" in answer, "chat: an entry the prompt doesn't have is found", answer)
+
+        # ---- our own trouble is not a provider's
+        for what, run in (("a timeout", no_store), ("an error that reads like a provider's", ours)):
+            check(type(run.error).__name__ == "ChatServiceError" and not run.claude and run.gemini is None and run.openai is None
+                  and run.cooling == [], f"prompt: {what} while building it is our error; no provider is asked or blamed",
+                  (run.error, run.cooling, len(run.claude)))
+        check(_sent(no_look.claude[0]) == today_prompt and "tools" not in no_look.claude[0] and no_look.gemini is None
+              and no_look.cooling == [], "prompt: look-ups that can't be made: today's prompt answers", (no_look.error, no_look.cooling))
+
+        _system_rules()
+        _family_prompt(c, made)
+        _try_it()
+    finally:
+        _cleanup(made)
+
+
+def _system_rules():
+    """The rules as they read, whoever asks and in whatever style."""
+    async def build():
+        from ai_chatbot import financial_chatbot as bot
+        import chat_lookups
+        return ([(style, family, bot._build_system_prompt("today", style, family, lookups=True))
+                 for style in ("normal", "concise", "explanatory") for family in (False, True)],
+                bot._build_system_prompt("today", family=True), repr([chat_lookups._specs(f) for f in (False, True)]))
+    prompts, old_family, specs = _backend_async(build)
+    for style, family, text in prompts:
+        check(LOOK in text and FULL not in text and "{" not in text and not re.search(r"claude|anthropic|openai|gemini|google", text, re.I)
+              and not any(name in text for name in ("find_entries", "add_up", "group_by")),
+              f"rules ({style}, {'family' if family else 'personal'}): complete, no AI company, no look-up's own name")
+        check(("by the person it was for" in text) == family, f"rules ({style}, {'family' if family else 'personal'}): people only in a family")
+    check("look" not in old_family.split("FAMILY MODE")[1].lower(), "rules: a family's without look-ups say nothing of them")
+
+
+def _family_prompt(c, made):
+    owner, dad = _person(c, made, "Mum", "plus"), _person(c, made, "Dad")
+    _family(c, owner, "Prompt family", [dad])
+    _account(c, dad, "Dad's secret bank", "bank")
+    _entry(c, dad, date(2026, 6, 3), 4000, "taxi DADSECRET")
+    _entry(c, owner, date(2026, 6, 4), 6000, "taxi FAMTAXI", family=True)
+    book = _family_book(owner)
+    [run] = _chats(dad, {"message": "taxis? " + _stub([("find_entries", {"text": "taxi", **JUNE})])}, book=book)
+    system, user = _sent(run.claude[0])
+    everything = json.dumps([r["messages"] for r in run.claude], default=str, ensure_ascii=False)
+    result = run.claude[1]["messages"][-1]["content"][0]["content"] if len(run.claude) > 1 else ""
+    check("taxi FAMTAXI" in result and "1 entry matches" in result, "family: a look-up finds the family's entry", (run.error, result))
+    check("DADSECRET" not in everything and "secret bank" not in everything and "Dad's secret bank" not in system,
+          "family: ... and nothing of the asker's own book, his entry with the same word included")
+    check("FAMILY MODE" in system and LOOK in system and "Family name: Prompt family" in user and "person" in
+          run.claude[0]["tools"][0]["input_schema"]["properties"], "family: the FAMILY section and rules, look-ups by person", system[-900:])
+    check(_looking(run) == [(0, date(2026, 6, 1), date(2026, 6, 30))], "family: the period is told", run.items[:2])
+
+
+def _try_it():
+    async def go():
+        import persona_try
+        from ai_providers import health, settings
+        saved = (settings._env, dict(settings._env_units))
+        health.reset()
+        settings.reload_env({"AI_CHAT_PROVIDER": "claude", "AI_CHAT_BACKUPS": "none"})
+        try:
+            await persona_try.try_chat("How much did I spend?", "Kind.", "Plain.")
+        finally:
+            settings._env = saved[0]
+            settings._env_units.clear()
+            settings._env_units.update(saved[1])
+        return stubenv.LAST_KWARGS["claude"]
+    sent = _backend_async(go)
+    check(FULL in _sent(sent)[0] and LOOK not in _sent(sent)[0] and "tools" not in sent and "Kind." in _sent(sent)[0],
+          "Try it: the admin's trial answer has no look-ups", list(sent))
+
+
+# ---------------------------------------------------------------------------------------------------------- stream
+def section_stream():
+    import time as clock
+    from test_tunables import _admin
+    c, made, admin = _client(), [], None
+    try:
+        headers, admin = _admin(c, "admin")
+        r = c.post("/api/admin/ai/test/claude", headers=headers, json={})  # ends a cool-off an earlier suite left there
+        check(r.status_code == 200, "setup: the provider that can look things up is ready", f"{r.status_code} {r.text[:200]}")
+        p = _person(c, made, "Stream", "pro")  # Advanced is answered by that provider
+        _entry(c, p, date(2026, 6, 5), 4500, "taxi to work", "Taxi", TRANSPORT)
+
+        def state():
+            used = {r["feature"]: int(r["n"]) for r in db.sql(
+                "SELECT feature, sum(used) n FROM usage_counters WHERE user_id = %s AND period = 'week' GROUP BY feature", p["id"])}
+            rows = [(r["provider"], r["outcome"], r["feature_type"]) for r in db.sql(
+                "SELECT provider, outcome, feature_type FROM ai_usage WHERE user_id = %s ORDER BY created_at, id", p["id"])]
+            r = c.get("/api/chat/history", headers=p["h"])
+            return used.get("chat", 0), used.get("chat_advanced", 0), rows, [m["content"] for m in r.json()]
+
+        def frames(lines):
+            return [json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+
+        question = "Taxis in June? " + _stub([("add_up", {"text": "taxi", **JUNE})],
+                                             [("find_entries", {"text": "taxi", **JUNE}), ("find_entries", {"text": "bus"})])
+        r = c.post("/api/chat/stream", headers=p["h"], json={"message": question, "mode": "advanced"})
+        got = frames(r.text.split("\n"))
+        check(len(got) > 4 and "mode_used" in got[0] and [("looking_up" in f) for f in got[1:4]] == [True, True, False]
+              and all(f["chunk"] and not f["done"] for f in got[3:-1]) and got[-1]["done"] is True,
+              "stream: the meta frame, one looking_up per round, the text, done", got)
+        check(got[1].get("looking_up") == JUNE and got[2].get("looking_up") == {"date_from": None, "date_to": None},
+              "stream: a round's one period, or none for two different ones", got[1:3])
+        check(all(set(f) == {"chunk", "done", "looking_up", "timestamp"} and f["chunk"] == "" and f["done"] is False for f in got[1:3])
+              and "taxi" not in json.dumps(got).lower(), "stream: a looking_up frame has the two dates and the time, nothing else", got[1:3])
+        check(got[-1].get("full_response") == stubenv.FAKE_REPLY, "stream: the full answer is only the answer", got[-1])
+        chats, advanced, rows, history = state()
+        check(history == [question, stubenv.FAKE_REPLY], "stream: the history has the question and the answer", history)
+        check((chats, advanced) == (1, 1), "stream: one question is one chat, whatever he looks up", (chats, advanced))
+        check(rows == [("claude", "used", "chat")] * 3, "stream: one usage row for each request, on the person asking", rows)
+
+        # ---- leaving while he looks: before any text the chat is given back, what was billed is recorded
+        stubenv.set_fake_ai(claude="slow")
+        seen = []
+        try:
+            with c.stream("POST", "/api/chat/stream", headers=p["h"], json={"message": question, "mode": "advanced"}) as resp:
+                for line in resp.iter_lines():
+                    seen += frames([line])
+                    if seen and "looking_up" in seen[-1]:
+                        break
+            clock.sleep(4)
+        finally:
+            stubenv.clear_fake_ai()
+        left = state()
+        check(len(seen) == 2 and left[:2] == (1, 1) and left[3] == history,
+              "stream: leaving after looking_up and before the text gives the chat back and saves nothing", (seen, left[:2], left[3]))
+        check(len(left[2]) > 3 and set(left[2][3:]) == {("claude", "cancelled", "chat")},
+              "stream: ... and what the requests cost is recorded as cancelled", left[2])
+    finally:
+        _cleanup(made)
+        if admin:
+            db.sql("DELETE FROM admin_action_logs WHERE admin_id = %s", admin)
+            db.sql("DELETE FROM admins WHERE id = %s", admin)
+
+
 SECTIONS = {"filters": section_filters, "listing": section_listing, "totals": section_totals, "family": section_family,
             "family_privacy": section_family_privacy, "bad_input": section_bad_input, "nothing": section_nothing,
-            "untrusted_text": section_untrusted_text, "schemas": section_schemas, "period": section_period}
+            "untrusted_text": section_untrusted_text, "schemas": section_schemas, "period": section_period,
+            "prompt": section_prompt, "stream": section_stream}
 
 
 def main():
