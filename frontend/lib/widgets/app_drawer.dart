@@ -5,6 +5,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/widgets/android_download_link.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/plan_badge.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
@@ -15,14 +16,15 @@ import 'package:frontend/services/responsive_helper.dart';
 
 class _DrawerNavItem {
   const _DrawerNavItem({
-    required this.icon,
+    this.icon,
     required this.label,
     required this.onTap,
     this.isActive = false,
     this.badgeText,
   });
 
-  final IconData icon;
+  /// Null: Ko Toe Pwar's face, for his own row.
+  final IconData? icon;
   final String label;
   final VoidCallback onTap;
   final bool isActive;
@@ -128,7 +130,6 @@ class AppDrawer extends StatelessWidget {
         localizations.menuAiHelper,
         [
           _DrawerNavItem(
-            icon: Icons.forum_rounded,
             label: localizations.aiAssistant,
             isActive: currentRoute == '/ai-chat',
             onTap: () => go('/ai-chat'),
@@ -516,10 +517,14 @@ class _DrawerRow extends StatelessWidget {
   final _DrawerNavItem item;
   final ResponsiveHelper responsive;
 
+  /// A face as small as the icons is hard to make out.
+  static const _faceScale = 1.35;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final fg = item.isActive ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    final iconSize = responsive.iconSize(mobile: 22);
 
     return Material(
       color: item.isActive ? scheme.primaryContainer : Colors.transparent,
@@ -531,7 +536,19 @@ class _DrawerRow extends StatelessWidget {
           padding: responsive.padding(horizontal: 16, vertical: 13),
           child: Row(
             children: [
-              Icon(item.icon, size: responsive.iconSize(mobile: 22), color: fg),
+              if (item.icon != null)
+                Icon(item.icon, size: iconSize, color: fg)
+              else
+                // In an icon's place, so the row is as high as the others and
+                // the names stay in line.
+                SizedBox.square(
+                  dimension: iconSize,
+                  child: OverflowBox(
+                    maxWidth: iconSize * _faceScale,
+                    maxHeight: iconSize * _faceScale,
+                    child: Mascot.face(size: iconSize * _faceScale),
+                  ),
+                ),
               SizedBox(width: responsive.spacing(mobile: 14)),
               Expanded(
                 child: Text(

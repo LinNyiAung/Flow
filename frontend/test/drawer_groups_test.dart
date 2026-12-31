@@ -5,6 +5,7 @@ import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/app_drawer.dart';
+import 'package:frontend/widgets/mascot.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -116,6 +117,22 @@ void main() {
     await _open(tester, inFamily: false);
     expect(find.text(l.menuAnalysis), findsOneWidget);
     expect(find.text(l.familySpending), findsNothing);
+  });
+
+  testWidgets("Ko Toe Pwar's row has his face, in line with the others", (tester) async {
+    final l = AppLocalizations(const Locale('en'));
+    await _open(tester);
+    Finder row(String label) => find.ancestor(of: find.text(label), matching: find.byType(InkWell)).first;
+    final face = find.descendant(of: row(l.aiAssistant), matching: find.byType(Mascot));
+    expect(tester.widget<Mascot>(face).pose, MascotPose.face);
+    expect(find.descendant(of: row(l.aiAssistant), matching: find.byType(Icon)), findsNothing);
+    expect(find.descendant(of: find.byType(Drawer), matching: find.byType(Mascot)), findsOneWidget);
+    // Bigger than an icon, but it moves nothing.
+    final icon = find.descendant(of: row(l.aiInsights), matching: find.byType(Icon));
+    expect(tester.getSize(face).width, greaterThan(tester.getSize(icon).width));
+    expect(tester.getCenter(face).dx, moreOrLessEquals(tester.getCenter(icon).dx, epsilon: 0.1));
+    expect(tester.getRect(find.text(l.aiAssistant)).left, tester.getRect(find.text(l.aiInsights)).left);
+    expect(tester.getSize(row(l.aiAssistant)).height, tester.getSize(row(l.aiInsights)).height);
   });
 
   testWidgets('a screen reader hears the headings as headings', (tester) async {
