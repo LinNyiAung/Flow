@@ -163,6 +163,9 @@ def section_prompts():
           "prompts: translation: figure and output rules kept, rule 4 and the term list moved out")
 
     c = chat._build_system_prompt(today)
+    check(all("runs on outside AI providers, and that you don't share which ones" in p and "use its name as written" in p
+              for p in (c, chat._build_system_prompt(today, family=True))),
+          "chat: asked what runs him, he says outside AI providers and names none; the user's own entries keep their names")
     check("If asked, you can say you are an AI assistant" in c and "say so honestly" in c,
           "prompts: chat keeps the locked AI and honesty lines")
     check(c.count("friendly young elephant") == 1 and persona.DEFAULT_PERSONALITY in c,

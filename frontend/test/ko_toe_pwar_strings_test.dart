@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -72,9 +74,8 @@ void main() {
   test('the privacy texts say where the records go, and promise nothing else about it', () {
     for (final l in [en, my]) {
       for (final text in [l.privacyPolicyBody, l.privacyDataSharingBody, l.privacyAiProcessingBody]) {
-        for (final company in ['Google', 'OpenAI', 'Anthropic']) {
-          expect(text, contains(company));
-        }
+        // Outside companies, said plainly, but not which ones (owner's choice, 2026-12-31).
+        expect(text, contains(identical(l, en) ? 'the outside AI providers we use' : 'ပြင်ပ AI ဝန်ဆောင်မှုပေးသူများ'));
       }
       // Reports written without a tap are named too.
       expect(l.privacyAiProcessingBody, allOf(contains('Plus'), contains('Pro')));
@@ -91,6 +92,12 @@ void main() {
     expect(my.privacyPolicyBody, isNot(contains('တတိယပါတီ')));
     expect(en.privacyPolicySubtitle, contains('Dec 2026'));
     expect(my.privacyPolicySubtitle, contains('ဒီဇင်ဘာ ၂၀၂၆'));
+  });
+
+  test('no app text names an AI company or model', () {
+    final names = RegExp(r'open\s?ai|gemini|claude|chat\s?gpt|\bgpt|anthropic|\bgoogle\b', caseSensitive: false);
+    final lines = File('lib/services/localization_service.dart').readAsLinesSync();
+    expect([for (final (i, line) in lines.indexed) if (names.hasMatch(line)) i + 1], isEmpty);
   });
 
   test('a plan limit sentence still reads naturally with the new name', () {
