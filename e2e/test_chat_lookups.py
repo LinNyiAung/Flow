@@ -684,7 +684,10 @@ def section_at_once():
 
         async def go():
             import chat_lookups
+            from sql.db import get_engine
             look = await chat_lookups.lookups_for(b, 4)
+            async with get_engine().connect(), get_engine().connect():  # both open already: opening one can outlast the look-ups
+                pass
             reads, split = chat_lookups.shared_reads, chat_lookups.entry_shares
 
             @asynccontextmanager
