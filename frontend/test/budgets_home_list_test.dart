@@ -354,13 +354,15 @@ void main() {
       expect(budgets.isLoading, isFalse);
     });
 
-    testWidgets('is read again too after Settings > Accounts over a filtered page', (tester) async {
+    testWidgets('is read again too after Accounts from the menu on Settings, over a filtered page', (tester) async {
       await _pump(tester);
       await _open(tester, '/budgets');
       await _chooseDollars(tester);
       await tester.pumpAndSettle();
       await _open(tester, '/settings');
-      await tester.tap(find.byKey(SettingsScreen.accountsRowKey));
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(_l.accountsTitle)));
       await tester.pumpAndSettle();
       _reads.clear();
       _stored.insert(0, _budget('New kyat', 'mmk'));
