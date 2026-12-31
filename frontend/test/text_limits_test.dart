@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
-import 'package:frontend/utils/text_limits.dart';
-import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/note_dialog.dart';
+
+import 'support/panel_support.dart';
 
 final _en = AppLocalizations(const Locale('en'));
 
-/// A page with one button that opens the note dialog; answers what it gave.
+/// A page with one button that opens the note panel; answers what it gave.
 Future<List<String?>> _openNote(WidgetTester tester, String note) async {
   final answers = <String?>[];
   await tester.pumpWidget(MaterialApp(
@@ -46,7 +46,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'a' * 600);
     await tester.pump();
     expect(find.text('500/500'), findsOneWidget);
-    await tester.tap(find.text(_en.save));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, 'a' * 500);
   });
@@ -65,24 +65,50 @@ void main() {
     final answers = await _openNote(tester, old);
     await tester.enterText(find.byType(TextField), '${'b' * 799}c');
     await tester.pump();
-    await tester.tap(find.text(_en.save));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, '${'b' * 799}c');
   });
 
-  testWidgets('blanks round the note go; Cancel answers nothing', (tester) async {
-    var answers = await _openNote(tester, '  tea ');
-    await tester.tap(find.text(_en.save));
+  testWidgets('blanks round the note go; one that was not changed answers nothing', (tester) async {
+    var answers = await _openNote(tester, 'tea');
+    await tester.enterText(find.byType(TextField), '  green tea ');
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
-    expect(answers.single, 'tea');
+    expect(answers.single, 'green tea');
     answers = await _openNote(tester, 'tea');
-    await tester.tap(find.text(_en.dialogCancel));
+    await tester.tap(find.text(_en.doneLabel));
     await tester.pumpAndSettle();
     expect(answers.single, isNull);
   });
 
-  test('a part in Split has the same limit', () {
-    expect(EntryRow().noteLimit, noteMaxLength);
-    expect(EntryRow(note: 'c' * 700).noteLimit, 700);
+  testWidgets('what was typed is kept however the panel is closed', (tester) async {
+    final ways = <String, Future<void> Function()>{
+      'the close button': () => tester.tap(find.byTooltip(_en.close)),
+      'a tap beside it': () => tester.tapAt(const Offset(20, 20)),
+      'a swipe down': () => tester.fling(find.text(_en.noteLabel), const Offset(0, 300), 1500),
+      'back': () => tester.binding.handlePopRoute(),
+    };
+    for (final MapEntry(key: way, value: close) in ways.entries) {
+      final answers = await _openNote(tester, 'tea');
+      await tester.enterText(find.byType(TextField), 'coffee');
+      await close();
+      await tester.pumpAndSettle();
+      expect(answers, ['coffee'], reason: way);
+      expect(find.byType(TextField), findsNothing, reason: way);
+    }
+  });
+
+  testWidgets('the panel is titled Note, with the field and Done above the keyboard', (tester) async {
+    smallPhone(tester, keyboard: 280);
+    await _openNote(tester, '');
+    expect(find.text(_en.noteLabel), findsOneWidget);
+    expect(find.text(_en.addNoteHint), findsOneWidget);
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+    expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(568 - 280));
+    await tester.ensureVisible(find.text(_en.doneLabel));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(FilledButton)).bottom, lessThanOrEqualTo(568 - 280));
+    expect(tester.takeException(), isNull);
   });
 }

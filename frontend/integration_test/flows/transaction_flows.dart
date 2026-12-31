@@ -4,6 +4,8 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:intl/intl.dart';
 
 import '../support/accounts.dart';
@@ -38,43 +40,42 @@ String amountDisplayText() {
 Future<void> addNote(String note) async {
   step('add note');
   await tap(find.byIcon(Icons.notes_rounded));
-  await enter(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
-  await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(L.save)));
+  await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), note);
+  await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)));
 }
 
-/// Taps the app-bar "Save" of the add screen.
+/// Taps "Save" of the add screen.
 Future<void> saveAdd() async {
   step('save add');
-  await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
+  await tap(find.byKey(EntryFormPage.saveKey));
 }
 
-/// Picks a category through the category sheet (first main / first sub
-/// unless names are given).
-Future<(String, String)> pickCategory({String? main, String? sub}) async {
+/// The tiles of the add screen, without More.
+Finder categoryTiles() => find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('category-tile-'));
+
+/// Picks the first tile; answers its category.
+Future<String> pickTile() async {
+  final tiles = categoryTiles();
+  await waitFor(tiles, reason: 'category tiles');
+  // As it is read out: a long name is broken in two lines.
+  final label = T.widget<Semantics>(find.descendant(of: tiles.first, matching: find.byType(Semantics)).first).properties.label!;
+  await tap(tiles.first);
+  return label;
+}
+
+/// Picks the first category of the category sheet, which More opens.
+Future<(String, String)> pickCategory() async {
   step('pick category');
-  await tap(find.byIcon(Icons.category_rounded).first);
+  await tap(find.byKey(EntryFormPage.moreKey));
   await waitFor(find.text(L.pickCategoryTitle));
-  final sheetTiles = find.byType(ListTile);
-  await waitFor(sheetTiles);
-  String mainName;
-  if (main != null) {
-    await tap(find.descendant(of: sheetTiles, matching: find.text(main)));
-    mainName = main;
-  } else {
-    final title = (T.widget<ListTile>(sheetTiles.first).title as Text).data!;
-    await tap(sheetTiles.first);
-    mainName = title;
-  }
-  await waitFor(find.text(L.chooseSubCategoryTitle));
-  String subName;
-  final subTiles = find.byType(ListTile);
-  if (sub != null) {
-    await tap(find.descendant(of: subTiles, matching: find.text(sub)));
-    subName = sub;
-  } else {
-    subName = (T.widget<ListTile>(subTiles.first).title as Text).data!;
-    await tap(subTiles.first);
-  }
+  final chips = find.byType(SheetChip);
+  await waitFor(chips);
+  final subName = T.widget<SheetChip>(chips.first).label;
+  // Its group is the first heading of the list.
+  final list = find.ancestor(of: chips.first, matching: find.byType(Column)).first;
+  final mainName = T.widget<Text>(find.descendant(of: list, matching: find.byType(Text)).first).data!;
+  await tap(chips.first);
   await settle(600);
   return (mainName, subName);
 }
@@ -143,7 +144,7 @@ Future<void> pickDateRangeToday() async {
 
 void transactionFlows() {
   group('03 Transactions', () {
-    e2eTest('tx: add outflow via keypad + quick chip + note; Home updates', (t) async {
+    e2eTest('tx: add outflow via keypad + category tile + note; Home updates', (t) async {
       await login(plus);
       final before = homeOutflowStat();
       await openAddTransaction();
@@ -151,15 +152,11 @@ void transactionFlows() {
       step('keypad 12.50');
       await typeAmount('12.50');
       check(amountDisplayText().contains('12.50'), 'Amount display shows "${amountDisplayText()}" instead of 12.50');
-      step('quick chip');
-      final chip = find.byType(ActionChip);
-      await waitFor(chip, reason: 'quick-pick category chips');
-      final chipLabel = ((t.widget<ActionChip>(chip.first)).label as Text).data!;
-      await tap(chip.first);
-      check(find.descendant(of: find.byType(AddTransactionScreen), matching: find.text(chipLabel)).evaluate().length >= 2,
-          'Quick chip "$chipLabel" did not fill the category row');
+      step('category tile');
+      final tile = await pickTile();
+      check(t.widget<EntryFormPage>(find.byType(EntryFormPage)).chosen != null, 'Tile "$tile" did not pick its category');
       await addNote(note);
-      check(hasText(note), 'Note not shown on the add screen after saving the note dialog');
+      check(hasText(note), 'Note not shown on the add screen after closing the note panel');
       await saveAdd();
       await expectSoon(find.byType(HomeScreen), 'Saving an outflow did not return to Home');
       await expectSoon(find.text(L.transactionAdded), 'No "Transaction added" snackbar after save', timeout: const Duration(seconds: 6));
@@ -199,19 +196,16 @@ void transactionFlows() {
       step('save empty');
       await saveAdd();
       await expectSoon(find.text(L.validationAmountRequired), 'Add: empty amount shows no validation message');
-      await settle(4500); // snackbar away
       step('amount without category');
       await typeAmount('5');
       await saveAdd();
-      await expectSoon(find.text(L.validationMainCategoryRequired), 'Add: missing category shows no validation message');
-      await settle(4500);
+      await expectSoon(find.text(L.chooseCategoryFallback), 'Add: missing category shows no validation message');
       step('zero amount');
       await tapKey('keypad-⌫');
       await typeAmount('0');
-      await tap(find.byType(ActionChip).first);
+      await pickTile();
       await saveAdd();
       await expectSoon(find.text(L.validationAmountPositive), 'Add: zero amount not rejected');
-      await settle(4500);
       step('backspace / decimals');
       await typeAmount('7.999');
       check(amountDisplayText().endsWith('7.99'), 'Keypad allowed more than 2 decimals: ${amountDisplayText()}');
@@ -226,15 +220,12 @@ void transactionFlows() {
       await t.pump(const Duration(milliseconds: 30));
       await t.tap(outSeg);
       await settle(2500);
-      final chips = find.byType(ActionChip);
-      await waitFor(chips);
-      final label = ((t.widget<ActionChip>(chips.first)).label as Text).data!;
-      await tap(chips.first);
+      final label = await pickTile();
       await saveAdd();
       final r = await waitAny([find.byType(HomeScreen), find.textContaining('Invalid')], timeout: const Duration(seconds: 15));
       final closed = await waitGone(find.byType(AddTransactionScreen), timeout: const Duration(seconds: 10));
       if (r == 1 || !closed) {
-        appBug('After rapidly toggling Outflow/Inflow/Outflow, saving an outflow with quick chip "$label" failed: '
+        appBug('After rapidly toggling Outflow/Inflow/Outflow, saving an outflow with the tile "$label" failed: '
             '${visibleTexts().take(30).join(' | ')}');
       }
     });
@@ -247,7 +238,7 @@ void transactionFlows() {
       final shown = amountDisplayText();
       check(shown.replaceAll(RegExp(r'[^\d]'), '').length == 12,
           'Keypad should cap at 12 digits, display shows "$shown"');
-      await tap(find.byType(ActionChip).first);
+      await pickTile();
       final note = 'e2e huge ${_stamp()}';
       await addNote(note);
       await saveAdd();
@@ -319,7 +310,7 @@ void transactionFlows() {
       await openAddTransaction();
       final note = 'e2e edit ${_stamp()}';
       await typeAmount('33');
-      await tap(find.byType(ActionChip).first);
+      await pickTile();
       await addNote(note);
       await saveAdd();
       await waitFor(find.byType(HomeScreen));
@@ -331,18 +322,15 @@ void transactionFlows() {
       await waitFor(find.byType(EditTransactionScreen));
       await settle(1500);
       step('change amount to 42');
-      final keyFinder = (String k) => find.descendant(
-          of: find.byType(EditTransactionScreen),
-          matching: k == '⌫' ? find.byIcon(Icons.backspace_rounded) : find.text(k));
       for (var i = 0; i < 6; i++) {
-        await tap(keyFinder('⌫'), settleMs: 100);
+        await tapKey('keypad-⌫', settleMs: 100);
       }
-      await tap(keyFinder('4'), settleMs: 100);
-      await tap(keyFinder('2'), settleMs: 100);
+      await typeAmount('42');
       step('change category');
       final cat = await pickCategory();
       step('change date (pick the 1st of this month)');
       await tap(find.byIcon(Icons.event_rounded));
+      await tap(find.text(L.pickDateLabel));
       await settle(800);
       final dayOne = find.descendant(of: find.byType(Dialog), matching: find.text('1'));
       if (await waitFor(dayOne, timeout: const Duration(seconds: 5), orNull: true)) {
@@ -350,7 +338,7 @@ void transactionFlows() {
       }
       await tap(find.text('OK'));
       step('update');
-      await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
+      await tap(find.byKey(EntryFormPage.saveKey));
       await expectSoon(find.byType(TransactionsListScreen), 'Update did not return to the list');
       await settle(2500);
       final api = (await apiTransactions(plus)).where((x) => x['description'] == note).toList();
@@ -369,7 +357,7 @@ void transactionFlows() {
       await openAddTransaction();
       final note = 'e2e note ${_stamp()}';
       await typeAmount('21');
-      await tap(find.byType(ActionChip).first);
+      await pickTile();
       await addNote(note);
       await saveAdd();
       await waitFor(find.byType(HomeScreen));
@@ -382,10 +370,10 @@ void transactionFlows() {
       check(hasText(note), 'Edit screen does not show the saved note');
       step('clear note');
       await tap(find.byIcon(Icons.notes_rounded));
-      await enter(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '');
-      await tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(L.save)));
-      check(!hasText(note), 'Note still shown after clearing it in the dialog');
-      await tap(find.descendant(of: find.byType(AppBar), matching: find.text(L.save)));
+      await enter(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), '');
+      await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.save)));
+      check(!hasText(note), 'Note still shown after clearing it in the panel');
+      await tap(find.byKey(EntryFormPage.saveKey));
       await waitFor(find.byType(TransactionsListScreen));
       await settle(2000);
       step('verify cleared note');
@@ -408,7 +396,7 @@ void transactionFlows() {
       for (final amt in ['17', '18']) {
         await openAddTransaction();
         await typeAmount(amt);
-        await tap(find.byType(ActionChip).first);
+        await pickTile();
         await addNote('e2e del $amt ${_stamp()}');
         await saveAdd();
         await waitFor(find.byType(HomeScreen));

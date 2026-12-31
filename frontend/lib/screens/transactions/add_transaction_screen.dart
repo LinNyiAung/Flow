@@ -1,95 +1,38 @@
-import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
-import 'package:frontend/utils/money.dart';
-import 'package:frontend/utils/date_format.dart';
-import 'package:frontend/widgets/added_entries.dart';
-import 'package:frontend/widgets/app_bar_save_button.dart';
-import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/models/recurring_transaction.dart';
+import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
-import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/category_sheet.dart';
-import 'package:frontend/widgets/currency_list_builder.dart';
-import 'package:frontend/widgets/entries_save.dart';
-import 'package:frontend/widgets/entry_form_parts.dart';
-import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/amount_typing.dart';
+import 'package:frontend/utils/book_currency.dart';
 import 'package:frontend/utils/family_entries.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/usual_categories.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/added_entries.dart';
+import 'package:frontend/widgets/category_sheet.dart';
+import 'package:frontend/widgets/convert_currency_dialog.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
+import 'package:frontend/widgets/date_sheet.dart';
+import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/entry_form.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
+import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
-import 'package:frontend/widgets/convert_currency_dialog.dart';
-import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
-import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart'; // Import for date formatting
-import '../../models/transaction.dart';
-import '../../models/voice_image_models.dart';
-import '../../services/api_service.dart';
-import 'voice_input_screen.dart';
-import 'image_input_screen.dart';
-import 'package:frontend/utils/book_currency.dart';
-import 'package:frontend/utils/category_icons.dart';
-import 'package:frontend/utils/category_names.dart';
-
-/// Keypad height: 4 rows of 52 dp keys + 3 gaps of 8 dp.
-const double _kKeypadHeight = 4 * 52 + 3 * 8;
-
-/// Breathing room kept below the keypad when the header is pinned.
-const double _kPinnedHeaderSlack = 36;
-
-/// Estimated height of the entry header (type toggle, currency chips,
-/// amount label and amount) at [textScaler]. Only the text parts grow with
-/// the text scale; paddings stay fixed. ≈190 dp at scale 1.0. [withBookChip]:
-/// the "Adding to" chip above them (members of a family), ≈39 dp more.
-/// [withAccountField]: the "Paid from" field under the currency chips, ≈66 dp.
-@visibleForTesting
-double estimatedEntryHeaderHeight(TextScaler textScaler, {bool withBookChip = false, bool withAccountField = false}) {
-  // Toggle padding (4+4+10+10) + chip padding (7+7) + gaps (12 + 14 + 6 + 8)
-  // + top padding 4.
-  const fixed = 28.0 + 14.0 + 40.0 + 4.0;
-  // Line boxes ≈ 1.3 × font size: toggle 14, chip 13, label 13, amount 42.
-  final text = textScaler.scale(14) +
-      textScaler.scale(13) +
-      textScaler.scale(13) +
-      textScaler.scale(42);
-  // Book chip: padding 6+6 and a 10 dp gap below, plus a 13 pt line.
-  final chip = withBookChip ? 22.0 + textScaler.scale(13) * 1.3 : 0.0;
-  final account = withAccountField ? 66.0 + textScaler.scale(15) * 0.3 : 0.0;
-  return fixed + text * 1.3 + chip + account;
-}
-
-/// Estimated height of the amount and its label alone, the last part of that
-/// header. ≈100 dp at scale 1.0.
-double _estimatedAmountHeight(TextScaler textScaler) => 28 + (textScaler.scale(13) + textScaler.scale(42)) * 1.3;
-
-/// Minimum body height for pinning the type toggle + amount above the
-/// scrolling area: header + full keypad + breathing room (≈460 dp at text
-/// scale 1.0; larger text needs more room). With less room only the amount
-/// stays in sight, or everything scrolls.
-@visibleForTesting
-double pinnedHeaderMinHeight(TextScaler textScaler, {bool withBookChip = false, bool withAccountField = false}) =>
-    estimatedEntryHeaderHeight(textScaler, withBookChip: withBookChip, withAccountField: withAccountField) +
-    _kKeypadHeight +
-    _kPinnedHeaderSlack;
-
-// Extension for safely finding an element in a list
-extension FirstWhereOrNullExtension<E> on Iterable<E> {
-  E? firstWhereOrNull(bool Function(E) test) {
-    for (E element in this) {
-      if (test(element)) {
-        return element;
-      }
-    }
-    return null;
-  }
-}
 
 class AddTransactionScreen extends StatefulWidget {
   const AddTransactionScreen({
@@ -103,8 +46,18 @@ class AddTransactionScreen extends StatefulWidget {
   /// The "Adding to: Personal / (family name)" chip (members of a family only).
   static const Key bookChipKey = ValueKey('add-book-chip');
 
+  /// Keeps the entry in the form for later and empties the form for the next.
+  static const Key addKey = ValueKey('add-another-entry');
+
+  /// The line about the entries that were added: opens the list of them.
+  static const Key addedKey = ValueKey('added-entries');
+
   /// Empties the form when other entries were added.
   static const Key clearKey = ValueKey('add-clear');
+
+  /// A currency in the panel, and "Convert Currency" under them.
+  static Key currencyKey(Currency currency) => ValueKey('entry-currency-${currency.code}');
+  static const Key convertKey = ValueKey('entry-convert');
 
   /// Loads the category list for a type; [ApiService.getCategories] unless
   /// given (tests pass a fixed list).
@@ -134,23 +87,27 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   final _descriptionController = TextEditingController();
 
   TransactionType _selectedType = TransactionType.outflow; // Default to outflow (expense)
-  String? _selectedMainCategory;
-  String? _selectedSubCategory;
-
-  /// The chosen sub category's id; null until chosen, or from an older server
-  /// that sends no ids (then the names go alone).
-  String? _selectedCategoryId;
+  CategoryPick? _category;
   List<Category> _categories = []; // List to hold fetched categories
   TransactionType? _categoriesType; // The type they are for
   bool _isLoadingCategories = false;
   Future<void> _categoriesLoad = Future.value(); // The last one that was started
   int _categoryRequest = 0; // An older answer must not replace a newer one
+
+  /// The tiles of each type. Decided once, so that they don't move while
+  /// someone is typing.
+  final Map<TransactionType, List<CategoryPick>> _usual = {};
   DateTime _selectedDate = DateTime.now(); // Default date is today
 
   // This screen's own save error. TransactionProvider.isLoading / error are
   // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Save (see SaveGuard) or show their errors here.
+  // disable Save (see SaveGuard) or show their errors here. It stays until the
+  // entry is changed ([_change]) or saved again.
   String? _saveError;
+
+  /// What was missing when Save was tapped, until it is filled in.
+  String? _amountError;
+  String? _categoryError;
 
   TransactionRecurrence? _recurrence;
 
@@ -170,16 +127,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   String _amountText = '';
 
-  final GlobalKey _keypadAnchorKey = GlobalKey();
-  final GlobalKey _keypadFirstRowKey = GlobalKey();
-  final GlobalKey _categoryKey = GlobalKey();
-
-  /// Whether the amount stays in sight above what scrolls (decided per layout
-  /// from the available height).
-  bool _amountPinned = false;
-  bool _initialCategoriesLoaded = false;
-
-  /// The entries that "Add another entry" took from the form. They are saved
+  /// The entries that "Add another" took from the form. They are saved
   /// with the one in it, and may differ in everything but the book.
   final List<HeldEntry> _added = [];
 
@@ -192,6 +140,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// [_added] to correct it; null: a new one.
   HeldEntry? _inForm;
 
+  final _tilesKey = GlobalKey();
+
   @override
   Iterable<HeldEntry> get heldEntries => [..._added, if (_formIsUsed && _inForm != null) _inForm!];
 
@@ -202,7 +152,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   /// An amount, a category or a note is in the form.
   bool get _formIsUsed =>
-      _amountText.isNotEmpty || _selectedMainCategory != null || _descriptionController.text.trim().isNotEmpty;
+      _amountText.isNotEmpty || _category != null || _descriptionController.text.trim().isNotEmpty;
 
   /// Whether closing the form would lose something: [_formIsUsed], or entries
   /// that were added; for a draft, anything that differs from what was read.
@@ -210,11 +160,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     final note = _descriptionController.text.trim();
     final draft = widget.draft;
     if (draft == null) return _formIsUsed || _added.isNotEmpty;
-    final readAmount = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
+    final readAmount = draft.needsAmount ? '' : formatStoredAmount(draft.amount, draft.currency);
     return _amountText != readAmount ||
         _selectedType != draft.type ||
-        _selectedMainCategory != draft.mainCategory ||
-        _selectedSubCategory != draft.subCategory ||
+        _category?.main != draft.mainCategory ||
+        _category?.sub != draft.subCategory ||
         _selectedCurrency != draft.currency ||
         !DateUtils.isSameDay(_selectedDate, draft.date) ||
         note != (draft.description?.trim() ?? '') ||
@@ -227,13 +177,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     final draft = widget.draft;
     if (draft != null) {
       _selectedType = draft.type;
-      _selectedMainCategory = draft.mainCategory;
-      _selectedSubCategory = draft.subCategory;
-      _selectedCategoryId = draft.categoryId;
+      _category = CategoryPick(main: draft.mainCategory, sub: draft.subCategory, id: draft.categoryId);
       _selectedDate = draft.date;
       _descriptionController.text = draft.description?.trim() ?? '';
       _selectedCurrency = draft.currency;
-      _amountText = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
+      _amountText = draft.needsAmount ? '' : formatStoredAmount(draft.amount, draft.currency);
       _forWhom = draft.forWhom ?? const [];
     }
     // Also for one that is typed there: the review screen saves it to its book.
@@ -247,19 +195,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
               bookCurrency(context, book: widget.draftBook, listen: false));
         });
       }
-      // On small phones the keypad starts below the fold — reveal its first
-      // row once the first layout is done.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _revealFirstKeypadRow();
-      });
     });
 
     _loadCategories(); // Load categories when the screen initializes
   }
 
-  /// Whether [_categories] are those of the selected type: after a switch the
-  /// other type's stay in sight until the new ones are there, but can't be
-  /// picked.
+  /// Whether [_categories] are those of the selected type: after a switch none
+  /// can be picked until the new ones are there.
   bool get _categoriesFit => _categoriesType == _selectedType;
 
   /// Loads the categories of the selected type.
@@ -284,106 +226,68 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         _categories = categories;
         _categoriesType = type;
         _isLoadingCategories = false;
+        _usual[type] ??= _usualOf(type);
       });
-      if (!_initialCategoriesLoaded) {
-        _initialCategoriesLoaded = true;
-        // The quick-pick row that just appeared pushes the keypad down.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _revealFirstKeypadRow();
-        });
-      }
     } catch (e) {
       debugPrint("Error loading categories: $e");
       if (!mounted || request != _categoryRequest) return;
       setState(() {
         _isLoadingCategories = false;
-        if (!_categoriesFit) _categories = const [];
+        if (!_categoriesFit) {
+          _categories = const [];
+          _categoriesType = null;
+        }
       });
     }
   }
 
-  /// One real sub-category per main category, capped at 6 — quick-pick
-  /// shortcuts below the category row. No usage-frequency data exists, so
-  /// this takes the first sub-category of each main category rather than
-  /// fabricating a "most used" ranking.
-  /// (main, sub, sub id, sub's Myanmar name).
-  List<(String, String, String?, String?)> _quickPickSubCategories() {
-    final picks = <(String, String, String?, String?)>[];
-    for (final cat in _categories) {
-      if (cat.subs.isNotEmpty) {
-        picks.add((cat.mainCategory, cat.subs.first.name, cat.subs.first.id, cat.subs.first.nameMy));
-      } else if (cat.subCategories.isNotEmpty) {
-        picks.add((cat.mainCategory, cat.subCategories.first, null, null));
-      }
-      if (picks.length >= 6) break;
-    }
-    return picks;
-  }
+  /// The tiles of [type]: what the person uses, as far as Home has read it.
+  /// Those are entries of the app's current book, so none of them count when
+  /// this one goes to the other.
+  List<CategoryPick> _usualOf(TransactionType type) => usualCategories(
+        categories: _categories,
+        type: type,
+        recent: _targetBook(listen: false) == _currentBook(listen: false)
+            ? Provider.of<TransactionProvider?>(context, listen: false)?.transactions ?? const []
+            : const [],
+      );
 
-  /// The icon of the chosen main (its icon key, found by the chosen sub's id,
-  /// else by the English name); the generic one while nothing is chosen.
-  IconData _chosenIcon() {
-    final name = _selectedMainCategory;
-    if (name == null) return Icons.category_rounded;
-    for (final cat in _categories) {
-      if (cat.subById(_selectedCategoryId) != null) return iconForCategory(cat.icon, name);
-    }
-    return iconForCategory(_categories.firstWhereOrNull((c) => c.mainCategory == name)?.icon, name);
-  }
-
-  /// The Myanmar names of the chosen main and sub, for display only: found by
-  /// the chosen sub's id, else by the English names.
-  (String?, String?) _chosenNamesMy() {
-    for (final cat in _categories) {
-      final byId = cat.subById(_selectedCategoryId);
-      if (byId != null) return (cat.nameMy, byId.nameMy);
-    }
-    for (final cat in _categories) {
-      if (cat.mainCategory != _selectedMainCategory) continue;
-      final sub = cat.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
-      return (cat.nameMy, sub?.nameMy);
-    }
-    return (null, null);
-  }
-
-
-  /// The chosen category, with what it is shown with; null until a sub is
-  /// chosen.
-  CategoryPick? _chosenCategory() {
-    final main = _selectedMainCategory;
-    final sub = _selectedSubCategory;
-    if (main == null || sub == null) return null;
-    final (mainMy, subMy) = _chosenNamesMy();
-    final listed = _categories.firstWhereOrNull((c) => c.subById(_selectedCategoryId) != null) ??
-        _categories.firstWhereOrNull((c) => c.mainCategory == main);
-    return CategoryPick(main: main, sub: sub, id: _selectedCategoryId, mainMy: mainMy, subMy: subMy, icon: listed?.icon);
-  }
-
-  // Function to show the date picker dialog
-  Future<void> _selectDate(BuildContext context) async {
-    final bounds = DatePickerBounds.clamped(
-      initialDate: _selectedDate, // Pre-fill with the current selected date
-      firstDate: DateTime(2000), // Set the earliest possible date
-      lastDate: DateTime.now().add(Duration(days: 365)), // Set the latest possible date (1 year from now)
+  /// The chosen category with what the list says about it: found by its id,
+  /// else by the English names.
+  CategoryPick? _shownCategory() {
+    final chosen = _category;
+    if (chosen == null) return null;
+    final byId = _categories.where((c) => c.subById(chosen.id) != null).firstOrNull;
+    final main = byId ?? _categories.where((c) => c.mainCategory == chosen.main).firstOrNull;
+    final sub = byId?.subById(chosen.id) ?? main?.subs.where((s) => s.name == chosen.sub).firstOrNull;
+    return CategoryPick(
+      main: chosen.main,
+      sub: chosen.sub,
+      id: chosen.id,
+      mainMy: main?.nameMy ?? chosen.mainMy,
+      subMy: sub?.nameMy ?? chosen.subMy,
+      icon: main?.icon ?? chosen.icon,
     );
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: bounds.initialDate,
-      firstDate: bounds.firstDate,
-      lastDate: bounds.lastDate,
-      builder: (BuildContext context, Widget? child) {
-        return child!;
-      },
-    );
-    // If a date was picked and it's different from the current selection, update the state
-    if (picked != null && picked != _selectedDate) {
-      setState(() {
-        _selectedDate = pickedDay(picked, _selectedDate);
+  }
+
+  /// A change to what is entered: what was said about the last try to save it
+  /// is not true of it any more.
+  void _change(VoidCallback change) => setState(() {
+        _saveError = null;
+        change();
       });
-    }
+
+  void _pickCategory(CategoryPick pick) => _change(() {
+        _category = pick;
+        _categoryError = null;
+      });
+
+  Future<void> _pickDate() async {
+    final picked = await showDateSheet(context, date: _selectedDate);
+    if (picked != null && mounted) _change(() => _selectedDate = picked);
   }
 
-  void _showError(String message) {
+  void _say(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
@@ -426,8 +330,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// Whether there can be other entries beside this one: not for a draft (it
   /// is one of a list already) or one that repeats, and not in a read-only
   /// family.
-  bool _canBecomeSeveral() =>
-      !_isDraft && _recurrence?.enabled != true && !(_entryInFamilyBook() && (_familyOrNull()?.readOnly ?? false));
+  bool _canBecomeSeveral() => !_isDraft && _recurrence?.enabled != true && !_goesToReadOnly();
+
+  /// The family that this entry goes to takes no new ones.
+  bool _goesToReadOnly({bool listen = true}) =>
+      _targetBook(listen: listen) == BookMode.family && (_familyOrNull(listen: listen)?.readOnly ?? false);
 
   /// The accounts, to name one; null while they are not read.
   AccountProvider? _accountsOrNull({bool listen = true}) {
@@ -452,41 +359,52 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         _accountId;
   }
 
-  /// Says [problem] (of [_formProblem]), with the category in sight when that
-  /// is what is missing.
-  void _showProblem(String problem) {
-    _showError(problem);
-    if ((_parsedAmount() ?? 0) > 0 && _selectedSubCategory == null) _revealCategory();
-  }
-
-  /// What is wrong with the entry in the form; null: it can be saved.
-  String? _formProblem() {
+  String? _amountProblem() {
     final localizations = AppLocalizations.of(context);
     if (_amountText.isEmpty) return localizations.validationAmountRequired;
-    final amount = _parsedAmount();
+    final amount = typedAmount(_amountText);
     if (amount == null) return localizations.validationAmountInvalid;
-    if (amount <= 0) return localizations.validationAmountPositive;
-    if (_selectedMainCategory == null) return localizations.validationMainCategoryRequired;
-    if (_selectedSubCategory == null) return localizations.validationSubCategoryRequired;
-    // A read-only family takes no new entries (the server would refuse).
-    if (_targetBook(listen: false) == BookMode.family && (_familyOrNull(listen: false)?.readOnly ?? false)) {
-      return localizations.familyReadOnlyBanner;
+    return amount <= 0 ? localizations.validationAmountPositive : null;
+  }
+
+  String? _categoryProblem() => _category == null ? AppLocalizations.of(context).chooseCategoryFallback : null;
+
+  /// A read-only family takes no new entries (the server would refuse).
+  String? _bookProblem() => _goesToReadOnly(listen: false) ? AppLocalizations.of(context).familyReadOnlyBanner : null;
+
+  /// What is wrong with the entry in the form; null: it can be saved.
+  String? _formProblem() => _amountProblem() ?? _categoryProblem() ?? _bookProblem();
+
+  /// Whether the entry in the form can be saved. What is missing is said beside
+  /// it.
+  bool _checkForm() {
+    final amount = _amountProblem();
+    final category = _categoryProblem();
+    if (amount != null || category != null) {
+      setState(() {
+        _amountError = amount;
+        _categoryError = category;
+      });
+      return false;
     }
-    return null;
+    final problem = _bookProblem();
+    if (problem != null) _say(problem);
+    return problem == null;
   }
 
   /// The entry in the form, which has no [_formProblem].
   ExtractedTransactionData _formData() {
     final note = _descriptionController.text.trim();
+    final category = _category!;
     final toFamily = _targetBook(listen: false) == BookMode.family && _familyOrNull(listen: false) != null;
     return ExtractedTransactionData(
       type: _selectedType,
-      mainCategory: _selectedMainCategory!,
-      subCategory: _selectedSubCategory!,
-      categoryId: _selectedCategoryId,
+      mainCategory: category.main,
+      subCategory: category.sub,
+      categoryId: category.id,
       date: _selectedDate,
       description: note.isEmpty ? null : note,
-      amount: _parsedAmount()!,
+      amount: typedAmount(_amountText)!,
       currency: _selectedCurrency,
       // Checked by a person, so never left unticked as "unsure".
       confidence: 1.0,
@@ -498,7 +416,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// The entry in the form as one of several.
   HeldEntry _takeFromForm() {
     final entry = _inForm ?? HeldEntry(_formData());
-    final pick = _chosenCategory();
+    final pick = _shownCategory();
     entry.data = _formData().copyWith(accountId: _shownAccount());
     // The categories of its type may not be loaded again yet.
     if (!(entry.category?.isSame(pick) ?? false)) entry.category = pick;
@@ -518,28 +436,27 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     }
     _inForm = null;
     _amountText = '';
-    _selectedMainCategory = null;
-    _selectedSubCategory = null;
-    _selectedCategoryId = null;
+    _category = null;
     _descriptionController.clear();
     _saveError = null;
+    _amountError = null;
+    _categoryError = null;
   }
 
   void _addAnother() {
     if (isSaving) return;
     ScaffoldMessenger.of(context).clearSnackBars();
-    final problem = _formProblem();
-    if (problem != null) return _showProblem(problem);
+    if (!_checkForm()) return;
     // The form holds one of them too.
     if (_added.length + 1 >= maxEntriesAtOnce) {
-      return _showError(AppLocalizations.of(context).severalFull(maxEntriesAtOnce));
+      return _say(AppLocalizations.of(context).severalFull(maxEntriesAtOnce));
     }
     setState(() {
       _flippedBook = _targetBook(listen: false); // all go to one book, also when the app's changes
       _added.add(_takeFromForm());
       _clearForm();
     });
-    _revealCategory();
+    _revealTiles();
     _loadCategoriesThatFit();
   }
 
@@ -550,7 +467,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       if (!await confirmDiscardChanges(context, message: message) || !mounted) return;
     }
     setState(_clearForm);
-    _revealCategory();
+    _revealTiles();
     _loadCategoriesThatFit();
   }
 
@@ -578,20 +495,38 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       final data = entry.data;
       _inForm = entry;
       _selectedType = data.type;
-      _selectedMainCategory = data.mainCategory;
-      _selectedSubCategory = data.subCategory;
-      _selectedCategoryId = data.categoryId;
+      _category = CategoryPick(
+        main: data.mainCategory,
+        sub: data.subCategory,
+        id: data.categoryId,
+        mainMy: entry.category?.mainMy,
+        subMy: entry.category?.subMy,
+        icon: entry.category?.icon,
+      );
       _selectedDate = data.date;
       _descriptionController.text = data.description ?? '';
       _selectedCurrency = data.currency;
-      _amountText = _formatReadAmount(data.amount, data.currency);
+      _amountText = formatStoredAmount(data.amount, data.currency);
       _forWhom = data.forWhom ?? const [];
       _accountId = data.accountId;
     });
-    _revealCategory();
+    _revealTiles();
     _loadCategoriesThatFit();
     return null;
   }
+
+  /// Another entry is in the form now. Where the page scrolls, its tiles may be
+  /// above what is in sight.
+  void _revealTiles() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final tiles = _tilesKey.currentContext;
+        if (!mounted || tiles == null) return;
+        Scrollable.ensureVisible(
+          tiles,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      });
 
   /// The total of the entries that were added.
   String _addedTotal() => voiceSelectedTotal([for (final entry in _added) entry.data]);
@@ -600,8 +535,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     if (isSaving) return;
     final localizations = AppLocalizations.of(context);
     final toFamily = _familyOrNull(listen: false) != null && _targetBook(listen: false) == BookMode.family;
-    showAppBottomSheet<void>(
-      context: context,
+    showEntrySheet<void>(
+      context,
+      title: localizations.entriesLabel,
       builder: (_) => AddedEntriesSheet(
         entries: _added,
         total: _addedTotal,
@@ -623,7 +559,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           return id == null ? null : accounts.byId(id)?.name;
         },
         onCorrect: _correct,
-        onRemove: (entry) => setState(() => _added.remove(entry)),
+        onRemove: (entry) => _change(() => _added.remove(entry)),
       ),
     );
   }
@@ -639,133 +575,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   }
 
   void _pressKey(String key) {
-    setState(() {
-      if (key == '⌫') {
-        if (_amountText.isNotEmpty) {
-          _amountText = _amountText.substring(0, _amountText.length - 1);
-          // No dot is left behind in a currency without decimals (kyat),
-          // where an older amount may still carry some.
-          if (_selectedCurrency.decimals == 0 && _amountText.endsWith('.')) {
-            _amountText = _amountText.substring(0, _amountText.length - 1);
-          }
-        }
-      } else if (key == '.') {
-        if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
-          _amountText = _amountText.isEmpty ? '0.' : '$_amountText.';
-        }
-      } else {
-        if (_amountText.contains('.')) {
-          final decimals = _amountText.split('.')[1];
-          if (decimals.length >= _selectedCurrency.decimals) return;
-        }
-        if (_amountText.replaceAll('.', '').length >= 12) return;
-        if (_amountText == '0') {
-          _amountText = key;
-        } else {
-          _amountText += key;
-        }
-      }
+    final text = typeAmount(_amountText, key, decimals: _selectedCurrency.decimals);
+    if (text == _amountText) return;
+    _change(() {
+      _amountText = text;
+      _amountError = null;
     });
   }
 
-  String get _displayAmount {
-    if (_amountText.isEmpty) return '0';
-    final dotIndex = _amountText.indexOf('.');
-    if (dotIndex == -1) {
-      final n = int.tryParse(_amountText) ?? 0;
-      return NumberFormat('#,##0').format(n);
-    }
-    final intPart = _amountText.substring(0, dotIndex);
-    final fracPart = _amountText.substring(dotIndex + 1);
-    final n = int.tryParse(intPart.isEmpty ? '0' : intPart) ?? 0;
-    return '${NumberFormat('#,##0').format(n)}.$fracPart';
-  }
-
-  double? _parsedAmount() {
-    var text = _amountText;
-    if (text.endsWith('.')) text = text.substring(0, text.length - 1);
-    return double.tryParse(text);
-  }
-
-  /// [amount] as typed text in [currency]: its decimals, without trailing zeros.
-  String _formatAmountForField(double amount, Currency currency) {
-    var s = amount.toStringAsFixed(currency.decimals);
-    if (s.contains('.')) {
-      s = s.replaceFirst(RegExp(r'0+$'), '');
-      if (s.endsWith('.')) s = s.substring(0, s.length - 1);
-    }
-    return s;
-  }
-
-  /// A read amount as typed text: the currency's decimals at least, two at
-  /// most, trailing zeros beyond the currency's decimals trimmed.
-  String _formatReadAmount(double amount, Currency currency) {
-    var s = amount.toStringAsFixed(2);
-    var frac = s.length - s.indexOf('.') - 1;
-    while (frac > currency.decimals && s.endsWith('0')) {
-      s = s.substring(0, s.length - 1);
-      frac--;
-    }
-    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
-    return s;
-  }
-
-  /// Cuts typed decimals the currency does not have.
-  String _trimAmountTo(String text, Currency currency) {
-    final dot = text.indexOf('.');
-    if (dot == -1) return text;
-    if (currency.decimals == 0) return text.substring(0, dot);
-    final end = dot + 1 + currency.decimals;
-    return end >= text.length ? text : text.substring(0, end);
-  }
-
-  String _dateRowLabel() {
-    final now = DateTime.now();
-    final isToday = _selectedDate.year == now.year && _selectedDate.month == now.month && _selectedDate.day == now.day;
-    final formatted = AppDates.full(context, _selectedDate);
-    return isToday ? '${AppLocalizations.of(context).todayLabel}, $formatted' : formatted;
-  }
-
-  /// Scrolls (forward only, as little as needed) until [key]'s widget is
-  /// fully visible at the bottom edge of the scroll area. No-op when it is
-  /// already visible.
-  void _revealAtBottom(GlobalKey key) {
-    final targetContext = key.currentContext;
-    if (targetContext == null) return;
-    Scrollable.ensureVisible(
-      targetContext,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-    );
-  }
-
-  /// Scrolls back to the category when it is out of sight above, where the
-  /// keypad was typed on: the next entry starts there.
-  void _revealCategory() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        final row = _categoryKey.currentContext;
-        if (!mounted || row == null) return;
-        Scrollable.ensureVisible(
-          row,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      });
-
-  /// On open: on small phones the keypad starts below the fold. Reveal just
-  /// its first row so the amount (and, when pinned, the type toggle) stays
-  /// in view — never scroll the whole keypad up past the amount.
-  void _revealFirstKeypadRow() => _revealAtBottom(_keypadFirstRowKey);
-
-  /// Amount tapped: when it can't scroll away, reveal the whole keypad;
-  /// otherwise only its first row.
-  void _scrollKeypadIntoView() =>
-      _revealAtBottom(_amountPinned ? _keypadAnchorKey : _keypadFirstRowKey);
-
   Future<void> _editNote() async {
     final note = await showNoteDialog(context, _descriptionController.text);
-    if (note != null && mounted) setState(() => _descriptionController.text = note);
+    if (note != null && mounted) _change(() => _descriptionController.text = note);
   }
 
   Future<void> _openCategorySheet() async {
@@ -776,236 +596,298 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       context,
       categories: fitting(),
       loading: _isLoadingCategories ? _categoriesLoad.then((_) => fitting()) : null,
-      chosen: _chosenCategory(),
+      chosen: _shownCategory(),
     );
-    if (pick == null || !mounted) return;
-    setState(() {
-      _selectedMainCategory = pick.main;
-      _selectedSubCategory = pick.sub;
-      _selectedCategoryId = pick.id;
+    if (pick != null && mounted) _pickCategory(pick);
+  }
+
+  void _openRepeatSheet() => showRepeatSheet(
+        context,
+        initial: _recurrence,
+        date: _selectedDate,
+        onChanged: (recurrence) => _change(() => _recurrence = recurrence),
+      );
+
+  /// The currencies, and "Convert Currency".
+  void _openCurrencySheet() {
+    final localizations = AppLocalizations.of(context);
+    showEntrySheet<void>(
+      context,
+      title: localizations.currency,
+      builder: (sheetContext) => CurrencyListBuilder(
+        builder: (_) => SheetOptions(
+          children: [
+            // An entry keeps its currency, even if switched off.
+            for (final currency in CurrencyDirectory.choices(own: _ownCurrency))
+              SheetOption(
+                key: AddTransactionScreen.currencyKey(currency),
+                icon: Icons.payments_rounded,
+                label: '${currency.symbol} ${currency.displayCode}',
+                selected: currency == _selectedCurrency,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _pickCurrency(currency);
+                },
+              ),
+            SheetOption(
+              key: AddTransactionScreen.convertKey,
+              icon: Icons.currency_exchange_rounded,
+              label: localizations.convertCurrency,
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _convertCurrency();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _pickCurrency(Currency currency) {
+    if (currency == _selectedCurrency) return;
+    _change(() {
+      _accountId = null; // re-pick the default
+      _selectedCurrency = currency;
+      _amountText = trimAmountTo(_amountText, currency);
     });
   }
 
-  void _openRepeatSheet() {
-    final localizations = AppLocalizations.of(context);
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(localizations.repeatLabel, style: Theme.of(context).textTheme.titleLarge),
-              SizedBox(height: 12),
-              RecurrenceSettings(
-                initialRecurrence: _recurrence,
-                transactionDate: _selectedDate,
-                onRecurrenceChanged: (recurrence) {
-                  setState(() {
-                    _recurrence = recurrence;
-                  });
-                },
-              ),
-              SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(onPressed: () => Navigator.pop(sheetContext), child: Text(localizations.doneLabel)),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+  void _pickType(TransactionType type) {
+    _change(() {
+      _selectedType = type;
+      _category = null;
+      _amountError = null;
+      _categoryError = null;
+    });
+    _loadCategories();
+  }
+
+  void _flipBook() {
+    _change(() {
+      _flippedBook = _targetBook(listen: false) == BookMode.family ? BookMode.personal : BookMode.family;
+      _accountId = null; // the other book has its own default
+      _usual.clear(); // and its own tiles
+      if (_categoriesFit) _usual[_selectedType] = _usualOf(_selectedType);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final isInflow = _selectedType == TransactionType.inflow;
-    final typeInk = isInflow ? AppTheme.accentFor(context) : scheme.error;
-
+    final family = _familyOrNull();
+    final notice = _notice(localizations);
+    // An empty form is no entry when others were added.
+    final usesForm = _formIsUsed || _added.isEmpty;
+    final count = _added.length + (usesForm ? 1 : 0);
     return FormGuard(
       saving: isSaving,
       hasChanges: _hasChanges,
       leaveResult: leaveResult,
-      child: Scaffold(
-      appBar: AppBar(
-        leading: IconButton(tooltip: localizations.close, icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
-        titleSpacing: 0,
-        // Same top-bar title as the other screens (one line, or two smaller
-        // lines), so it never runs under the mic; dropped when the actions
-        // leave no room for a legible title. X and Save always stay.
-        title: LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth < AppBarTitle.minWidth) return const SizedBox.shrink();
-            return AppBarTitle(
-              widget.draft != null ? localizations.editDetailsButton : localizations.addTransactionTitle,
-              style: const TextStyle(fontSize: 18),
-            );
-          },
+      child: EntryFormPage(
+        leading: IconButton(
+          tooltip: localizations.close,
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () => Navigator.maybePop(context),
         ),
+        title: widget.draft != null ? localizations.editDetailsButton : localizations.addTransactionTitle,
         actions: [
           // A draft already is Ko Toe Pwar's read: no second one from here. And
           // voice and scan save what they read by themselves, not with others.
           if (!_isDraft && _added.isEmpty) ...[
-            _appBarTonalIcon(icon: Icons.mic_rounded, tooltip: localizations.speakItTooltip, onTap: _goVoice, pausedKey: 'voice'),
-            const SizedBox(width: 6),
-            _appBarTonalIcon(icon: Icons.document_scanner_rounded, tooltip: localizations.scanReceipt, onTap: _goScan, pausedKey: 'receipts'),
+            _tonalIcon(Icons.mic_rounded, localizations.speakItTooltip, _goVoice, pausedKey: 'voice'),
+            const SizedBox(width: 2),
+            _tonalIcon(Icons.document_scanner_rounded, localizations.scanReceipt, _goScan, pausedKey: 'receipts'),
           ],
-          AppBarSaveButton(
-            // A draft goes back to its review screen, and only that one saves.
-            label: widget.draft != null
-                ? localizations.updateReadEntry
-                : widget.forReview
-                    ? localizations.addToReadEntries
-                    : localizations.save,
-            saving: showsSpinner,
-            onPressed: _addTransaction,
-          ),
-        ],
-      ),
-      // No inline text fields here (note / conversion use dialogs, which
-      // handle the keyboard themselves); not resizing keeps the pinned/
-      // scrolling layout below stable while a dialog's keyboard is open.
-      resizeToAvoidBottomInset: false,
-      bottomNavigationBar: _added.isEmpty && !_canBecomeSeveral()
-          ? null
-          : AddedEntriesBar(
-              count: _added.length,
-              total: _addedTotal(),
-              marked: _added.any(isMarked),
-              onAdd: _canBecomeSeveral() ? _addAnother : null,
-              onOpen: _openAdded,
+          if (_added.isNotEmpty)
+            IconButton(
+              key: AddTransactionScreen.clearKey,
+              tooltip: localizations.clearEntry,
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: _formIsUsed ? _clearEntry : null,
             ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final header = _buildEntryHeader(localizations, scheme);
-            final amount = _buildAmount(localizations, scheme, typeInk);
-            final details = _buildEntryDetails(localizations, scheme);
-            // Pin type toggle + currency + amount above the scroll area when
-            // there's room for them plus the keypad, so the amount stays
-            // visible while typing on any keypad row. The header grows with
-            // the text scale, so the threshold does too (otherwise the scroll
-            // area could end up smaller than the keypad).
-            final textScaler = MediaQuery.textScalerOf(context);
-            final headerPinned = constraints.maxHeight >=
-                pinnedHeaderMinHeight(textScaler,
-                    withBookChip: _familyOrNull() != null, withAccountField: _showsAccountField());
-            _amountPinned = headerPinned ||
-                constraints.maxHeight >= _estimatedAmountHeight(textScaler) + _kKeypadHeight + _kPinnedHeaderSlack;
-            if (headerPinned) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...header, amount]),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
-                    ),
-                  ),
-                ],
-              );
-            }
-            // Less room (360x640 phones with the account field and the bar
-            // below): the rest scrolls away and the amount alone stays.
-            if (_amountPinned) {
-              return CustomScrollView(
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: header),
-                    ),
-                  ),
-                  PinnedHeaderSliver(
-                    child: ColoredBox(
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: amount),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
-                    ),
-                  ),
-                ],
-              );
-            }
-            // Very short viewports (landscape, huge text): scroll everything.
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [...header, amount, ...details],
-              ),
-            );
-          },
-        ),
+        ],
+        type: _selectedType,
+        onType: _pickType,
+        bookChip: family == null ? null : _bookChip(localizations, family),
+        currency: _selectedCurrency,
+        amountText: _amountText,
+        onCurrency: _openCurrencySheet,
+        amountError: _amountError,
+        categoryError: _categoryError,
+        usual: _categoriesFit ? _usual[_selectedType] ?? const [] : const [],
+        chosen: _shownCategory(),
+        tilesKey: _tilesKey,
+        loadingCategories: !_categoriesFit && _isLoadingCategories,
+        onCategory: _categoriesFit ? _pickCategory : null,
+        onMore: _openCategorySheet,
+        oneTileRow: _entryInFamilyBook(),
+        fuller: family != null || notice != null,
+        details: _details(localizations),
+        notice: notice,
+        onKey: _pressKey,
+        side: _canBecomeSeveral()
+            ? EntrySideButton(
+                key: AddTransactionScreen.addKey,
+                icon: Icons.add_rounded,
+                label: localizations.addAnotherShort,
+                onTap: _addAnother,
+              )
+            : null,
+        // A draft goes back to its review screen, and only that one saves.
+        saveLabel: widget.draft != null
+            ? localizations.updateReadEntry
+            : widget.forReview
+                ? localizations.addToReadEntries
+                : count > 1
+                    ? localizations.saveTickedButton(count)
+                    : localizations.save,
+        // Solid exactly when a tap saves.
+        saveReady: (usesForm ? _formProblem() : _bookProblem()) == null,
+        saving: showsSpinner,
+        onSave: _addTransaction,
       ),
-      ),
+    );
+  }
+
+  /// The one line above the keypad: the first of these that applies.
+  EntryNotice? _notice(AppLocalizations localizations) {
+    // Whatever it says, the entries that were added stay within reach.
+    final openAdded = _added.isEmpty ? null : _openAdded;
+    if (_saveError case final message?) {
+      return EntryNotice(
+        kind: EntryNoticeKind.error,
+        icon: Icons.error_outline_rounded,
+        text: message,
+        onTap: openAdded,
+        actionLabel: localizations.tryAgain,
+        onAction: _addTransaction,
+      );
+    }
+    if (_formIsUsed && _inForm != null && isMarked(_inForm!)) {
+      return EntryNotice(
+        kind: EntryNoticeKind.error,
+        icon: Icons.info_outline_rounded,
+        text: localizations.rowSentBefore,
+        onTap: openAdded,
+      );
+    }
+    if (_goesToReadOnly()) {
+      return EntryNotice(kind: EntryNoticeKind.warning, text: localizations.familyReadOnlyBanner, onTap: openAdded);
+    }
+    if (openAdded == null) return null;
+    // One of them may be saved already.
+    final marked = _added.any(isMarked);
+    return EntryNotice(
+      key: AddTransactionScreen.addedKey,
+      kind: marked ? EntryNoticeKind.error : EntryNoticeKind.info,
+      icon: marked ? Icons.info_outline_rounded : null,
+      text: localizations.entriesCount(_added.length),
+      value: _addedTotal(),
+      onTap: openAdded,
+    );
+  }
+
+  /// The lines of the details card.
+  List<List<Widget>> _details(AppLocalizations localizations) {
+    final date = EntryCell(
+      icon: Icons.event_rounded,
+      label: localizations.dateLabel,
+      value: entryDayText(context, _selectedDate),
+      onTap: _pickDate,
+    );
+    final hint = Theme.of(context).colorScheme.onSurfaceVariant;
+    final text = _descriptionController.text;
+    final note = EntryCell(
+      icon: Icons.notes_rounded,
+      label: localizations.noteLabel,
+      value: text.isEmpty ? localizations.addNoteHint : text,
+      valueColor: text.isEmpty ? hint : null,
+      onTap: _editNote,
+    );
+    final repeats = _recurrence?.enabled == true;
+    // A draft is one entry, saved by its review screen: no repeat. Nor for
+    // several at once, nor in a family that takes no new ones.
+    final repeat = _isDraft || _added.isNotEmpty || _goesToReadOnly()
+        ? null
+        : EntryCell(
+            icon: Icons.autorenew_rounded,
+            label: localizations.repeatLabel,
+            value: repeats ? _recurrence!.config!.frequency.getDisplayName(context) : localizations.offLabel,
+            valueColor: repeats ? null : hint,
+            onTap: _openRepeatSheet,
+          );
+    final first = [if (_showsAccountField()) _accountCell(localizations), date];
+    if (!_entryInFamilyBook()) return [first, [note, if (repeat != null) repeat]];
+    final forWhom = ForWhomCell(selected: _forWhom, onChanged: (picked) => _change(() => _forWhom = picked));
+    return repeat == null ? [first, [forWhom, note]] : [first, [forWhom, repeat], [note]];
+  }
+
+  Widget _accountCell(AppLocalizations localizations) {
+    final toFamily = _entryInFamilyBook();
+    // Several at once are paid from the family's wallet only. Said when an own
+    // account was picked for one of them, also the one that is being corrected.
+    final walletOnly = toFamily && _added.isNotEmpty;
+    final corrected = _before == null ? null : _inForm;
+    final notUsed =
+        walletOnly ? ownAccountPicked(_accountsOrNull(), [..._added, if (corrected != null) corrected]) : null;
+    return AccountPickerField(
+      currency: _selectedCurrency,
+      isFamilyBook: toFamily,
+      selectedId: _accountId,
+      isIncome: _selectedType == TransactionType.inflow,
+      walletOnly: walletOnly,
+      whyWallet: notUsed == null ? null : localizations.severalFromWallet(notUsed),
+      onChanged: (id) {
+        // The wallet is no choice then: what was picked stays, for when this is
+        // the only one again.
+        if (!walletOnly) _change(() => _accountId = id);
+      },
+      label: _selectedType == TransactionType.inflow
+          ? localizations.accountReceivedInto
+          : localizations.accountPaidFrom,
+      asCell: true,
     );
   }
 
   /// "Adding to: Personal / (family name)": which book the entry goes to. Tapping
   /// it flips the book for this entry only (never for a draft: its book is the
   /// review screen's; nor with other entries added: all go to one book).
-  Widget _bookChip(AppLocalizations localizations, ColorScheme scheme, FamilyProvider family) {
-    final target = _targetBook();
-    final toFamily = target == BookMode.family;
+  Widget _bookChip(AppLocalizations localizations, FamilyProvider family) {
+    final scheme = Theme.of(context).colorScheme;
+    final toFamily = _targetBook() == BookMode.family;
     final fixed = _isDraft || _added.isNotEmpty;
     final name = toFamily ? (family.family?.name.trim() ?? '') : localizations.bookPersonal;
-    return Center(
-      child: Semantics(
-        button: !fixed,
+    final ink = toFamily ? scheme.onSecondaryContainer : scheme.onSurface;
+    return Semantics(
+      button: !fixed,
+      child: Material(
+        color: toFamily ? scheme.secondaryContainer : AppTheme.trackFor(context),
+        borderRadius: BorderRadius.circular(22),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: AddTransactionScreen.bookChipKey,
-          onTap: fixed
-              ? null
-              : () => setState(() {
-                    _flippedBook = toFamily ? BookMode.personal : BookMode.family;
-                    _accountId = null; // the other book has its own default
-                  }),
-          borderRadius: BorderRadius.circular(20),
+          onTap: fixed ? null : _flipBook,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: toFamily ? scheme.secondaryContainer : Theme.of(context).cardTheme.color,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: toFamily ? Colors.transparent : scheme.outline),
-            ),
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  toFamily ? Icons.family_restroom_rounded : Icons.person_rounded,
-                  size: 16,
-                  color: toFamily ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
+                Icon(toFamily ? Icons.family_restroom_rounded : Icons.person_rounded, size: 18, color: ink),
+                const SizedBox(width: 8),
                 // A long family name ends in "…"; the swap icon always shows.
                 Flexible(
                   child: Text(
                     localizations.addingToBook(name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: toFamily ? scheme.onSecondaryContainer : scheme.onSurface,
-                    ),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: ink),
                   ),
                 ),
                 if (!fixed) ...[
-                  const SizedBox(width: 6),
-                  Icon(Icons.swap_horiz_rounded, size: 16, color: AppTheme.accentFor(context)),
+                  const SizedBox(width: 8),
+                  Icon(Icons.swap_horiz_rounded, size: 18, color: ink),
                 ],
               ],
             ),
@@ -1015,489 +897,57 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     );
   }
 
-  /// Book chip (members of a family), type toggle, currency chips and account.
-  List<Widget> _buildEntryHeader(AppLocalizations localizations, ColorScheme scheme) {
-    final family = _familyOrNull();
-    final accountLabel =
-        _selectedType == TransactionType.inflow ? localizations.accountReceivedInto : localizations.accountPaidFrom;
-    return [
-              if (family != null) ...[
-                _bookChip(localizations, scheme, family),
-                const SizedBox(height: 10),
-              ],
-              // Type segmented control
-              EntryTypeToggle(
-                selected: _selectedType,
-                onChanged: (type) {
-                  setState(() {
-                    _selectedType = type;
-                    _selectedMainCategory = null;
-                    _selectedSubCategory = null;
-                    _selectedCategoryId = null;
-                  });
-                  _loadCategories();
-                },
-              ),
-              SizedBox(height: 12),
-
-              // Currency chips
-              CurrencyListBuilder(
-                builder: (_) => Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  // An entry keeps its currency, even if switched off.
-                  children: CurrencyDirectory.choices(own: _ownCurrency)
-                      .map((currency) => CurrencyPill(
-                            currency: currency,
-                            selected: currency == _selectedCurrency,
-                            onTap: () => setState(() {
-                              if (currency != _selectedCurrency) _accountId = null; // re-pick the default
-                              _selectedCurrency = currency;
-                              _amountText = _trimAmountTo(_amountText, currency);
-                            }),
-                          ))
-                      .toList(),
-                ),
-              ),
-              if (_showsAccountField()) ...[
-                const SizedBox(height: 10),
-                if (_entryInFamilyBook() && _added.isNotEmpty)
-                  WalletLine(label: accountLabel) // several at once: from the wallet only
-                else
-                  AccountPickerField(
-                    currency: _selectedCurrency,
-                    isFamilyBook: _entryInFamilyBook(),
-                    selectedId: _accountId,
-                    isIncome: _selectedType == TransactionType.inflow,
-                    onChanged: (id) => setState(() => _accountId = id),
-                    label: accountLabel,
-                  ),
-              ],
-    ];
-  }
-
-  /// The amount display, with its label.
-  Widget _buildAmount(AppLocalizations localizations, ColorScheme scheme, Color typeInk) => Padding(
-      padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: localizations.convertCurrency,
-                child: InkWell(
-                  onTap: () {
-                    if (_amountText.isEmpty) {
-                      _showError(localizations.enterAmountBeforeConverting);
-                      return;
-                    }
-                    _showCurrencyConversionDialog();
-                  },
-                  borderRadius: BorderRadius.circular(12),
-                  child: Icon(Icons.currency_exchange_rounded, size: 16, color: AppTheme.accentFor(context)),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 8),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _scrollKeypadIntoView,
-            // Long amounts (11–12 digits) and large text scales
-            // shrink to the available width instead of overflowing.
-            child: FittedBox(
-              key: const ValueKey('amount-display'),
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    _selectedCurrency.symbol,
-                    maxLines: 1,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                  ),
-                  SizedBox(width: 4),
-                  Text(
-                    _displayAmount,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: AppTheme.money(
-                      42,
-                      weight: FontWeight.w800,
-                      color: _amountText.isEmpty ? scheme.onSurfaceVariant : typeInk,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-
-  /// Category, date / note / repeat, error and the keypad.
-  List<Widget> _buildEntryDetails(
-    AppLocalizations localizations,
-    ColorScheme scheme,
-  ) {
-    // Also of the one that is being corrected.
-    final corrected = _before == null ? null : _inForm;
-    final beside = [..._added, if (corrected != null) corrected];
-    final notUsed = _entryInFamilyBook() && _added.isNotEmpty ? ownAccountPicked(_accountsOrNull(), beside) : null;
-    return [
-              if (notUsed != null)
-                Padding(padding: const EdgeInsets.only(bottom: 10), child: WalletOnlyNote(account: notUsed)),
-              if (_formIsUsed && _inForm != null && isMarked(_inForm!)) const SentBeforeNote(),
-              // Category picker
-              InkWell(
-                key: _categoryKey,
-                onTap: () => _openCategorySheet(),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).cardTheme.color,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                        child: Icon(_chosenIcon(), color: scheme.onSecondaryContainer),
-                      ),
-                      SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _selectedSubCategory != null
-                                  ? categoryLabel(context, _selectedSubCategory!, _chosenNamesMy().$2)
-                                  : (_selectedMainCategory != null
-                                      ? localizations.selectSubCategoryHint
-                                      : localizations.chooseCategoryFallback),
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              _selectedMainCategory != null
-                                  ? categoryLabel(context, _selectedMainCategory!, _chosenNamesMy().$1)
-                                  : localizations.categoryAndSubCategoryFallback,
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.unfold_more_rounded, color: scheme.onSurfaceVariant),
-                    ],
-                  ),
-                ),
-              ),
-              if (_categories.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: SizedBox(
-                    height: 36,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        ..._quickPickSubCategories().map((pick) {
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              avatar: Icon(Icons.label_rounded, size: 16, color: AppTheme.accentFor(context)),
-                              label: Text(categoryLabel(context, pick.$2, pick.$4)),
-                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
-                              backgroundColor: Theme.of(context).cardTheme.color,
-                              side: BorderSide(color: scheme.outline),
-                              onPressed: !_categoriesFit
-                                  ? null
-                                  : () => setState(() {
-                                        _selectedMainCategory = pick.$1;
-                                        _selectedSubCategory = pick.$2;
-                                        _selectedCategoryId = pick.$3;
-                                      }),
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                ),
-
-              SizedBox(height: 18),
-
-              // Date / note / repeat card
-              Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardTheme.color,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    InkWell(
-                      onTap: () => _selectDate(context),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.event_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                _dateRowLabel(),
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Divider(height: 1, indent: 52),
-                    InkWell(
-                      onTap: _editNote,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.notes_rounded, color: scheme.onSurface),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                _descriptionController.text.isEmpty
-                                    ? localizations.descriptionHint
-                                    : _descriptionController.text,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w500,
-                                  color: _descriptionController.text.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_familyOrNull() != null && _targetBook() == BookMode.family) ...[
-                      Divider(height: 1, indent: 52),
-                      ForWhomRow(
-                        selected: _forWhom,
-                        onChanged: (picked) => setState(() => _forWhom = picked),
-                      ),
-                    ],
-                    // A draft is one entry, saved by its review screen: no
-                    // repeat. Nor for several at once.
-                    if (!_isDraft && _added.isEmpty) ...[
-                      Divider(height: 1, indent: 52),
-                      InkWell(
-                        onTap: _openRepeatSheet,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Row(
-                            children: [
-                              Icon(Icons.autorenew_rounded, color: scheme.onSurface),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(localizations.repeatLabel, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                    SizedBox(height: 2),
-                                    Text(
-                                      _recurrence?.enabled == true
-                                          ? repeatScheduleText(_recurrence!.config!, localizations)
-                                          : localizations.offLabel,
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Semantics(
-                                label: localizations.repeatLabel,
-                                child: Switch(
-                                  value: _recurrence?.enabled ?? false,
-                                  onChanged: (value) {
-                                    if (value) {
-                                      _openRepeatSheet();
-                                    } else {
-                                      setState(() => _recurrence = null);
-                                    }
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              if (_saveError != null)
-                Container(
-                  margin: const EdgeInsets.only(top: 16),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline_rounded, color: scheme.error),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _saveError!,
-                          style: TextStyle(color: scheme.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-              SizedBox(height: 18),
-
-              // Keypad (explicit rows so the first row can be revealed on
-              // its own).
-              Column(
-                key: _keypadAnchorKey,
-                children: [
-                  for (final (i, row) in const [
-                    ['1', '2', '3'],
-                    ['4', '5', '6'],
-                    ['7', '8', '9'],
-                    ['.', '0', '⌫'],
-                  ].indexed) ...[
-                    if (i > 0) const SizedBox(height: 8),
-                    // Keys share the width the Row actually gets (inside the
-                    // SafeArea + padding), not the screen width — landscape,
-                    // notches and side nav bars would otherwise overflow.
-                    Row(
-                      key: i == 0 ? _keypadFirstRowKey : null,
-                      children: [
-                        for (final (j, label) in row.indexed) ...[
-                          if (j > 0) const SizedBox(width: 8),
-                          Expanded(child: _keypadKey(label)),
-                        ],
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-              if (_added.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                TextButton.icon(
-                  key: AddTransactionScreen.clearKey,
-                  onPressed: _formIsUsed ? _clearEntry : null,
-                  icon: const Icon(Icons.backspace_outlined),
-                  label: Text(localizations.clearEntry, textAlign: TextAlign.center),
-                ),
-              ],
-    ];
-  }
-
-  Widget _appBarTonalIcon({
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onTap,
-    String? pausedKey,
-  }) {
+  /// Voice and scan, on a round background. Paused by the owner: greyed, still
+  /// tappable (the tap shows the message).
+  Widget _tonalIcon(IconData icon, String tooltip, VoidCallback onTap, {required String pausedKey}) {
     final scheme = Theme.of(context).colorScheme;
-    final button = Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-          child: Icon(icon, size: 22, color: scheme.onSecondaryContainer),
-        ),
-      ),
-    );
-    // Paused by the owner: greyed, still tappable (the tap shows the message).
-    return pausedKey == null ? button : PausedLook(featureKey: pausedKey, child: button);
-  }
-
-  /// One keypad key; its width comes from the parent Row (Expanded).
-  Widget _keypadKey(String label) {
-    return InkWell(
-      key: ValueKey('keypad-$label'),
-      onTap: () => _pressKey(label),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        height: 52,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardTheme.color,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
-        ),
-        child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
-            : FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+    return PausedLook(
+      featureKey: pausedKey,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(22),
+            // Larger to tap than it is drawn.
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
+                  child: Icon(icon, size: 22, color: scheme.onSecondaryContainer),
+                ),
               ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Future<void> _showCurrencyConversionDialog() async {
-    final amount = _parsedAmount();
-    if (amount == null) {
-      _showError(AppLocalizations.of(context).pleaseEnterValidAmount);
-      return;
-    }
-    final chosen = await showConvertCurrencyDialog(context,
-        from: _selectedCurrency, amount: amount, own: _ownCurrency);
+  Future<void> _convertCurrency() async {
+    final localizations = AppLocalizations.of(context);
+    if (_amountText.isEmpty) return _say(localizations.enterAmountBeforeConverting);
+    final amount = typedAmount(_amountText);
+    if (amount == null) return _say(localizations.pleaseEnterValidAmount);
+    final chosen =
+        await showConvertCurrencyDialog(context, from: _selectedCurrency, amount: amount, own: _ownCurrency);
     if (chosen == null || !mounted) return;
 
     final converted = amount * chosen.rate;
-    setState(() {
+    _change(() {
       _selectedCurrency = chosen.currency;
       _accountId = null;
-      _amountText = _formatAmountForField(converted, chosen.currency);
+      _amountText = amountAsTyped(converted, chosen.currency);
     });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${AppLocalizations.of(context).currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}'),
-      ),
-    );
+    _say('${localizations.currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}');
   }
 
-  // Function to handle adding the transaction
   Future<void> _addTransaction() async {
     var marked = false;
     await guardSave(() async => marked = await _checkAndSave());
@@ -1510,9 +960,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   Future<bool> _checkAndSave() async {
     // An empty form is no entry when others were added.
     final usesForm = _formIsUsed || _added.isEmpty;
-    final problem = usesForm ? _formProblem() : null;
-    if (problem != null) {
-      _showProblem(problem);
+    if (usesForm) {
+      if (!_checkForm()) return false;
+    } else if (_bookProblem() case final problem?) {
+      _say(problem);
       return false;
     }
 
@@ -1556,13 +1007,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       book: book,
       toFamily: toFamily,
       recurrence: _recurrence,
-      onError: (message) {
-        setState(() => _saveError = message);
-        // Save is in the top bar, and the inline error box sits at the bottom
-        // of the form, often scrolled out of view: say it where the user is
-        // looking too (as Edit transaction does).
-        _showError(message);
-      },
+      onError: (message) => setState(() => _saveError = message),
     );
     if (!mounted) return false;
     // The account that was used stays the choice, so that trying again names it.

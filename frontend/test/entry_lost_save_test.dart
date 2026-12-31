@@ -39,7 +39,7 @@ Future<void> _typeEntry(WidgetTester tester, [String amount = '250']) async {
   for (final d in amount.split('')) {
     await _tap(tester, find.byKey(ValueKey('keypad-$d')));
   }
-  await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
+  await _tap(tester, find.text('Lunch'));
 }
 
 Future<void> _wait(WidgetTester tester) => waitForQuiet(tester);
@@ -55,7 +55,9 @@ Future<void> _closeList(WidgetTester tester) async {
 }
 
 Future<void> _leave(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(en.close).last);
+  // Split has a back arrow, the other forms a cross.
+  final back = find.byTooltip(en.goBack);
+  await tester.tap((back.evaluate().isEmpty ? find.byTooltip(en.close) : back).last);
   await tester.pumpAndSettle();
   if (find.text(en.discard).evaluate().isNotEmpty) {
     await tester.tap(find.text(en.discard));
@@ -195,7 +197,7 @@ void main() {
       expect(_readSince(before), _figures, reason: 'what was stored is read');
       await _readIt(tester, en.splitAlreadyDone);
       expect(textIn(tester, noteOf(0)), 'mine');
-      expect(textIn(tester, amountOf(1)), '4000');
+      expect(textIn(tester, amountOf(1)), 'Ks4,000');
       // Another try is a save of its own.
       saveAnswers.add(() => refusal(422, 'split_total'));
       await tapSave(tester);
@@ -405,7 +407,7 @@ void main() {
   for (final (language, text) in [('en', 1.0), ('en', 2.0), ('my', 1.0), ('my', 2.0)]) {
     testWidgets('what is said about it fits: $language, 320 wide, text x$text', (tester) async {
       final l = language == 'my' ? my : en;
-      final (main, sub) = language == 'my' ? ('အစားအသောက်', 'နေ့လယ်စာ') : ('Food', 'Lunch');
+      final sub = language == 'my' ? 'နေ့လယ်စာ' : 'Lunch';
       await openScreen(
         tester,
         const AddTransactionScreen(),
@@ -418,13 +420,13 @@ void main() {
       await chooseAccount(tester, 'a1');
       Future<void> type() async {
         await press(tester, '250');
-        await chooseCategory(tester, sub, main);
+        await chooseCategory(tester, sub);
       }
 
       await type();
       await addToList(tester);
       await type();
-      expect(find.text(l.severalFromWallet('Cash')), findsOneWidget);
+      await expectWhyWallet(tester, l);
       saveAnswers.add(lost);
       await tapSave(tester);
       await _wait(tester);

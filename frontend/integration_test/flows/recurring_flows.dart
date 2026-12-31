@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/repeats/repeat_screen.dart';
 import 'package:frontend/screens/repeats/repeats_screen.dart';
-import 'package:frontend/screens/transactions/add_transaction_screen.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 
 import '../support/accounts.dart';
@@ -16,12 +16,12 @@ void recurringFlows() {
       await login(plus);
       await openAddTransaction();
       await typeAmount('45');
-      await tap(find.byType(ActionChip).first);
+      await pickTile();
       final note = 'e2e recurring ${DateTime.now().millisecondsSinceEpoch}';
       await addNote(note);
-      step('repeat switch on → sheet');
-      final repeatSwitch = find.descendant(of: find.byType(AddTransactionScreen), matching: find.byType(Switch));
-      await tap(repeatSwitch.last);
+      step('repeat → sheet');
+      final repeat = find.widgetWithText(EntryCell, L.repeatLabel);
+      await tap(repeat);
       await waitFor(find.byType(RecurrenceSettings));
       step('choose monthly');
       await tap(find.descendant(of: find.byType(RecurrenceSettings), matching: find.text(L.monthly)));
@@ -29,15 +29,17 @@ void recurringFlows() {
       check(hasText(L.dayOfMonth), 'Monthly recurrence: no day-of-month selector');
       await scrollTo(find.text(L.next5Occurrences),
           scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
-      final gotPreview = await waitFor(find.byIcon(Icons.circle), timeout: const Duration(seconds: 10), orNull: true);
+      final preview = find.byKey(const ValueKey('repeat-next-dates'));
+      final gotPreview = await waitFor(preview, timeout: const Duration(seconds: 10), orNull: true);
       check(gotPreview, 'Recurrence preview did not list upcoming occurrences');
       if (gotPreview) {
-        check(find.byIcon(Icons.circle).evaluate().length == 5,
-            'Recurrence preview shows ${find.byIcon(Icons.circle).evaluate().length} dates instead of 5');
+        final dates = T.widget<Text>(preview).data!.split(', ');
+        check(dates.length == 5, 'Recurrence preview shows ${dates.length} dates instead of 5');
       }
       step('done');
       await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)));
-      check(hasTextContaining('of the month'), 'Repeat row does not summarise the monthly schedule');
+      check(find.descendant(of: repeat, matching: find.text(L.monthly)).evaluate().isNotEmpty,
+          'Repeat does not say Monthly');
       await saveAdd();
       await expectSoon(find.byType(HomeScreen), 'Saving a recurring transaction did not return to Home');
       final api = (await apiTransactions(plus, limit: 30)).where((x) => x['description'] == note).toList();
@@ -56,15 +58,18 @@ void recurringFlows() {
       await openAddTransaction();
       for (var i = 0; i < 3; i++) {
         step('open repeat sheet #$i and close immediately');
-        final repeatSwitch = find.descendant(of: find.byType(AddTransactionScreen), matching: find.byType(Switch));
-        await tap(repeatSwitch.last, settleMs: 50);
+        final repeat = find.widgetWithText(EntryCell, L.repeatLabel);
+        Future<void> choose(String how) =>
+            tap(find.descendant(of: find.byType(RecurrenceSettings), matching: find.text(how)), settleMs: 50);
+        await tap(repeat, settleMs: 50);
         await waitFor(find.byType(RecurrenceSettings));
+        await choose(L.monthly);
         await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)), visible: false, settleMs: 200);
         // turn it off again
-        await tap(repeatSwitch.last, settleMs: 200);
-        if (find.byType(RecurrenceSettings).evaluate().isNotEmpty) {
-          await back();
-        }
+        await tap(repeat, settleMs: 200);
+        await waitFor(find.byType(RecurrenceSettings));
+        await choose(L.offLabel);
+        await tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(L.doneLabel)), settleMs: 200);
       }
       await settle(2500);
       await back();

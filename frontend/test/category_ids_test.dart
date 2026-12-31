@@ -24,6 +24,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_groups.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -392,13 +393,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The quick chip is the first sub of the main; pick the second in the sheet.
+      // Picked in the full list.
       final l = AppLocalizations(const Locale('en'));
-      await tester.tap(find.text(l.categoryAndSubCategoryFallback));
+      await tester.tap(find.byKey(EntryFormPage.moreKey));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Food & Daily Living'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Restaurants'));
+      await tester.tap(find.text('Restaurants').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('5'));
       await tester.pump();
@@ -460,7 +459,6 @@ void main() {
       );
     }
 
-    final en = AppLocalizations(const Locale('en'));
     final visibleList = [
       {
         'id': 'main-bus',
@@ -475,13 +473,13 @@ void main() {
     Future<void> changeAmountAndSave(WidgetTester tester) async {
       await tester.tap(find.text('5').first);
       await tester.pump();
-      await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text(en.save)));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pumpAndSettle();
     }
 
     testWidgets('an entry whose category is not in the list saves an amount-only edit unchanged', (tester) async {
       final provider = await openEdit(tester, entry(id: 'sub-hidden', mainId: 'main-hidden'), visibleList);
-      expect(find.text('Old Sub'), findsWidgets); // shown as selected
+      expect(find.bySemanticsLabel('Old Sub'), findsOneWidget); // its tile
 
       await changeAmountAndSave(tester);
 
@@ -491,16 +489,15 @@ void main() {
       expect(provider.sub, 'Old Sub');
     });
 
-    testWidgets('a hidden sub under a listed main shows its Myanmar name in the category card', (tester) async {
+    testWidgets('a hidden sub under a listed main shows its Myanmar name on its tile', (tester) async {
       await openEdit(
           tester,
           entry(id: 'sub-gone', mainId: 'main-bus', main: 'Transport', sub: 'Gone', mainMy: 'ခရီးသွား', subMy: 'ပျောက်သွား'),
           visibleList,
           locale: const Locale('my'));
 
-      expect(find.text('ပျောက်သွား'), findsOneWidget);
-      expect(find.text('ခရီးသွား'), findsOneWidget);
-      expect(find.text('Gone'), findsNothing);
+      expect(find.bySemanticsLabel('ပျောက်သွား'), findsOneWidget);
+      expect(find.bySemanticsLabel('Gone'), findsNothing);
     });
 
     testWidgets('older server (no ids): the entry\'s names are kept the same way', (tester) async {
@@ -532,7 +529,7 @@ void main() {
         },
       ];
       final provider = await openEdit(tester, entry(id: 'sub-rest', mainId: 'main-food'), list);
-      expect(find.text('Eating out'), findsWidgets);
+      expect(find.bySemanticsLabel('Eating out'), findsOneWidget);
 
       await changeAmountAndSave(tester);
 

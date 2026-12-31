@@ -151,7 +151,6 @@ class AppLocalizations {
       'dateLabel': 'Date',
       'categoryLabel': 'Category',
       'selectMainCategoryHint': 'Select main category',
-      'selectSubCategoryHint': 'Select sub category',
       'descriptionLabel': 'Description (Optional)',
       'descriptionHint': 'Add a note about this transaction...',
       'addOutflowButton': 'Add Outflow',
@@ -159,17 +158,10 @@ class AppLocalizations {
       'validationAmountInvalid': 'Please enter a valid amount',
       'validationAmountPositive': 'Amount must be greater than 0',
       'validationMainCategoryRequired': 'Please select a main category',
-      'validationSubCategoryRequired': 'Please select a sub category',
-      'repeatFrequency': 'Repeat Frequency',
       'dayOfMonth': 'Day of Month',
       'daily': 'Daily',
       'weekly': 'Weekly',
       'monthly': 'Monthly',
-      'annually': 'Annually',
-      'dailyDes':'Repeats every day',
-      'weeklyDes': 'Repeats on a selected day of the week',
-      'monthlyDes': 'Repeats on a selected date of the month',
-      'annuallyDes': 'Repeats on a selected date of the year',
       'endDate': 'End Date (Optional)',
       'next5Occurrences': 'Next 5 Occurrences',
       'enterAmountBeforeConverting': 'Please enter amount first before converting',
@@ -199,7 +191,6 @@ class AppLocalizations {
       'successAutoCreationStopped': 'Future auto-creation has been stopped',
       'errorTitle': 'Error',
       'errorLoadParentFailed': 'Failed to load parent transaction:',
-      'updateTransactionButton': 'Update Transaction',
       'selectCurrencyT': 'Select currency',
       'recurringScheduleStopped': 'The recurring schedule for this transaction has been stopped.',
       'recurringSettingsStopDes': 'Recurring settings are managed by the parent transaction. Use the button above to stop future auto-creation.',
@@ -765,7 +756,6 @@ class AppLocalizations {
       'askAi': 'Ask Ko Toe Pwar',
       'noUpcomingOccurrences': 'No upcoming occurrences',
       'repeatOn': 'Repeat On',
-      'dayLabel': 'Day',
       'weekdayMon': 'Mon',
       'weekdayTue': 'Tue',
       'weekdayWed': 'Wed',
@@ -788,11 +778,8 @@ class AppLocalizations {
 
       // Localization sweep — transactions batch
       'pickCategoryTitle': 'Pick a category',
-      'thenChooseSubCategoryHint': 'Then choose a sub-category inside it',
-      'chooseSubCategoryTitle': 'Choose a sub-category',
       'noCategoriesLabel': 'No categories',
       'chooseCategoryFallback': 'Choose a category',
-      'categoryAndSubCategoryFallback': 'Category and sub-category',
       'repeatLabel': 'Repeat',
       'partOfRepeat': 'Part of a repeat',
       'repeatKeepsGoing': 'The repeat keeps going. You can stop it in Repeats.',
@@ -1447,6 +1434,7 @@ class AppLocalizations {
       'whoWeSpentOn': 'Who we spent on',
       'noFamilySpending': 'No family spending in this period.',
       'addedByName': 'Added by {name}',
+      'addedByLabel': 'Added by',
       'familyFormerName': '{name} (former)',
       'entryNotYoursReason': 'Only the person who added this entry can change it.',
       'transferTitle': 'Move money',
@@ -1582,9 +1570,7 @@ class AppLocalizations {
       'rowsToFix': 'Some rows are not complete. Fix what is marked in red.',
       'amountTooManyDecimals': 'Too many decimals for {currency}',
       'split': 'Split',
-      'splitHint': 'Divide it over several categories',
       'splitTitle': 'Split entry',
-      'splitExplain': 'Each part becomes an entry of its own, with the same date and account.',
       'splitTotal': 'To divide: {amount}',
       'splitLeft': 'Left to divide: {amount}',
       'splitOver': 'Too much by {amount}',
@@ -1594,6 +1580,15 @@ class AppLocalizations {
       'splitAddPart': 'Add a part',
       'splitNeedsTwo': 'A split needs at least two parts.',
       'splitSaveFirst': 'Save your changes first, then split the entry.',
+      // Entry forms
+      'moreLabel': 'More',
+      'addAnotherShort': 'Add another',
+      'noteLabel': 'Note',
+      'addNoteHint': 'Add a note',
+      'yesterdayLabel': 'Yesterday',
+      'pickDateLabel': 'Pick a date',
+      'searchCategories': 'Search categories',
+      'categoryNoMatch': 'Nothing matches "{text}"',
       // Daily reminder
       'dailyReminder': 'Daily reminder',
       'dailyReminderDesc': 'Asks once a day whether you spent anything',
@@ -1642,8 +1637,6 @@ class AppLocalizations {
       // Counts, and what could not be read
       'oneCategory': '1 category',
       'categoriesCount': '{n} categories',
-      'oneSubCategory': '1 sub-category',
-      'subCategoriesCount': '{n} sub-categories',
       'oneMonth': '1 month',
       'monthsCount': '{n} months',
       'repeatStaysAsItIs': 'Only this entry is deleted. Its repeat stays as it is in Repeats.',
@@ -1709,7 +1702,6 @@ class AppLocalizations {
       'dateLabel': 'ရက်စွဲ',
       'categoryLabel': 'အမျိုးအစား',
       'selectMainCategoryHint': 'အဓိက အမျိုးအစားကို ရွေးပါ',
-      'selectSubCategoryHint': 'အမျိုးအစားခွဲကို ရွေးပါ',
       'descriptionLabel': 'ဖော်ပြချက် (မဖြစ်မနေမဟုတ်)',
       'descriptionHint': 'ဤငွေစာရင်းသွင်းမှုအကြောင်း မှတ်စုထည့်ပါ...',
       'addOutflowButton': 'ထွက်ငွေ ထည့်ရန်',
@@ -1717,17 +1709,10 @@ class AppLocalizations {
       'validationAmountInvalid': 'မှန်ကန်သော ပမာဏကို ထည့်ပါ',
       'validationAmountPositive': 'ပမာဏသည် 0 ထက်ကြီးရမည်',
       'validationMainCategoryRequired': 'အဓိက အမျိုးအစားကို ရွေးချယ်ပါ',
-      'validationSubCategoryRequired': 'အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
-      'repeatFrequency': 'ထပ်တလဲလဲ ပြုလုပ်မည့် အကြိမ်ရေ',
       'dayOfMonth': 'လစဉ် ရက်စွဲ',
       'daily': 'နေ့စဉ်',
       'weekly': 'အပတ်စဉ်',
       'monthly': 'လစဉ်',
-      'annually': 'နှစ်စဉ်',
-      'dailyDes':'နေ့တိုင်း ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'weeklyDes': 'ရွေးချယ်ထားသော ရက်သတ္တပတ်၏ နေ့တွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'monthlyDes': 'ရွေးချယ်ထားသော လ၏ ရက်စွဲတွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
-      'annuallyDes': 'ရွေးချယ်ထားသော နှစ်၏ ရက်စွဲတွင် ထပ်တလဲလဲ ပြုလုပ်မည်',
       'endDate': 'ပြီးဆုံးမည့်ရက် (မဖြစ်မနေမဟုတ်)',
       'next5Occurrences': 'နောက်ထပ် ၅ ကြိမ် ဖြစ်ပေါ်မည့်ရက်များ',
       'enterAmountBeforeConverting': 'မပြောင်းလဲမီ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
@@ -1757,7 +1742,6 @@ class AppLocalizations {
       'successAutoCreationStopped': 'နောင် အလိုအလျောက် ဖန်တီးခြင်းကို ရပ်တန့်ပြီးပါပြီ',
       'errorTitle': 'အမှား',
       'errorLoadParentFailed': 'မူရင်း ငွေစာရင်းသွင်းမှုကို ဖော်ပြရန် မအောင်မြင်ပါ:',
-      'updateTransactionButton': 'ငွေစာရင်းသွင်းမှုကို ပြင်ရန်',
       'selectCurrencyT': 'ငွေကြေးအမျိုးအစားကို ရွေးပါ',
       'recurringScheduleStopped': 'ဤငွေစာရင်းသွင်းမှုအတွက် ထပ်တလဲလဲ အချိန်ဇယားကို ရပ်တန့်ပြီးပါပြီ',
       'recurringSettingsStopDes': 'ထပ်တလဲလဲ ဆက်တင်များကို မူရင်း ငွေစာရင်းသွင်းမှုမှ စီမံခန့်ခွဲသည် နောင် အလိုအလျောက် ဖန်တီးခြင်းကို ရပ်ရန် အထက်ပါ ခလုတ်ကို အသုံးပြုပါ',
@@ -2309,7 +2293,6 @@ class AppLocalizations {
       'askAi': 'ကိုတိုးပွားကို မေးပါ',
       'noUpcomingOccurrences': 'လာမည့် အကြိမ်များ မရှိပါ',
       'repeatOn': 'ထပ်တလဲလဲ ပြုလုပ်မည့်နေ့',
-      'dayLabel': 'ရက်',
       'weekdayMon': 'တနင်္လာ',
       'weekdayTue': 'အင်္ဂါ',
       'weekdayWed': 'ဗုဒ္ဓဟူး',
@@ -2332,11 +2315,8 @@ class AppLocalizations {
 
       // Localization sweep — transactions batch
       'pickCategoryTitle': 'အမျိုးအစား ရွေးချယ်ပါ',
-      'thenChooseSubCategoryHint': 'ထို့နောက် ၎င်း၏ အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
-      'chooseSubCategoryTitle': 'အမျိုးအစားခွဲ ရွေးချယ်ပါ',
       'noCategoriesLabel': 'အမျိုးအစားများ မရှိပါ',
       'chooseCategoryFallback': 'အမျိုးအစားတစ်ခု ရွေးပါ',
-      'categoryAndSubCategoryFallback': 'အမျိုးအစားနှင့် အမျိုးအစားခွဲ',
       'repeatLabel': 'ထပ်တလဲလဲ',
       'partOfRepeat': 'ထပ်တလဲလဲ ပေးချေမှု၏ အစိတ်အပိုင်း',
       'repeatKeepsGoing': 'ထပ်တလဲလဲ ပေးချေမှုသည် ဆက်လက်ရှိနေမည်။ ၎င်းကို ထပ်တလဲလဲများ တွင် ရပ်နိုင်သည်။',
@@ -2993,6 +2973,7 @@ class AppLocalizations {
       'whoWeSpentOn': 'ဘယ်သူ့အတွက် သုံးခဲ့သလဲ',
       'noFamilySpending': 'ဒီကာလမှာ မိသားစုအသုံးစရိတ် မရှိသေးပါ။',
       'addedByName': '{name} ထည့်ခဲ့သည်',
+      'addedByLabel': 'ထည့်သူ', // needs native review
       'familyFormerName': '{name} (ယခင်အဖွဲ့ဝင်)',
       // needs native review
       'entryNotYoursReason': 'ဒီစာရင်းကို ထည့်ခဲ့သူသာ ပြင်နိုင်ပါတယ်။',
@@ -3128,9 +3109,7 @@ class AppLocalizations {
       'rowsToFix': 'မပြည့်စုံသေးသော အတန်းများ ရှိပါသည်။ အနီရောင်ဖြင့် ပြထားသည်များကို ပြင်ပါ။', // needs native review
       'amountTooManyDecimals': '{currency} အတွက် ဒဿမဂဏန်း များနေသည်', // needs native review
       'split': 'ခွဲရန်', // needs native review
-      'splitHint': 'အမျိုးအစားများစွာသို့ ခွဲဝေရန်', // needs native review
       'splitTitle': 'စာရင်းကို ခွဲရန်', // needs native review
-      'splitExplain': 'အပိုင်းတစ်ခုချင်းစီသည် ရက်စွဲနှင့် အကောင့်တူသော သီးခြားစာရင်း ဖြစ်သွားပါမည်။', // needs native review
       'splitTotal': 'ခွဲဝေရန် ပမာဏ: {amount}', // needs native review
       'splitLeft': 'ခွဲဝေရန် ကျန်ငွေ: {amount}', // needs native review
       'splitOver': '{amount} ပိုနေသည်', // needs native review
@@ -3140,6 +3119,15 @@ class AppLocalizations {
       'splitAddPart': 'အပိုင်း ထပ်ထည့်ရန်', // needs native review
       'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
       'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
+      // Entry forms
+      'moreLabel': 'ပိုကြည့်ရန်', // needs native review
+      'addAnotherShort': 'နောက်ထပ်', // needs native review
+      'noteLabel': 'မှတ်စု', // needs native review
+      'addNoteHint': 'မှတ်စု ထည့်ရန်', // needs native review
+      'yesterdayLabel': 'မနေ့က', // needs native review
+      'pickDateLabel': 'ရက်စွဲ ရွေးရန်', // needs native review
+      'searchCategories': 'အမျိုးအစား ရှာရန်', // needs native review
+      'categoryNoMatch': '"{text}" နှင့် ကိုက်ညီသော အမျိုးအစား မရှိပါ', // needs native review
       // Daily reminder
       'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
       'dailyReminderDesc': 'ယနေ့ ငွေသုံးခဲ့သလားဟု တစ်နေ့တစ်ကြိမ် မေးပေးမည်', // needs native review
@@ -3188,8 +3176,6 @@ class AppLocalizations {
       // Counts, and what could not be read
       'oneCategory': 'အမျိုးအစား 1 ခု', // needs native review
       'categoriesCount': 'အမျိုးအစား {n} ခု', // needs native review
-      'oneSubCategory': 'အမျိုးအစားခွဲ 1 ခု', // needs native review
-      'subCategoriesCount': 'အမျိုးအစားခွဲ {n} ခု', // needs native review
       'oneMonth': '1 လ', // needs native review
       'monthsCount': '{n} လ', // needs native review
       'repeatStaysAsItIs': 'ဤစာရင်းကိုသာ ဖျက်မည်။ ၎င်း၏ ထပ်တလဲလဲသည် ထပ်တလဲလဲများ တွင် ရှိမြဲရှိမည်။', // needs native review
@@ -3261,7 +3247,6 @@ class AppLocalizations {
   String get dateLabel => translate('dateLabel');
   String get categoryLabel => translate('categoryLabel');
   String get selectMainCategoryHint => translate('selectMainCategoryHint');
-  String get selectSubCategoryHint => translate('selectSubCategoryHint');
   String get descriptionLabel => translate('descriptionLabel');
   String get descriptionHint => translate('descriptionHint');
   String get addOutflowButton => translate('addOutflowButton');
@@ -3270,17 +3255,10 @@ class AppLocalizations {
   String get validationAmountInvalid => translate('validationAmountInvalid');
   String get validationAmountPositive => translate('validationAmountPositive');
   String get validationMainCategoryRequired => translate('validationMainCategoryRequired');
-  String get validationSubCategoryRequired => translate('validationSubCategoryRequired');
-  String get repeatFrequency => translate('repeatFrequency');
   String get dayOfMonth => translate('dayOfMonth');
   String get daily => translate('daily');
   String get weekly => translate('weekly');
   String get monthly => translate('monthly');
-  String get annually => translate('annually');
-  String get dailyDes => translate('dailyDes');
-  String get weeklyDes => translate('weeklyDes');
-  String get monthlyDes => translate('monthlyDes');
-  String get annuallyDes => translate('annuallyDes');
   String get endDate => translate('endDate');
   String get next5Occurrences => translate('next5Occurrences');
   String get enterAmountBeforeConverting => translate('enterAmountBeforeConverting');
@@ -3314,7 +3292,6 @@ class AppLocalizations {
   String get successAutoCreationStopped => translate('successAutoCreationStopped');
   String get errorTitle => translate('errorTitle');
   String get errorLoadParentFailed => translate('errorLoadParentFailed');
-  String get updateTransactionButton => translate('updateTransactionButton');
   String get selectCurrencyT => translate('selectCurrencyT');
   String get recurringScheduleStopped => translate('recurringScheduleStopped');
   String get recurringSettingsStopDes => translate('recurringSettingsStopDes');
@@ -3985,7 +3962,6 @@ class AppLocalizations {
   String get askAi => translate('askAi');
   String get noUpcomingOccurrences => translate('noUpcomingOccurrences');
   String get repeatOn => translate('repeatOn');
-  String get dayLabel => translate('dayLabel');
   String get weekdayMon => translate('weekdayMon');
   String get weekdayTue => translate('weekdayTue');
   String get weekdayWed => translate('weekdayWed');
@@ -4008,11 +3984,8 @@ class AppLocalizations {
 
   // Localization sweep — transactions batch
   String get pickCategoryTitle => translate('pickCategoryTitle');
-  String get thenChooseSubCategoryHint => translate('thenChooseSubCategoryHint');
-  String get chooseSubCategoryTitle => translate('chooseSubCategoryTitle');
   String get noCategoriesLabel => translate('noCategoriesLabel');
   String get chooseCategoryFallback => translate('chooseCategoryFallback');
-  String get categoryAndSubCategoryFallback => translate('categoryAndSubCategoryFallback');
   String get repeatLabel => translate('repeatLabel');
   String get partOfRepeat => translate('partOfRepeat');
   String get repeatKeepsGoing => translate('repeatKeepsGoing');
@@ -4762,6 +4735,7 @@ class AppLocalizations {
   String get whoWeSpentOn => translate('whoWeSpentOn');
   String get noFamilySpending => translate('noFamilySpending');
   String addedByName(String name) => translate('addedByName').replaceAll('{name}', name);
+  String get addedByLabel => translate('addedByLabel');
 
   /// A former member's name on an entry: "Uncle (former)".
   String familyFormerName(String name) => translate('familyFormerName').replaceAll('{name}', name);
@@ -4854,9 +4828,7 @@ class AppLocalizations {
   String amountTooManyDecimals(String currency) =>
       translate('amountTooManyDecimals').replaceAll('{currency}', currency);
   String get split => translate('split');
-  String get splitHint => translate('splitHint');
   String get splitTitle => translate('splitTitle');
-  String get splitExplain => translate('splitExplain');
   String splitTotal(String amount) => translate('splitTotal').replaceAll('{amount}', amount);
   String splitLeft(String amount) => translate('splitLeft').replaceAll('{amount}', amount);
   String splitOver(String amount) => translate('splitOver').replaceAll('{amount}', amount);
@@ -4866,6 +4838,16 @@ class AppLocalizations {
   String get splitAddPart => translate('splitAddPart');
   String get splitNeedsTwo => translate('splitNeedsTwo');
   String get splitSaveFirst => translate('splitSaveFirst');
+
+  // Entry forms
+  String get moreLabel => translate('moreLabel');
+  String get addAnotherShort => translate('addAnotherShort');
+  String get noteLabel => translate('noteLabel');
+  String get addNoteHint => translate('addNoteHint');
+  String get yesterdayLabel => translate('yesterdayLabel');
+  String get pickDateLabel => translate('pickDateLabel');
+  String get searchCategories => translate('searchCategories');
+  String categoryNoMatch(String text) => translate('categoryNoMatch').replaceAll('{text}', text);
 
   // Daily reminder
   String get dailyReminder => translate('dailyReminder');
@@ -4917,8 +4899,6 @@ class AppLocalizations {
   // Counts, and what could not be read
   String categoriesCount(int n) =>
       n == 1 ? translate('oneCategory') : translate('categoriesCount').replaceAll('{n}', '$n');
-  String subCategoriesCount(int n) =>
-      n == 1 ? translate('oneSubCategory') : translate('subCategoriesCount').replaceAll('{n}', '$n');
   String monthsCount(int n) => n == 1 ? translate('oneMonth') : translate('monthsCount').replaceAll('{n}', '$n');
   String get repeatStaysAsItIs => translate('repeatStaysAsItIs');
   String get goalsLoadFailed => translate('goalsLoadFailed');

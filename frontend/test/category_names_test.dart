@@ -20,6 +20,7 @@ import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -140,27 +141,30 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final my = AppLocalizations(const Locale('my'));
-      await tester.tap(find.text(my.categoryAndSubCategoryFallback));
+      await tester.tap(find.byKey(EntryFormPage.moreKey));
       await tester.pumpAndSettle();
       expect(find.text(_mainMy), findsOneWidget);
       expect(find.text('Food & Daily Living'), findsNothing);
       // A main without a Myanmar name keeps its English name; its icon comes from the key.
-      expect(find.text('Other'), findsOneWidget);
+      expect(find.text('Other'), findsNWidgets(3)); // the group, its category, and the tile
       expect(find.byIcon(Icons.directions_bus_rounded), findsWidgets);
       expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
-      await tester.tap(find.text(_mainMy));
-      await tester.pumpAndSettle();
-      // Once in the sheet, once on the quick-pick chip behind it.
-      expect(find.text(_subMy), findsNWidgets(2));
+      // In the sheet, and on the tile behind it, which breaks it in two lines
+      // and reads it as a whole.
+      expect(find.text(_subMy), findsOneWidget);
+      Finder tile({bool? selected}) => find.byWidgetPredicate((w) =>
+          w is Semantics &&
+          w.properties.label == _subMy &&
+          (selected == null || w.properties.selected == selected));
+      expect(tile(), findsOneWidget);
       expect(find.text('Restaurants'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text(_subMy).last);
       await tester.pumpAndSettle();
       // The chosen category reads in Myanmar on the form too.
-      expect(find.textContaining(_subMy), findsWidgets);
+      expect(tile(selected: true), findsOneWidget);
       expect(tester.takeException(), isNull);
-      // The selected-category card shows the main's icon (its key says bus, the name says restaurant).
+      // The chosen tile shows the main's icon (its key says bus, the name says restaurant).
       expect(find.byIcon(Icons.directions_bus_rounded), findsOneWidget);
       expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
 

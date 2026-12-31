@@ -15,7 +15,6 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/added_entries.dart';
-import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -76,7 +75,7 @@ Future<void> _typeEntry(WidgetTester tester, String amount) async {
   for (final d in amount.split('')) {
     await _tap(tester, find.byKey(ValueKey('keypad-$d')));
   }
-  await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
+  await _tap(tester, find.text('Lunch'));
 }
 
 /// The Split page of a stored entry of 250, with 150 and 100 (Groceries) in it.
@@ -276,7 +275,7 @@ void main() {
       accountsFail = true;
       await openScreen(tester, page(read.copyWith(accountId: 'a2')));
       await _tap(tester, name == 'photo' ? find.byIcon(Icons.edit_note_rounded) : find.byKey(ReadEntryCard.editKey(0)));
-      await _tap(tester, find.byType(CurrencyPill).at(1));
+      await chooseCurrency(tester, Currency.usd);
       await tapSave(tester);
       await _tap(tester, find.byKey(saveTickedKey));
       expect(_accountsSent, [null]);
@@ -301,8 +300,9 @@ void main() {
   });
 
   group('the date', () {
-    Future<void> pickDay(WidgetTester tester, Finder field, [String? day]) async {
-      await _tap(tester, field);
+    Future<void> pickDay(WidgetTester tester, [String? day]) async {
+      await _tap(tester, find.text(en.dateLabel));
+      await _tap(tester, find.text(en.pickDateLabel));
       if (day != null) await _tap(tester, find.text(day));
       await _tap(tester, find.text('OK'));
     }
@@ -312,7 +312,7 @@ void main() {
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await pickDay(tester, find.byIcon(Icons.event_rounded).first);
+      await pickDay(tester);
       await tapSave(tester);
       _sentTheSame();
       expect(_dialog, findsNothing);
@@ -326,8 +326,8 @@ void main() {
       await tapSave(tester);
       await _wait(tester);
       final today = DateTime.now().day;
-      await pickDay(tester, find.byIcon(Icons.event_rounded).first, today == 12 ? '13' : '12');
-      await pickDay(tester, find.byIcon(Icons.event_rounded).first, '$today');
+      await pickDay(tester, today == 12 ? '13' : '12');
+      await pickDay(tester, '$today');
       await tapSave(tester);
       expect(_dialog, findsNothing);
       expect(closedWith, isTrue);
@@ -340,7 +340,7 @@ void main() {
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await pickDay(tester, find.byIcon(Icons.event_rounded).first);
+      await pickDay(tester);
       await tapSave(tester);
       _sentTheSame();
       expect(find.text(en.saveAlreadyStored), findsNothing);
@@ -506,7 +506,7 @@ void main() {
       saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
       await tapSave(tester);
       await _wait(tester);
-      await typeIn(tester, noteOf(1), 'rice');
+      await setNote(tester, 1, 'rice');
       await tapSave(tester);
       expect(keyOf(saves[1]), keyOf(saves[0]));
       expect(said(en.splitAlreadyDone), findsOneWidget);

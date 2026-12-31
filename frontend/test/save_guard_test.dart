@@ -38,6 +38,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -211,8 +212,11 @@ Widget _newEntry() => AddTransactionScreen(
 
 /// Ks12 on Restaurants.
 Future<void> _fillNewEntry(WidgetTester tester) async {
-  await tester.tap(find.text('Ks MMK'));
-  await tester.tap(find.text('Restaurants'));
+  await tester.tap(find.byKey(EntryFormPage.currencyKey));
+  await _settle(tester);
+  await tester.tap(find.byKey(AddTransactionScreen.currencyKey(Currency.mmk)));
+  await _settle(tester);
+  await tester.tap(find.byKey(const ValueKey('category-tile-Restaurants')));
   await tester.tap(find.byKey(const ValueKey('keypad-1')));
   await tester.tap(find.byKey(const ValueKey('keypad-2')));
   await tester.pump();
@@ -677,7 +681,7 @@ void main() {
       _hold('GET', '/api/accounts');
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      final save = tester.getCenter(_inBar(_en.save));
+      final save = tester.getCenter(find.byKey(EntryFormPage.saveKey));
       for (var i = 0; i < 2; i++) {
         await tester.tapAt(save);
         await tester.pump(const Duration(milliseconds: 80));
@@ -691,8 +695,8 @@ void main() {
     testWidgets('two taps in one frame store one entry', (tester) async {
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      await tester.tap(_inBar(_en.save));
-      await tester.tap(_inBar(_en.save));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await _settle(tester);
       expect(_sent('POST', '/api/transactions'), 1);
     });
@@ -701,9 +705,9 @@ void main() {
       _hold('POST', '/api/transactions');
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      await tester.tap(_inBar(_en.save));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('Restaurants').first, warnIfMissed: false);
+      await tester.tap(find.byKey(EntryFormPage.moreKey), warnIfMissed: false);
       await tester.tap(find.byIcon(Icons.close_rounded), warnIfMissed: false);
       await tester.binding.handlePopRoute();
       await _settle(tester);
@@ -719,8 +723,8 @@ void main() {
       _hold('POST', '/api/transactions');
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      await tester.tap(_inBar(_en.save));
-      await tester.tap(find.byIcon(Icons.unfold_more_rounded));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
+      await tester.tap(find.byKey(EntryFormPage.moreKey));
       await _settle(tester);
       expect(find.text(_en.pickCategoryTitle), findsOneWidget);
       _gate.complete();
@@ -733,10 +737,12 @@ void main() {
     testWidgets('a cancelled account choice hands Save back', (tester) async {
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      await tester.tap(find.text('${Currency.thb.symbol} THB'));
-      await tester.pump();
+      await tester.tap(find.byKey(EntryFormPage.currencyKey));
+      await _settle(tester);
+      await tester.tap(find.byKey(AddTransactionScreen.currencyKey(Currency.thb)));
+      await _settle(tester);
       for (var i = 0; i < 2; i++) {
-        await tester.tap(_inBar(_en.save));
+        await tester.tap(find.byKey(EntryFormPage.saveKey));
         await _settle(tester);
         expect(find.text(_en.accountName), findsOneWidget, reason: 'Add an account, try ${i + 1}');
         await tester.binding.handlePopRoute();
@@ -750,11 +756,11 @@ void main() {
       _refuse = true;
       await _open(tester, _newEntry());
       await _fillNewEntry(tester);
-      await tester.tap(_inBar(_en.save));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await _settle(tester);
       expect(find.byType(AddTransactionScreen), findsOneWidget);
       _refuse = false;
-      await tester.tap(_inBar(_en.save));
+      await tester.tap(find.byKey(EntryFormPage.saveKey));
       await _settle(tester);
       expect(_sent('POST', '/api/transactions'), 2);
       expect(_result, isTrue);
@@ -827,17 +833,18 @@ void main() {
       await tester.tap(find.byIcon(Icons.notes_rounded));
       await _settle(tester);
       await tester.enterText(find.byType(TextField), 'Lunch');
-      await tester.tap(find.widgetWithText(FilledButton, _en.save));
+      await tester.tap(find.widgetWithText(FilledButton, _en.doneLabel));
       await _settle(tester);
       await back(tester, arrow: true);
       expect(find.text(_en.discardChanges), findsOneWidget);
     });
 
     testWidgets('New entry: an amount or a category asks; an untouched form does not', (tester) async {
-      for (final (label, asks) in [(null, false), ('7', true), ('Restaurants', true)]) {
+      for (final (label, asks) in [(null, false), ('keypad-7', true), ('category-tile-Restaurants', true)]) {
         await _open(tester, _newEntry());
-        if (label != null) await key(tester, label);
-        await back(tester, arrow: label == '7');
+        if (label != null) await tester.tap(find.byKey(ValueKey(label)));
+        await tester.pumpAndSettle();
+        await back(tester, arrow: label == 'keypad-7');
         expect(find.text(_en.discardChanges), asks ? findsOneWidget : findsNothing, reason: '$label');
         expect(find.byType(AddTransactionScreen), asks ? findsOneWidget : findsNothing, reason: '$label');
         await tester.pumpWidget(const SizedBox());
@@ -869,7 +876,7 @@ void main() {
 
     testWidgets('Edit entry', (tester) async {
       await _open(tester, EditTransactionScreen(transaction: _entry()));
-      await twice(tester, _inBar(_en.save), 'PUT', '/api/transactions/t1');
+      await twice(tester, find.byKey(EntryFormPage.saveKey), 'PUT', '/api/transactions/t1');
       expect(_result, isTrue);
     });
 

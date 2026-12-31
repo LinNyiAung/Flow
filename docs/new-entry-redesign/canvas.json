@@ -1,0 +1,368 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-30T17:40:00Z"
+  },
+  "title": "Toe Pwar new entry",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Before.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Today's screen"
+    },
+    "Main.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "New design, try it",
+      "is_interactive": true
+    },
+    "FromMore.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Category picked from More",
+      "is_interactive": true
+    },
+    "Filled.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "Ready to save",
+      "is_interactive": true
+    },
+    "CategorySheet.dc.html": {
+      "x": 470,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "All categories",
+      "is_interactive": true
+    },
+    "Family.dc.html": {
+      "x": 940,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "Family book",
+      "is_interactive": true
+    },
+    "Several.dc.html": {
+      "x": 1410,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "Several entries",
+      "is_interactive": true
+    },
+    "DarkMyanmar.dc.html": {
+      "x": 1880,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "Dark, Myanmar",
+      "is_interactive": true
+    },
+    "SmallPhone.dc.html": {
+      "x": 2350,
+      "y": 1264,
+      "w": 360,
+      "h": 568,
+      "title": "Small phone (360×640 less system bars)",
+      "is_interactive": true
+    },
+    "Inflow.dc.html": {
+      "x": 0,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Inflow",
+      "is_interactive": true
+    },
+    "FirstTime.dc.html": {
+      "x": 470,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "No account yet",
+      "is_interactive": true
+    },
+    "Missing.dc.html": {
+      "x": 940,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Category missing",
+      "is_interactive": true
+    },
+    "Failed.dc.html": {
+      "x": 1410,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Could not save",
+      "is_interactive": true
+    },
+    "DateRepeat.dc.html": {
+      "x": 1880,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Date",
+      "is_interactive": true
+    },
+    "Account.dc.html": {
+      "x": 2350,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Paid from",
+      "is_interactive": true
+    },
+    "Currency.dc.html": {
+      "x": 2820,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Currency",
+      "is_interactive": true
+    },
+    "ForWhom.dc.html": {
+      "x": 3290,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "For whom",
+      "is_interactive": true
+    },
+    "AddedList.dc.html": {
+      "x": 3760,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "List of added entries",
+      "is_interactive": true
+    },
+    "Edit.dc.html": {
+      "x": 0,
+      "y": 3792,
+      "w": 390,
+      "h": 844,
+      "title": "Edit transaction",
+      "is_interactive": true
+    },
+    "Delete.dc.html": {
+      "x": 470,
+      "y": 3792,
+      "w": 390,
+      "h": 844,
+      "title": "Delete",
+      "is_interactive": true
+    },
+    "Split.dc.html": {
+      "x": 940,
+      "y": 3792,
+      "w": 390,
+      "h": 844,
+      "title": "Split entry",
+      "is_interactive": true
+    },
+    "CheckRead.dc.html": {
+      "x": 1410,
+      "y": 3792,
+      "w": 390,
+      "h": 844,
+      "title": "Correct what Ko Toe Pwar read",
+      "is_interactive": true
+    },
+    "Locked.dc.html": {
+      "x": 1880,
+      "y": 3792,
+      "w": 390,
+      "h": 844,
+      "title": "Someone else's family entry",
+      "is_interactive": true
+    },
+    "Repeat.dc.html": {
+      "x": 4230,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Repeat",
+      "is_interactive": true
+    },
+    "Repeating.dc.html": {
+      "x": 4700,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "Repeats every month",
+      "is_interactive": true
+    },
+    "NoAmount.dc.html": {
+      "x": 0,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Amount missing",
+      "is_interactive": true
+    },
+    "NotePanel.dc.html": {
+      "x": 470,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Note",
+      "is_interactive": true
+    },
+    "RepeatWeekly.dc.html": {
+      "x": 940,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Repeat every week",
+      "is_interactive": true
+    },
+    "Loading.dc.html": {
+      "x": 1410,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Categories loading",
+      "is_interactive": true
+    },
+    "Search.dc.html": {
+      "x": 1880,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Search categories",
+      "is_interactive": true
+    },
+    "NoMatch.dc.html": {
+      "x": 2350,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Nothing found",
+      "is_interactive": true
+    },
+    "Saving.dc.html": {
+      "x": 2820,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Saving",
+      "is_interactive": true
+    },
+    "ReadOnly.dc.html": {
+      "x": 3290,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Read-only family",
+      "is_interactive": true
+    },
+    "WalletOnly.dc.html": {
+      "x": 3760,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Only the Family wallet",
+      "is_interactive": true
+    },
+    "EditDark.dc.html": {
+      "x": 4230,
+      "y": 5056,
+      "w": 390,
+      "h": 844,
+      "title": "Edit in dark, Myanmar",
+      "is_interactive": true
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Before.dc.html",
+    "Filled.dc.html",
+    "CategorySheet.dc.html",
+    "Family.dc.html",
+    "Several.dc.html",
+    "DarkMyanmar.dc.html",
+    "SmallPhone.dc.html",
+    "Inflow.dc.html",
+    "FirstTime.dc.html",
+    "Missing.dc.html",
+    "Failed.dc.html",
+    "DateRepeat.dc.html",
+    "Account.dc.html",
+    "Currency.dc.html",
+    "ForWhom.dc.html",
+    "AddedList.dc.html",
+    "Edit.dc.html",
+    "Delete.dc.html",
+    "Split.dc.html",
+    "CheckRead.dc.html",
+    "Locked.dc.html",
+    "FromMore.dc.html",
+    "Repeat.dc.html",
+    "Repeating.dc.html",
+    "NoAmount.dc.html",
+    "NotePanel.dc.html",
+    "RepeatWeekly.dc.html",
+    "Loading.dc.html",
+    "Search.dc.html",
+    "NoMatch.dc.html",
+    "Saving.dc.html",
+    "ReadOnly.dc.html",
+    "WalletOnly.dc.html",
+    "EditDark.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -300,
+      "text": "Today and new",
+      "kind": "title1",
+      "maxW": 860
+    },
+    "t2": {
+      "x": 0,
+      "y": 964,
+      "text": "The new screen at work",
+      "kind": "title1",
+      "maxW": 2710
+    },
+    "t3": {
+      "x": 0,
+      "y": 2228,
+      "text": "Adding an entry, step by step",
+      "kind": "title1",
+      "maxW": 5090
+    },
+    "t4": {
+      "x": 0,
+      "y": 3492,
+      "text": "Changing an entry",
+      "kind": "title1",
+      "maxW": 2270
+    },
+    "t5": {
+      "x": 0,
+      "y": 4756,
+      "text": "Waiting, empty and special cases",
+      "kind": "title1",
+      "maxW": 4620
+    }
+  },
+  "designSystems": []
+}

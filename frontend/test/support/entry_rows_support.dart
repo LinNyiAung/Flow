@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -18,11 +19,13 @@ import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/amount_typing.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -218,6 +221,11 @@ class _Notifications extends NotificationProvider {
 
 class FakeFamily extends FamilyProvider {
   FakeFamily({bool readOnly = false, Currency? currency}) {
+    become(readOnly: readOnly, currency: currency);
+  }
+
+  /// What the server says of it changes.
+  void become({required bool readOnly, Currency? currency}) {
     debugApply(FamilyOverview(
       family: Family(id: 'f', name: 'Aung family', readOnly: readOnly, currency: currency),
       myMemberId: 'm1',
@@ -225,6 +233,24 @@ class FakeFamily extends FamilyProvider {
       members: const [
         FamilyMember(id: 'm1', displayName: 'Dad', kind: 'account', role: 'member', isMe: true),
         FamilyMember(id: 'm2', displayName: 'Mum', kind: 'account', role: 'owner'),
+      ],
+    ));
+  }
+  @override
+  Future<void> refresh() async {}
+}
+
+/// A family where the person is an admin, and [former] has left it.
+class AdminFamily extends FamilyProvider {
+  AdminFamily([String former = 'Su Su']) {
+    debugApply(FamilyOverview(
+      family: const Family(id: 'f', name: 'Aung family'),
+      myMemberId: 'm1',
+      myRole: 'admin',
+      members: [
+        const FamilyMember(id: 'm1', displayName: 'Dad', kind: 'account', role: 'admin', isMe: true),
+        const FamilyMember(id: 'm2', displayName: 'Mum', kind: 'account', role: 'owner'),
+        FamilyMember(id: 'm3', displayName: former, kind: 'account', role: 'member', status: 'former'),
       ],
     ));
   }
@@ -305,38 +331,55 @@ Future<void> openScreen(
   await tester.pumpAndSettle();
 }
 
+/// A part of the Split page: its amount, category, note and the button that
+/// takes it away.
 Finder amountOf(int row) => find.byKey(EntryRowCard.amountKey(row));
 Finder categoryOf(int row) => find.byKey(EntryRowCard.categoryKey(row));
 Finder noteOf(int row) => find.byKey(EntryRowCard.noteKey(row));
 Finder removeOf(int row) => find.byKey(EntryRowCard.removeKey(row));
 
-Future<void> typeIn(WidgetTester tester, Finder field, String text) async {
-  await tester.ensureVisible(field);
-  await tester.enterText(field, text);
+/// Chooses [row] and types [amount] on the keypad in place of what it has.
+/// Grouping commas are not typed.
+Future<void> typeAmountOf(WidgetTester tester, int row, String amount) async {
+  await tapOn(tester, amountOf(row));
+  // Where everything scrolls, a key may be out of sight.
+  Future<void> key(String label) async {
+    final what = find.byKey(ValueKey('keypad-$label'));
+    await tester.ensureVisible(what);
+    await tester.pump();
+    await tester.tap(what);
+    await tester.pump();
+  }
+
+  // As many as an amount can have, and its dot.
+  for (var i = 0; i < 13; i++) {
+    await key(deleteKey);
+  }
+  for (final label in amount.replaceAll(',', '').split('')) {
+    await key(label);
+  }
   await tester.pumpAndSettle();
+}
+
+/// Writes the note of [row] in its panel.
+Future<void> setNote(WidgetTester tester, int row, String note) async {
+  await tapOn(tester, noteOf(row));
+  await tester.enterText(inPanel(find.byType(TextField)), note);
+  await tapOn(tester, inPanel(find.text(en.doneLabel)));
 }
 
 /// Picks [sub] under [main] for [row], as they read on the screen.
 Future<void> pick(WidgetTester tester, int row, String main, String sub) async {
-  await tester.ensureVisible(categoryOf(row));
-  await tester.pumpAndSettle();
-  await tester.tap(categoryOf(row));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, main));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, main));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.widgetWithText(ListTile, sub));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, sub));
-  await tester.pumpAndSettle();
+  await tapOn(tester, categoryOf(row));
+  expect(inPanel(find.text(main)), findsWidgets);
+  await tapOn(tester, find.widgetWithText(SheetChip, sub));
 }
 
 /// Fills [row]; null leaves that part as it is.
 Future<void> fill(WidgetTester tester, int row, {String? amount, String? sub, String? note}) async {
-  if (amount != null) await typeIn(tester, amountOf(row), amount);
+  if (amount != null) await typeAmountOf(tester, row, amount);
   if (sub != null) await pick(tester, row, 'Food', sub);
-  if (note != null) await typeIn(tester, noteOf(row), note);
+  if (note != null) await setNote(tester, row, note);
 }
 
 /// Scrolls to [what] and taps it.
@@ -354,15 +397,45 @@ Future<void> press(WidgetTester tester, String amount) async {
   }
 }
 
-/// Picks a category in the new entry form, as it reads on the screen.
-Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch', String main = 'Food']) async {
-  await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-  await tapOn(tester, find.widgetWithText(ListTile, main));
-  await tapOn(tester, find.widgetWithText(ListTile, sub));
+/// Picks a category from the full list of the new entry form, as it reads on
+/// the screen.
+Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch']) async {
+  await tapOn(tester, find.byKey(EntryFormPage.moreKey));
+  await tapOn(tester, inPanel(find.text(sub)));
 }
 
-/// Picks an account in the new entry form. On a small phone its field may have
-/// scrolled away under the amount.
+/// [what] in the panel that is open.
+Finder inPanel(Finder what) => find.descendant(of: find.byType(BottomSheet), matching: what);
+
+/// Picks a currency in the new entry form.
+Future<void> chooseCurrency(WidgetTester tester, Currency currency) async {
+  await tapOn(tester, find.byKey(EntryFormPage.currencyKey));
+  await tapOn(tester, find.byKey(AddTransactionScreen.currencyKey(currency)));
+}
+
+/// The entry in the new entry form is of another day than today.
+Future<void> chooseAnotherDay(WidgetTester tester) async {
+  await tapOn(tester, find.text(en.dateLabel));
+  await tapOn(tester, find.text(en.pickDateLabel));
+  await tapOn(tester, find.text(DateTime.now().day == 12 ? '13' : '12').last);
+  await tapOn(tester, find.text('OK'));
+}
+
+/// The account in the details of the new entry form.
+EntryCell accountCell(WidgetTester tester) => tester.widget<EntryCell>(find.byKey(AccountPickerField.fieldKey));
+
+/// The family's wallet stands out in place of the account Cash that was
+/// picked, and its panel says why.
+Future<void> expectWhyWallet(WidgetTester tester, AppLocalizations l) async {
+  expect(accountCell(tester).value, l.accountFamilyWallet);
+  expect(accountCell(tester).valueColor, isNotNull);
+  await tapOn(tester, find.byKey(AccountPickerField.fieldKey));
+  expect(find.text(l.severalFromWallet('Cash')), findsOneWidget);
+  expect(find.byKey(AccountPickerField.choiceKey('a1')), findsNothing);
+  await tapOn(tester, inPanel(find.byIcon(Icons.close_rounded)));
+}
+
+/// Picks an account in the new entry form.
 Future<void> chooseAccount(WidgetTester tester, String id) async {
   await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey, skipOffstage: false));
   await tester.pumpAndSettle();
@@ -372,8 +445,8 @@ Future<void> chooseAccount(WidgetTester tester, String id) async {
 
 Future<void> typeNote(WidgetTester tester, String note) async {
   await tapOn(tester, find.byIcon(Icons.notes_rounded));
-  await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
-  await tapOn(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+  await tester.enterText(inPanel(find.byType(TextField)), note);
+  await tapOn(tester, inPanel(find.text(en.doneLabel)));
 }
 
 /// Fills the new entry form.
@@ -383,11 +456,14 @@ Future<void> typeEntry(WidgetTester tester, String amount, {String sub = 'Lunch'
   if (note != null) await typeNote(tester, note);
 }
 
-/// "Add another entry" on the new entry form.
-Future<void> addToList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.addKey));
+/// "Add another" on the new entry form.
+Future<void> addToList(WidgetTester tester) => tapOn(tester, find.byKey(AddTransactionScreen.addKey));
 
 /// Opens the list of the entries that were added there.
-Future<void> openList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.openKey));
+Future<void> openList(WidgetTester tester) {
+  final line = tester.widget<EntryFormPage>(find.byType(EntryFormPage)).notice!;
+  return tapOn(tester, find.text(line.text));
+}
 
 /// The amount that the new entry form shows.
 String amountShown(WidgetTester tester) => tester
@@ -401,14 +477,25 @@ Future<void> waitForQuiet(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Save of the new entry form, of Split, or of a form with it in its title bar.
+final saveButton = find.byWidgetPredicate((w) => w.key == EntryFormPage.saveKey || w is AppBarSaveButton);
+
 Future<void> tapSave(WidgetTester tester) async {
-  await tester.tap(find.byType(AppBarSaveButton));
-  await tester.pumpAndSettle();
+  await tapOn(tester, saveButton);
 }
 
-bool saveIsOn(WidgetTester tester) => tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;
+/// Whether Save is solid (or, in the title bar, on).
+bool saveIsOn(WidgetTester tester) {
+  final inDock = find.byKey(EntryFormPage.saveKey);
+  if (inDock.evaluate().isEmpty) {
+    return tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;
+  }
+  return tester.widget<Material>(inDock).color == Theme.of(tester.element(inDock)).colorScheme.primary;
+}
 
-String textIn(WidgetTester tester, Finder field) => tester.widget<TextField>(field).controller!.text;
+/// What an amount or a note of the Split page reads.
+String textIn(WidgetTester tester, Finder field) =>
+    tester.widget<Text>(find.descendant(of: field, matching: find.byType(Text))).data!;
 
 /// The Myanmar font, so that its texts are as wide and high as on a phone.
 Future<void> loadMyanmarFont() async {

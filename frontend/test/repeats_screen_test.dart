@@ -23,6 +23,7 @@ import 'package:frontend/services/notification_opener.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -918,13 +919,34 @@ void main() {
       await _openFromList(tester, 'Rent');
       await tester.tap(find.byKey(const ValueKey('repeat-category')));
       await tester.pumpAndSettle();
-      // The current category's main is already open.
+      // Every category is listed at once, under its group.
       await tester.tap(find.text('Utilities'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('repeat-save')));
       await tester.pumpAndSettle();
       final patch = requests.singleWhere((r) => r.method == 'PATCH');
       expect(jsonDecode(patch.body), {'category_id': 'c-Utilities'});
+    });
+
+    testWidgets('a new frequency takes its day from the start date, and is sent with it', (tester) async {
+      _repeats = [repeat('r1')]; // monthly on the 1st, started on Sunday 1 November 2026
+      await _openFromList(tester, 'Rent');
+      await tester.ensureVisible(find.byKey(const ValueKey('repeat-schedule')));
+      await tester.tap(find.byKey(const ValueKey('repeat-schedule')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(SheetChip, en.offLabel), findsNothing);
+      await tester.tap(find.widgetWithText(SheetChip, en.weekly));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SheetChip>(find.widgetWithText(SheetChip, en.weekdaySun)).selected, isTrue);
+      await tester.tap(find.text(en.doneLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      final body = jsonDecode(patch.body) as Map<String, dynamic>;
+      expect(body.keys, ['schedule']);
+      expect(body['schedule']['frequency'], 'weekly');
+      expect(body['schedule']['day_of_week'], 6);
     });
 
     testWidgets('a refused change shows the server message', (tester) async {

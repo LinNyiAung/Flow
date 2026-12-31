@@ -21,22 +21,7 @@ extension RecurrenceFrequencyExtension on RecurrenceFrequency {
       case RecurrenceFrequency.monthly:
         return localizations.monthly;
       case RecurrenceFrequency.annually:
-        return localizations.annually;
-    }
-  }
-
-
-  String getDescription(BuildContext context) {
-    final localizations = AppLocalizations.of(context);
-    switch (this) {
-      case RecurrenceFrequency.daily:
-        return localizations.dailyDes;
-      case RecurrenceFrequency.weekly:
-        return localizations.weeklyDes;
-      case RecurrenceFrequency.monthly:
-        return localizations.monthlyDes;
-      case RecurrenceFrequency.annually:
-        return localizations.annuallyDes;
+        return localizations.yearly;
     }
   }
 }

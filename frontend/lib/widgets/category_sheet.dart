@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/services/localization_service.dart';
-import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/entry_sheet.dart';
 
 /// A category as it was picked: the main and sub names, the sub's id (null
 /// from an older server), and what they are shown with.
@@ -29,168 +28,172 @@ class CategoryPick {
   }
 }
 
-/// Picks a category in a bottom sheet: the main ones, then the subs of the one
-/// tapped. Null when it was closed without picking. [chosen] is ticked;
-/// [loading] gives the list when it is still being read: until then the sheet
+/// Picks a category in a panel: a search field, then every group with its
+/// categories. Null when it was closed without picking. [chosen] is solid;
+/// [loading] gives the list when it is still being read: until then the panel
 /// shows [categories], or that it is loading when there are none.
 Future<CategoryPick?> showCategorySheet(
   BuildContext context, {
   required List<Category> categories,
   Future<List<Category>>? loading,
   CategoryPick? chosen,
-}) {
-  final localizations = AppLocalizations.of(context);
-  Category? viewing;
-  return showAppBottomSheet<CategoryPick>(
-    context: context,
-    builder: (sheetContext) {
-      return FutureBuilder<List<Category>>(
-        future: loading,
-        initialData: categories,
-        builder: (context, read) => StatefulBuilder(
-          builder: (context, setSheetState) {
-            final shown = read.data ?? categories;
-            final isLoading = read.connectionState == ConnectionState.waiting;
-            final scheme = Theme.of(context).colorScheme;
-            final main = viewing;
-            return SizedBox(
-              height: MediaQuery.of(context).size.height * 0.7,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (main == null)
-                    // Large text on a small phone leaves room for the list.
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.25),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(localizations.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
-                            SizedBox(height: 4),
-                            Text(
-                              localizations.thenChooseSubCategoryHint,
-                              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
+}) =>
+    showEntrySheet<CategoryPick>(
+      context,
+      title: AppLocalizations.of(context).pickCategoryTitle,
+      scrolls: false,
+      builder: (_) => _CategoryList(categories: categories, loading: loading, chosen: chosen),
+    );
+
+class _CategoryList extends StatefulWidget {
+  const _CategoryList({required this.categories, this.loading, this.chosen});
+
+  final List<Category> categories;
+  final Future<List<Category>>? loading;
+  final CategoryPick? chosen;
+
+  @override
+  State<_CategoryList> createState() => _CategoryListState();
+}
+
+class _CategoryListState extends State<_CategoryList> {
+  final _search = TextEditingController();
+  final _chosenKey = GlobalKey();
+  bool _shownChosen = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// The categories of [group] that [query] leaves: all of them when the
+  /// group's own name has it. English and Myanmar names both count, whatever
+  /// the app's language.
+  static List<CategoryPick> _found(Category group, String query) {
+    bool has(String? name) => name != null && name.toLowerCase().contains(query);
+    final whole = query.isEmpty || has(group.mainCategory) || has(group.nameMy);
+    return [
+      for (final (name, id) in group.subChoices)
+        if (whole || has(name) || has(group.subById(id)?.nameMy))
+          CategoryPick(
+            main: group.mainCategory,
+            sub: name,
+            id: id,
+            mainMy: group.nameMy,
+            subMy: group.subById(id)?.nameMy,
+            icon: group.icon,
+          ),
+    ];
+  }
+
+  /// Once, when the list is first there: the chosen one is brought into sight.
+  void _showChosen() {
+    if (_shownChosen) return;
+    _shownChosen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chip = _chosenKey.currentContext;
+      if (chip == null) return;
+      Scrollable.ensureVisible(chip, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, room) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Large text over a keyboard leaves room for the list too.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: room.maxHeight / 2),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                // The hint names the field only while it is empty.
+                child: MergeSemantics(
+                  child: Semantics(
+                    label: _search.text.isEmpty ? null : AppLocalizations.of(context).searchCategories,
+                    child: TextField(
+                      controller: _search,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded, size: 22),
+                        hintText: AppLocalizations.of(context).searchCategories,
                       ),
-                    )
-                  else
-                    Row(
-                      children: [
-                        Tooltip(
-                          message: localizations.goBack,
-                          child: InkWell(
-                            onTap: () => setSheetState(() => viewing = null),
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                              child: Icon(Icons.arrow_back_rounded, size: 20),
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                categoryLabel(context, main.mainCategory, main.nameMy),
-                                style: Theme.of(context).textTheme.titleMedium,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                localizations.chooseSubCategoryTitle,
-                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  SizedBox(height: 14),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardTheme.color,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: main == null
-                          ? (shown.isEmpty
-                              ? Center(
-                                  child: isLoading
-                                      ? CircularProgressIndicator()
-                                      : Text(localizations.noCategoriesLabel, style: TextStyle(color: scheme.onSurfaceVariant)),
-                                )
-                              : ListView.separated(
-                                  itemCount: shown.length,
-                                  separatorBuilder: (_, __) => Divider(height: 1, indent: 66),
-                                  itemBuilder: (context, index) {
-                                    final cat = shown[index];
-                                    return ListTile(
-                                      leading: Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          color: scheme.secondaryContainer,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: AppTheme.accentFor(sheetContext)),
-                                      ),
-                                      title: Text(
-                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
-                                        style: TextStyle(fontWeight: FontWeight.w600),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      subtitle: Text(
-                                        localizations.subCategoriesCount(cat.subCategories.length),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                                      onTap: () => setSheetState(() => viewing = cat),
-                                    );
-                                  },
-                                ))
-                          : ListView.separated(
-                              itemCount: main.subChoices.length,
-                              separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
-                              itemBuilder: (context, index) {
-                                final (name, id) = main.subChoices[index];
-                                final pick = CategoryPick(
-                                  main: main.mainCategory,
-                                  sub: name,
-                                  id: id,
-                                  mainMy: main.nameMy,
-                                  subMy: main.subById(id)?.nameMy,
-                                  icon: main.icon,
-                                );
-                                return ListTile(
-                                  title: Text(
-                                    categoryLabel(context, name, pick.subMy),
-                                    style: TextStyle(fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  trailing: pick.isSame(chosen) ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext)) : null,
-                                  onTap: () => Navigator.pop(sheetContext, pick),
-                                );
-                              },
-                            ),
                     ),
                   ),
-                ],
+                ),
               ),
-            );
-          },
+            ),
+            Expanded(
+              child: FutureBuilder<List<Category>>(
+                future: widget.loading,
+                initialData: widget.categories,
+                builder: (context, read) => _groups(
+                  context,
+                  read.data ?? widget.categories,
+                  isLoading: read.connectionState == ConnectionState.waiting,
+                ),
+              ),
+            ),
+          ],
         ),
       );
-    },
-  );
+
+  Widget _groups(BuildContext context, List<Category> categories, {required bool isLoading}) {
+    final l = AppLocalizations.of(context);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    Widget message(String text) => SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Center(child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: muted))),
+        );
+    if (categories.isEmpty) {
+      return isLoading ? const Center(child: CircularProgressIndicator()) : message(l.noCategoriesLabel);
+    }
+    final query = _search.text.trim().toLowerCase();
+    final groups = [
+      for (final group in categories) (group, _found(group, query)),
+    ].where((g) => g.$2.isNotEmpty).toList();
+    if (groups.isEmpty) {
+      return message(query.isEmpty ? l.noCategoriesLabel : l.categoryNoMatch(_search.text.trim()));
+    }
+    _showChosen();
+    return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, (group, picks)) in groups.indexed) ...[
+            if (i > 0) const SizedBox(height: 18),
+            Semantics(
+              header: true,
+              child: Text(
+                categoryLabel(context, group.mainCategory, group.nameMy),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: muted),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (final pick in picks) _chip(context, pick)],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(BuildContext context, CategoryPick pick) {
+    final selected = pick.isSame(widget.chosen);
+    final chip = SheetChip(
+      icon: iconForCategory(pick.icon, pick.main),
+      label: categoryLabel(context, pick.sub, pick.subMy),
+      selected: selected,
+      padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
+      onTap: () => Navigator.pop(context, pick),
+    );
+    return selected ? KeyedSubtree(key: _chosenKey, child: chip) : chip;
+  }
 }

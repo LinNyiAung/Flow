@@ -20,6 +20,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -161,8 +162,8 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 /// Types a 5 after the amount and saves.
 Future<void> _changeAmount(WidgetTester tester) async {
-  await _tap(tester, find.text('5'));
-  await _tap(tester, find.descendant(of: find.byType(AppBar), matching: find.text(_en.save)));
+  await _tap(tester, find.byKey(const ValueKey('keypad-5')));
+  await _tap(tester, find.byKey(EntryFormPage.saveKey));
 }
 
 void main() {

@@ -20,6 +20,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/entry_form.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -849,11 +850,11 @@ void main() {
       }
 
       testWidgets('what is typed starts in the currency of its book, not of the app\'s', (tester) async {
-        for (final (book, currency) in [(BookMode.family, 'USD'), (BookMode.personal, 'MMK')]) {
+        for (final (book, currency) in [(BookMode.family, Currency.usd), (BookMode.personal, Currency.mmk)]) {
           await openScreen(tester, opened(book), family: FakeFamily(currency: Currency.usd), mode: other(book));
           await tapOn(tester, _addButton);
           await tapOn(tester, find.text(en.manualEntry));
-          expect(find.textContaining('· $currency'), findsOneWidget);
+          expect(tester.widget<CurrencyButton>(find.byType(CurrencyButton)).currency, currency);
         }
       });
 
@@ -917,9 +918,7 @@ void main() {
         expect(tester.takeException(), isNull);
         await tapOn(tester, find.text(l.manualEntry));
         await press(tester, '123456789012');
-        await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+        await chooseCategory(tester, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries');
         await tapSave(tester);
         expect(_card(1), findsOneWidget);
         // Another reading that fails.
@@ -1014,10 +1013,7 @@ void main() {
         await tapOn(tester, _addButton);
         await tapOn(tester, find.text(l.manualEntry));
         await press(tester, '700');
-        await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
-        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
-        await tapOn(tester,
-            find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+        await chooseCategory(tester, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries');
         await tapSave(tester);
         expect(saveSays(three), findsOneWidget);
         await _save(tester);

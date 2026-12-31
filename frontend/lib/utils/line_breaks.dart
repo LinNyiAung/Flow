@@ -9,6 +9,10 @@ class LineBreaks {
         syllables = [
           for (var i = 1; i < text.length; i++)
             if (_startsSyllable(text, i)) i,
+        ],
+        hyphens = [
+          for (var i = 3; i < text.length - 2; i++)
+            if (_startsLatinSyllable(text, i)) i,
         ];
 
   /// Offsets where the next line starts, after a space.
@@ -16,6 +20,22 @@ class LineBreaks {
 
   /// Offsets where the next line starts, between two Myanmar syllables.
   final List<int> syllables;
+
+  /// Offsets where an English word can go on after a hyphen: before a consonant
+  /// with a vowel after it ("Restau-rants").
+  final List<int> hyphens;
+
+  static bool _startsLatinSyllable(String text, int i) {
+    const vowels = 'aeiouy';
+    bool isLetter(String char) => char.compareTo('a') >= 0 && char.compareTo('z') <= 0;
+    final before = text[i - 1].toLowerCase(), char = text[i], after = text[i + 1];
+    return isLetter(before) &&
+        isLetter(char) &&
+        !vowels.contains(char) &&
+        vowels.contains(after) &&
+        // "ch", "sh", "th" and the like stay together.
+        !(char == 'h' && !vowels.contains(before));
+  }
 
   static bool _isSpace(String char) => char.trim().isEmpty;
 

@@ -10,119 +10,8 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/entries_save.dart';
 import 'package:provider/provider.dart';
 
-/// The slim bar under the new entry form: "Add another entry", and once some
-/// were added how many and their [total], which opens the list of them.
-class AddedEntriesBar extends StatelessWidget {
-  const AddedEntriesBar({
-    super.key,
-    required this.count,
-    required this.total,
-    required this.onAdd,
-    required this.onOpen,
-    this.marked = false,
-  });
-
-  static const Key addKey = ValueKey('add-another-entry');
-  static const Key openKey = ValueKey('added-entries');
-
-  final int count;
-  final String total;
-
-  /// Null where no other entry can be added.
-  final VoidCallback? onAdd;
-  final VoidCallback onOpen;
-
-  /// One of them may be saved already: a sign beside the count.
-  final bool marked;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: Theme.of(context).cardTheme.color,
-      child: Container(
-        decoration: BoxDecoration(border: Border(top: BorderSide(color: scheme.outline))),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: SafeArea(
-          top: false,
-          // It stays slim with large text, so that the form keeps its room.
-          child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.3,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Row(
-                mainAxisAlignment: count == 0 ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
-                children: [
-                  if (onAdd != null)
-                    Flexible(
-                      child: TextButton.icon(
-                        key: addKey,
-                        onPressed: onAdd,
-                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                        icon: const Icon(Icons.playlist_add_rounded),
-                        label: Text(l.addAnotherEntry, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                  if (count > 0) Flexible(child: _summary(context, l, scheme)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _summary(BuildContext context, AppLocalizations l, ColorScheme scheme) => Semantics(
-        button: true,
-        liveRegion: true,
-        child: InkWell(
-          key: openKey,
-          onTap: onOpen,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (marked) ...[
-                  Icon(Icons.info_outline_rounded, size: 18, color: scheme.error),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        l.entriesCount(count),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                      ),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          total,
-                          maxLines: 1,
-                          style: AppTheme.money(14, weight: FontWeight.w800, color: scheme.onSurface),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.expand_less_rounded, color: scheme.onSurfaceVariant),
-              ],
-            ),
-          ),
-        ),
-      );
-}
-
-/// The entries that were added on the new entry form, in a bottom sheet: tap
-/// one to correct it in the form, or remove it.
+/// The entries that were added on the new entry form, in a panel: tap one to
+/// correct it in the form, or remove it.
 class AddedEntriesSheet extends StatefulWidget {
   const AddedEntriesSheet({
     super.key,
@@ -178,23 +67,25 @@ class _AddedEntriesSheetState extends State<AddedEntriesSheet> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    // All of it scrolls: large text on a small phone.
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(l.entriesCount(widget.entries.length), style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 2),
-          Text(
-            '${l.total}: ${widget.total()}',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurface),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${l.total}: ${widget.total()}',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurface),
+              ),
+              const SizedBox(height: 4),
+              Text(l.tapEntryToCorrectHint, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(l.tapEntryToCorrectHint, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-          const SizedBox(height: 12),
-          for (final (i, entry) in widget.entries.indexed) _tile(context, l, scheme, i, entry),
-        ],
-      ),
+        ),
+        for (final (i, entry) in widget.entries.indexed) _tile(context, l, scheme, i, entry),
+      ],
     );
   }
 

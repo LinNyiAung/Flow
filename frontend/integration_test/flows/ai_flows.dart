@@ -64,7 +64,6 @@ Future<bool> openInsightWithContent(String contentMarker) async {
   final r = await waitAny([
     find.textContaining(contentMarker),
     find.text(L.failedToLoadInsights),
-    find.text(L.noInsightsAvailable),
   ], timeout: const Duration(seconds: 90));
   return r == 0;
 }
@@ -90,7 +89,6 @@ void insightFlows() {
       final r = await waitAny([
         find.textContaining('summary'),
         find.text(L.failedToLoadInsights),
-        find.text(L.noInsightsAvailable),
       ], timeout: const Duration(seconds: 90));
       check(r == 0, 'Insights: stored weekly insight not rendered (state $r: ${visibleTexts().take(15).join(' | ')})');
       // ignore: avoid_print

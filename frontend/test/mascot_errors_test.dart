@@ -165,14 +165,6 @@ void _expectStartUp(WidgetTester tester, MascotPose pose, MascotMotion motion, S
   expect(tester.getBottomLeft(_pose(pose)).dy, lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dy));
 }
 
-/// [pose] is drawn 110-140 px tall, above [text].
-void _expectAbove(WidgetTester tester, MascotPose pose, String text) {
-  expect(_pose(pose), findsOneWidget);
-  expect(tester.getSize(_pose(pose)).height, inInclusiveRange(110, 140));
-  expect(find.text(text), findsOneWidget);
-  expect(tester.getBottomLeft(_pose(pose)).dy, lessThanOrEqualTo(tester.getTopLeft(find.text(text)).dy));
-}
-
 /// On the budget ideas he is 200 px tall, above [title].
 void _expectOnBudgetIdeas(WidgetTester tester, MascotPose pose, String title) {
   expect(_pose(pose), findsOneWidget);
