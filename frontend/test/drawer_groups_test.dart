@@ -2,26 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/providers/auth_provider.dart';
-import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/app_drawer.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _Family extends FamilyProvider {
-  _Family(this.inFamily);
-
-  @override
-  final bool inFamily;
-}
-
 Future<void> _open(
   WidgetTester tester, {
   Size size = const Size(390, 1400),
   String language = 'en',
   double text = 1,
-  bool inFamily = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = size * 3;
@@ -31,7 +22,6 @@ Future<void> _open(
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider(create: (_) => AuthProvider()),
-      ChangeNotifierProvider<FamilyProvider>(create: (_) => _Family(inFamily)),
     ],
     child: MaterialApp(
       locale: Locale(language),
@@ -73,7 +63,7 @@ void main() {
         l.dashboard,
         l.menuMoney, l.transactions, l.accountsTitle, l.budgets, l.goals,
         l.menuAiHelper, l.aiAssistant, l.aiInsights,
-        l.menuAnalysis, l.inflowAnalytics, l.outflowAnalytics, l.financialReports, l.familySpending,
+        l.menuAnalysis, l.inflowAnalytics, l.outflowAnalytics, l.financialReports,
         l.subscription, l.badgeFreeMonth, l.settings, l.drawerLogout,
       ]);
     });
@@ -99,7 +89,7 @@ void main() {
     ]) {
       testWidgets('$language: $name fits, and every row can be reached', (tester) async {
         await _open(tester, size: size, language: language, text: text);
-        for (final label in [l.transactions, l.familySpending, l.subscription, l.drawerLogout]) {
+        for (final label in [l.transactions, l.financialReports, l.subscription, l.drawerLogout]) {
           await tester.scrollUntilVisible(
             find.text(label),
             80,
@@ -111,13 +101,6 @@ void main() {
       });
     }
   }
-
-  testWidgets('without a family there is no family row', (tester) async {
-    final l = AppLocalizations(const Locale('en'));
-    await _open(tester, inFamily: false);
-    expect(find.text(l.menuAnalysis), findsOneWidget);
-    expect(find.text(l.familySpending), findsNothing);
-  });
 
   testWidgets("Ko Toe Pwar's row has his face, in line with the others", (tester) async {
     final l = AppLocalizations(const Locale('en'));

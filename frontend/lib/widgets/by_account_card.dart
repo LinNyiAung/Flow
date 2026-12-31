@@ -53,6 +53,79 @@ Widget _line(Widget label, String figure, TextStyle style) => SizedBox(
       ),
     );
 
+/// One line of a "total by ..." card: the name, its amount, and its share of
+/// the total as a bar with a percentage. [opensPage] adds an arrow, for a row
+/// that leads to another page.
+class ShareRow extends StatelessWidget {
+  const ShareRow({
+    super.key,
+    required this.name,
+    required this.amount,
+    required this.share,
+    required this.currency,
+    required this.color,
+    required this.spokenShare,
+    this.onTap,
+    this.opensPage = false,
+  });
+
+  final String name;
+  final double amount;
+  final double share;
+  final Currency currency;
+
+  /// The share bar's colour.
+  final Color color;
+
+  /// What a screen reader says for a percentage ("40% of spending").
+  final String Function(String percent) spokenShare;
+  final VoidCallback? onTap;
+  final bool opensPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final figures = Column(
+      children: [
+        _line(
+          // In full: two names may differ only at the end.
+          Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          formatMoney(amount, currency),
+          AppTheme.money(14, weight: FontWeight.w700, color: scheme.onSurface),
+        ),
+        const SizedBox(height: 7),
+        Row(
+          children: [
+            Expanded(child: ExcludeSemantics(child: ProgressMeter(value: share, overrideColor: color))),
+            const SizedBox(width: 8),
+            Text(
+              shareLabel(share),
+              semanticsLabel: spokenShare(shareLabel(share)),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context)),
+            ),
+          ],
+        ),
+      ],
+    );
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: opensPage
+              ? Row(children: [
+                  Expanded(child: figures),
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: scheme.onSurfaceVariant),
+                ])
+              : figures,
+        ),
+      ),
+    );
+  }
+}
+
 /// The page's total by account, with each account's share; a tap on an account
 /// chooses it.
 class ByAccountCard extends StatelessWidget {
@@ -79,7 +152,6 @@ class ByAccountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -89,40 +161,15 @@ class ByAccountCard extends StatelessWidget {
             Text(title, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             for (final row in rows)
-              MergeSemantics(
+              ShareRow(
                 key: ValueKey('by-account-row-${row.id ?? 'other'}'),
-                child: InkWell(
-                  onTap: row.id == null ? null : () => onSelected(row.id!),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                      children: [
-                        _line(
-                          // In full: two names may differ only at the end.
-                          Text(row.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          formatMoney(row.amount, currency),
-                          AppTheme.money(14, weight: FontWeight.w700, color: scheme.onSurface),
-                        ),
-                        const SizedBox(height: 7),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ExcludeSemantics(child: ProgressMeter(value: row.share, overrideColor: color)),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              shareLabel(row.share),
-                              semanticsLabel: spokenShare(shareLabel(row.share)),
-                              style: TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context)),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                name: row.name,
+                amount: row.amount,
+                share: row.share,
+                currency: currency,
+                color: color,
+                spokenShare: spokenShare,
+                onTap: row.id == null ? null : () => onSelected(row.id!),
               ),
           ],
         ),

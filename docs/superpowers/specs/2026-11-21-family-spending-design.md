@@ -1,5 +1,9 @@
 # Family spending screen: design
 
+> **Changed 2026-12-31 (owner's decision):** the separate screen and its menu row are gone. Outflow Analytics shows
+> "Who we spent on" when the family book is open (`GET /api/family/breakdown`), and a tap opens the person's page,
+> which now has its own month arrows. `GET /api/family/spending` stays for older installed apps.
+
 ## Intent
 The family book answers "how much did we spend?" everywhere already: dashboard, analytics, reports. It answers "who
 did we spend it on?" only as one list at the bottom of Reports ("Who we spent on", `GET /api/family/breakdown`). The

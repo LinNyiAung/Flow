@@ -2,7 +2,6 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/models/family_spending.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/screens/family/family_spending_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -12,29 +11,48 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/bar_labels.dart';
 import 'package:frontend/widgets/hero_card.dart';
 
-/// One person's month on the Family spending screen ([memberId] null: Whole
-/// family): what was spent on them by category, their last 6 months, their
-/// biggest entries (their share of each) and who added them. Read only: the
-/// entries don't open, since the app's entry screen follows the switched-on
-/// book, which may be Personal here.
+/// Fetches one person's month (memberId null: Whole family).
+typedef PersonSpendingLoader = Future<FamilyPersonSpending> Function(DateTime month,
+    {String? memberId, Currency? currency});
+
+/// [amount] in [month] against [previous] the month before ("▲ 40% vs Oct");
+/// null when there is nothing in either.
+String? spendingComparison(AppLocalizations l, DateTime month, double amount, double previous) {
+  if (amount == 0 && previous == 0) return null;
+  final percent = previous == 0 ? null : ((amount - previous) / previous * 100).round();
+  return l.familySpendingAgainst(percent, DateTime(month.year, month.month - 1));
+}
+
+/// One person of the family book, a month at a time, opened from Outflow
+/// Analytics ([memberId] null: Whole family): what was spent on them by
+/// category, their last 6 months, their biggest entries (their share of each)
+/// and who added them. Read only: the entries don't open.
 class FamilyPersonSpendingScreen extends StatefulWidget {
   const FamilyPersonSpendingScreen({
     super.key,
     required this.month,
+    required this.firstMonth,
     required this.currency,
     this.memberId,
     required this.displayName,
     required this.loader,
+    this.now,
   });
 
-  /// The 1st of the month.
+  /// The 1st of the month shown first.
   final DateTime month;
+
+  /// The 1st of the earliest month the arrows go back to.
+  final DateTime firstMonth;
   final Currency currency;
   final String? memberId;
 
   /// Shown in the title while loading (the app's own string for Whole family).
   final String displayName;
   final PersonSpendingLoader loader;
+
+  /// The clock (tests fix it); the arrows go no further than this month.
+  final DateTime Function()? now;
 
   @override
   State<FamilyPersonSpendingScreen> createState() => _FamilyPersonSpendingScreenState();
@@ -45,6 +63,8 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
   String? _error;
   bool _loading = true;
   final Set<String> _open = {};
+  late DateTime _month = widget.month;
+  int _request = 0;
 
   @override
   void initState() {
@@ -52,20 +72,29 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
     _load();
   }
 
+  /// Never one month's figures under another's name while it loads.
+  void _go(int months) {
+    _month = DateTime(_month.year, _month.month + months);
+    _data = null;
+    _open.clear();
+    _load();
+  }
+
   Future<void> _load() async {
+    final request = ++_request;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final data = await widget.loader(widget.month, memberId: widget.memberId, currency: widget.currency);
-      if (!mounted) return;
+      final data = await widget.loader(_month, memberId: widget.memberId, currency: widget.currency);
+      if (!mounted || request != _request) return;
       setState(() {
         _data = data;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = e is ApiException ? e.message : AppLocalizations.of(context).genericErrorOccurred;
         _loading = false;
@@ -88,8 +117,39 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
       body: RefreshIndicator(
         onRefresh: _load,
         color: AppTheme.accentFor(context),
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: _body(l)),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+          _monthBar(l),
+          const SizedBox(height: 12),
+          ..._body(l),
+        ]),
       ),
+    );
+  }
+
+  Widget _monthBar(AppLocalizations l) {
+    final now = (widget.now ?? DateTime.now)();
+    return Row(
+      children: [
+        IconButton(
+          key: const Key('family-person-prev'),
+          tooltip: l.previousMonth,
+          icon: const Icon(Icons.chevron_left_rounded),
+          onPressed: _month.isAfter(widget.firstMonth) ? () => _go(-1) : null,
+        ),
+        Expanded(
+          child: Text(
+            l.formatMonthYear(_month),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        IconButton(
+          key: const Key('family-person-next'),
+          tooltip: l.nextMonth,
+          icon: const Icon(Icons.chevron_right_rounded),
+          onPressed: _month.isBefore(DateTime(now.year, now.month)) ? () => _go(1) : null,
+        ),
+      ],
     );
   }
 
@@ -113,7 +173,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
     if (data == null) return const [];
     return [
       HeroCard(
-        label: '${_name(l)} · ${l.formatMonthYear(data.month)}',
+        label: l.accountSpent,
         value: formatMoney(data.amount, data.currency),
         supporting: spendingComparison(l, data.month, data.amount, data.previousAmount),
       ),

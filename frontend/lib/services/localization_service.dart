@@ -1414,16 +1414,10 @@ class AppLocalizations {
       'forWhomTitle': 'Who was it for?',
       'forWhomHint': 'Pick one or more people, or the whole family.',
       'wholeFamily': 'Whole family',
-      'familySpending': 'Family spending',
-      'familySpendingTotal': 'Spent on the family',
       'familySpendingMore': '▲ {percent}% vs {month}',
       'familySpendingLess': '▼ {percent}% vs {month}',
       'familySpendingSame': 'Same as {month}',
       'familySpendingNoneBefore': 'Nothing in {month}',
-      'familySpendingNew': 'New',
-      'familySpendingNoneThisMonth': 'No family spending this month.',
-      'familySpendingNoneYet': 'No family spending yet. Spending you add in the family book shows here by person.',
-      'familySpendingCurrency': 'Currency',
       'familySpendingByCategory': 'By category',
       'familySpendingTrend': 'Last 6 months',
       'familySpendingBiggest': 'Biggest entries',
@@ -2951,17 +2945,10 @@ class AppLocalizations {
       'forWhomTitle': 'ဘယ်သူ့အတွက်လဲ',
       'forWhomHint': 'တစ်ယောက် သို့မဟုတ် အများကို ရွေးပါ၊ မဟုတ်ရင် မိသားစုတစ်ခုလုံးကို ရွေးပါ။',
       'wholeFamily': 'မိသားစုတစ်ခုလုံး',
-      'familySpending': 'မိသားစု အသုံးစရိတ်',
-      'familySpendingTotal': 'မိသားစုအတွက် သုံးစွဲငွေ',
       'familySpendingMore': '▲ {month}လထက် {percent}% ပိုများပါသည်',
       'familySpendingLess': '▼ {month}လထက် {percent}% လျော့နည်းပါသည်',
       'familySpendingSame': '{month}လနှင့် အတူတူ ဖြစ်ပါသည်',
       'familySpendingNoneBefore': '{month}လတွင် သုံးစွဲမှု မရှိခဲ့ပါ',
-      'familySpendingNew': 'အသစ်',
-      'familySpendingNoneThisMonth': 'ဤလတွင် မိသားစု သုံးစွဲမှု မရှိပါ။',
-      'familySpendingNoneYet':
-          'မိသားစု သုံးစွဲမှု မရှိသေးပါ။ မိသားစုစာအုပ်တွင် ထည့်သော သုံးစွဲမှုများကို လူအလိုက် ဤနေရာတွင် ပြပါမည်။',
-      'familySpendingCurrency': 'ငွေကြေး',
       'familySpendingByCategory': 'အမျိုးအစားအလိုက်',
       'familySpendingTrend': 'ပြီးခဲ့သော ၆ လ',
       'familySpendingBiggest': 'အများဆုံး သုံးစွဲမှုများ',
@@ -4700,8 +4687,6 @@ class AppLocalizations {
 
   /// "For whom" with nobody picked (no tags).
   String get wholeFamily => translate('wholeFamily');
-  String get familySpending => translate('familySpending');
-  String get familySpendingTotal => translate('familySpendingTotal');
 
   /// This month's spending against [month]'s, [percent] more or (below 0) less;
   /// null when nothing was spent then.
@@ -4715,11 +4700,6 @@ class AppLocalizations {
     return translate(key).replaceAll('{percent}', '${percent?.abs()}').replaceAll('{month}', formatShortMonth(month));
   }
 
-  /// Against a month with nothing in it, beside one row's amount.
-  String get familySpendingNew => translate('familySpendingNew');
-  String get familySpendingNoneThisMonth => translate('familySpendingNoneThisMonth');
-  String get familySpendingNoneYet => translate('familySpendingNoneYet');
-  String get familySpendingCurrency => translate('familySpendingCurrency');
   String get familySpendingByCategory => translate('familySpendingByCategory');
   String get familySpendingTrend => translate('familySpendingTrend');
   String get familySpendingBiggest => translate('familySpendingBiggest');
