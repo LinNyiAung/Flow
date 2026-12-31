@@ -12,6 +12,9 @@ Sections:
   family_privacy -- no account name in any answer or error of a family book, none found by it, no personal entry.
   bad_input -- every input the model can get wrong gives a readable error.
   nothing -- nothing found and an empty book.
+  moves -- the categories of moves are covered by no name and never listed; a name only they have says why.
+  rounding -- lines that don't add up to the total because they are rounded say so.
+  at_once -- at most two look-ups of a question read at a time, and who an entry was for is split off the event loop.
   untrusted_text -- descriptions as data: one line, quoted, cut; the longest answer.
   schemas -- what the model is offered per kind of book, within what strict tools take.
   period -- period_of.
@@ -24,7 +27,9 @@ import json
 import os
 import re
 import sys
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -479,11 +484,14 @@ def section_family_privacy():
         mum, dad = _person(c, made, "Mum", "plus"), _person(c, made, "Dad")
         _family(c, mum, f"Private {uuid.uuid4().hex[:6]}", [dad])
         b = _family_book(mum)
-        secret = _account(c, dad, "ZZSecretPay", "mobile_wallet")
+        secret, dads_cash = _account(c, dad, "ZZSecretPay", "mobile_wallet"), _account(c, dad, "Cash")
+        pocket = _account(c, mum, "Pocket")
         day = date(2026, 6, 5)
         _entry(c, mum, day, 3000, "family rice", family=True)
         _entry(c, dad, day, 8000, "bill paid by Dad", "Electricity", "Housing & Utilities", family=True, account_id=secret)
-        _entry(c, mum, day, 123456, "family rice of my own")
+        _entry(c, dad, day, 2000, "small bill", "Water", "Housing & Utilities", family=True, account_id=dads_cash)
+        _entry(c, mum, day, 1000, "bill paid by Mum", "Gas", "Housing & Utilities", family=True, account_id=pocket)
+        _entry(c, mum, day, 123456, "family rice of my own", account_id=pocket)
         _entry(c, dad, day, 654321, "ZZSecret rice", account_id=secret)
         calls = [("find_entries", {}), ("find_entries", {"text": "rice"}), ("find_entries", {"text": "ZZSecretPay"}),
                  ("find_entries", {"text": "Family wallet"}), ("find_entries", {"text": "123456"}),
@@ -493,12 +501,17 @@ def section_family_privacy():
                  ("add_up", {}), ("add_up", {"account": "x"}), ("add_up", {"group_by": "account"}),
                  ("add_up", {"group_by": "person"}), ("add_up", {"group_by": "category"}), ("add_up", {"group_by": "day"}), ("other", {})]
         answers = _ask(b, *calls)
-        # What the model itself typed may come back in an error: only the look-ups that didn't name it count.
-        leaks = [(call, a) for call, (a, _) in zip(calls, answers)
-                 if ("ZZSecret" in a and "ZZSecret" not in json.dumps(call[1])) or "Pocket" in a or "wallet" in a.lower().replace("family wallet", "")
-                 or "123,456" in a or "654,321" in a or "my own" in a]
+        on = db.sql("SELECT DISTINCT a.name FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.book_id = %s", b)
+        check([r["name"] for r in on] == ["Family wallet"], "setup: the family's entries are on its account Family wallet", on)
+        leaks = []
+        for call, (answer, _) in zip(calls, answers):
+            for typed in call[1].values():  # what the model itself typed comes back in quotes: that tells it nothing
+                answer = answer.replace(f'"{typed}"', '""')
+            leaks += [(call, word, answer) for word in ("ZZSecret", "Pocket", "Cash", "wallet", "account ", "123,456", "654,321", "my own")
+                      if word.lower() in answer.lower()]
         check(not leaks and all(e is not None for _, e in answers), "family: no account name, no personal entry in any answer or error", leaks or answers)
-        check(_has(answers[0], "family rice", "bill paid by Dad") and "2 entries match" in answers[0][0] and "Ks11,000" in answers[0][0],
+        check(_has(answers[0], "family rice", "bill paid by Dad", "small bill", "bill paid by Mum")
+              and "4 entries match" in answers[0][0] and "Ks14,000" in answers[0][0],
               "family: only the family book's entries, a bill paid from an account once", answers[0])
         check(_has(answers[1], "family rice"), "family: the same word in the personal books isn't found", answers[1])
         for i, what in ((2, "the payer's account"), (3, "the wallet"), (4, "a personal amount")):
@@ -506,7 +519,8 @@ def section_family_privacy():
         check(answers[5][1] is True and "not something find_entries takes" in answers[5][0] and answers[13][1] is True
               and answers[14][1] is True, "family: an account filter or group is refused", (answers[5], answers[13], answers[14]))
         mine = _find(mum["book"], text="rice")
-        check(_has(mine, "family rice of my own"), "personal: the family's entries aren't found", mine)
+        check(_has(mine, "family rice of my own") and "account Pocket" in mine[0],
+              "personal: the family's entries aren't found, and the account is named", mine)
 
         async def specs():
             from chat_lookups import lookups_for
@@ -586,6 +600,117 @@ def section_nothing():
         check("has no entries" in _find(empty["book"])[0], "a book with only a move has no entries", _find(empty["book"]))
         text, error = _find(empty["book"], category="Spaceships")
         check(error is True and "no entries" in text, "an unknown category in an empty book", text)
+    finally:
+        _cleanup(made)
+
+
+# ----------------------------------------------------------------------------------------------------------- moves
+def section_moves():
+    c, made = _client(), []
+    try:
+        p = _person(c, made, "Moves")
+        b, a, k = p["book"], _account(c, p, "One"), _account(c, p, "Two")
+        r = c.post("/api/moves", headers=p["h"], json={"from_account_id": a, "to_account_id": k, "amount": 5000, "date": "2026-06-10T10:00:00"})
+        check(r.status_code == 200, "setup: a move", f"{r.status_code} {r.text[:200]}")
+        _entry(c, p, date(2026, 6, 11), 700, "from an uncle", "Family Support", "Gifts & Support", type_="inflow")
+        for name in ("transfer", "Transfer", "ငွေလွှဲမှု", "Transfer > Family wallet", "family wallet", "between my"):
+            for look in ("find_entries", "add_up"):
+                text, error = _ask(b, (look, {"category": name, "date_from": "2026-06-01", "date_to": "2026-06-30"}))[0]
+                check(error is True and "moves between accounts" in text.lower() and "all of Transfer" not in text,
+                      f"category {name}: {look} says that moves are not in here", (text, error))
+        text, error = _find(b, category="family")
+        check(_has((text, error), "from an uncle") and "category Gifts & Support > Family Support, all dates" in text,
+              "category family: covers the real category only, not the moves with the family wallet", text)
+        text, error = _find(b, category="family", type="spending")
+        check(error is False and "Transfer" not in text and "wallet" not in text, "category family as spending: no moves either", text)
+        # An entry that is no move but has a move's category (none can be made in the app): still not offered as a category
+        _bulk(b, [(datetime(2026, 6, 12), 5, "odd")], main="Transfer", sub="Family wallet")
+        text, error = _find(b, category="Spaceships")
+        check(error is True and "Family Support" in text and "Transfer" not in text and "wallet" not in text,
+              "an unknown category: the list of used ones has no category of moves", text)
+
+        async def covered():
+            import chat_lookups
+            from category_index import CategoryIndex
+            rows = [{"id": i, "type": "outflow", "parent_id": parent, "name": name, "name_my": None, "position": 0, "hidden": False,
+                     "icon": None, "key": key} for i, parent, name, key in (
+                         ("m", None, "Transfer", "outflow:transfer"), ("s", "m", "Family wallet", "outflow:transfer/family_wallet"),
+                         ("f", None, "Fees", None), ("t", "f", "Transfer Fees", None))]
+            return chat_lookups._category(CategoryIndex(rows), "transfer", None)
+        got = _backend_async(covered) if _loads() else None
+        check(got == ({"t"}, ["Fees > Transfer Fees"]), "category transfer: a real category with the word in its name is found", got)
+    finally:
+        _cleanup(made)
+
+
+def _loads():
+    try:
+        import chat_lookups  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+# -------------------------------------------------------------------------------------------------------- rounding
+def section_rounding():
+    c, made = _client(), []
+    try:
+        p = _person(c, made, "Rounding")
+        b = p["book"]
+        _entry(c, p, date(2026, 6, 1), 100.5, "one", "Taxi", TRANSPORT)
+        _entry(c, p, date(2026, 6, 2), 100.5, "two")
+        text = _sum(b, group_by="category")[0]
+        check("Total spending: Ks201 (2 entries)" in text and text.count(": Ks101 (1 entry)") == 2 and "shown rounded" in text,
+              "add_up: Ks101 and Ks101 under Ks201 says that the amounts are rounded", text)
+        check("shown rounded" in _find(b)[0], "find_entries: the same when all entries are listed", _find(b))
+        check("shown rounded" not in _find(b, limit=1)[0] and "shown rounded" not in _sum(b)[0]
+              and "shown rounded" not in _sum(b, group_by="month")[0],
+              "nothing is said when nothing seems wrong: a part listed, no lines, or lines that add up", _find(b, limit=1))
+    finally:
+        _cleanup(made)
+
+
+# --------------------------------------------------------------------------------------------------------- at once
+def section_at_once():
+    c, made = _client(), []
+    try:
+        mum = _person(c, made, "Mum", "plus")
+        ids = _family(c, mum, f"At once {uuid.uuid4().hex[:6]}")
+        _entry(c, mum, date(2026, 6, 1), 100, "one", family=True, for_whom=[ids[mum["id"]]])
+        b = _family_book(mum)
+        seen = {"now": 0, "most": 0, "splits": []}
+
+        async def go():
+            import chat_lookups
+            look = await chat_lookups.lookups_for(b, 4)
+            reads, split = chat_lookups.shared_reads, chat_lookups.entry_shares
+
+            @asynccontextmanager
+            async def counted():
+                async with reads():
+                    seen["now"] += 1
+                    seen["most"] = max(seen["most"], seen["now"])
+                    try:
+                        await asyncio.sleep(0.03)
+                        yield
+                    finally:
+                        seen["now"] -= 1
+
+            def watched(*args):
+                seen["splits"].append((threading.current_thread() is threading.main_thread(), seen["now"]))
+                return split(*args)
+            chat_lookups.shared_reads, chat_lookups.entry_shares = counted, watched
+            try:
+                many = await asyncio.gather(*(look.run("add_up", {"group_by": g}) for g in ("none", "day", "month") * 2))
+                one = await look.run("add_up", {"group_by": "person"}), await look.run("find_entries", {"person": "Mum"})
+            finally:
+                chat_lookups.shared_reads, chat_lookups.entry_shares = reads, split
+            return [*many, *one]
+        answers = _backend_async(go) if _loads() else []
+        check(len(answers) == 8 and all(e is False and "Ks100" in a for a, e in answers), "at once: all are answered", answers)
+        check(seen["most"] == 2, "at once: of 6 look-ups in parallel at most 2 read the database at a time", seen)
+        check(seen["splits"] == [(False, 0)] * 2,
+              "the split by person runs in a thread, with no connection held", seen["splits"])
     finally:
         _cleanup(made)
 
@@ -1011,6 +1136,7 @@ def section_stream():
 
 SECTIONS = {"filters": section_filters, "listing": section_listing, "totals": section_totals, "family": section_family,
             "family_privacy": section_family_privacy, "bad_input": section_bad_input, "nothing": section_nothing,
+            "moves": section_moves, "rounding": section_rounding, "at_once": section_at_once,
             "untrusted_text": section_untrusted_text, "schemas": section_schemas, "period": section_period,
             "prompt": section_prompt, "stream": section_stream}
 

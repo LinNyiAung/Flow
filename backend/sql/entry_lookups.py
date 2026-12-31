@@ -6,11 +6,11 @@ Every statement goes through `_where`, so the list, the totals and the groups ar
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import exists, func, select
 
-from sql.db import fetch_all, fetch_one
+from sql.db import fetch_all, fetch_one, fetch_tuples
 from sql.tables import family_members as fm, transaction_beneficiaries as tb, transactions as t
 from sql.transactions import _FROM, _MAIN_NAME, _SUB_NAME, NOT_TRANSFER, _filtered, _matches
 from tz_utils import day_bounds
@@ -110,12 +110,13 @@ async def groups(f: EntryFilter, by: str) -> List[Dict[str, Any]]:
     return await fetch_all(_where(stmt.select_from(_FROM), f).group_by(t.c.currency, t.c.type, *grouped))
 
 
-async def shares(f: EntryFilter) -> List[Dict[str, Any]]:
+async def shares(f: EntryFilter) -> Tuple[Tuple[str, ...], List[Any]]:
     """The entries as families.breakdown.entry_shares takes them (sql.families.outflow_shares, with this filter): one row
-    per entry and member it was for, `member_id` None for a Whole-family entry, an entry's members in join order."""
+    per entry and member it was for, `member_id` None for a Whole-family entry, an entry's members in join order. All the
+    entries of a book can match, so it gives the column names and bare rows (sql.db.fetch_tuples)."""
     whom = _FROM.outerjoin(tb, tb.c.transaction_id == t.c.id).outerjoin(fm, fm.c.id == tb.c.member_id)
     stmt = _where(select(*_ENTRY, tb.c.member_id).select_from(whom), f)
-    return await fetch_all(stmt.order_by(t.c.id, fm.c.joined_at, fm.c.id))
+    return await fetch_tuples(stmt.order_by(t.c.id, fm.c.joined_at, fm.c.id))
 
 
 async def first_and_last(book_id: str) -> Optional[Tuple[date, date]]:
@@ -125,8 +126,7 @@ async def first_and_last(book_id: str) -> Optional[Tuple[date, date]]:
     return (row["first"].date(), row["last"].date()) if row and row["first"] else None
 
 
-async def used_categories(book_id: str) -> Sequence[Tuple[str, str]]:
-    """(main, sub) names of the categories the book's entries have, by name."""
-    rows = await fetch_all(_where(select(*_GROUPS["category"]).select_from(_FROM), EntryFilter(book_id))
-                           .distinct().order_by("main_category", "sub_category"))
-    return [(r["main_category"], r["sub_category"]) for r in rows]
+async def used_categories(book_id: str) -> List[str]:
+    """The ids of the (sub) categories the book's entries have."""
+    rows = await fetch_all(_where(select(t.c.category_id).select_from(_FROM), EntryFilter(book_id)).distinct())
+    return [r["category_id"] for r in rows]

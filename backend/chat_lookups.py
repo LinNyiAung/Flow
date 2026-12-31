@@ -9,12 +9,14 @@ correct (a name nobody has, a date that isn't one) gets an answer that says how,
 A family's look-ups never read an account or anyone's personal book: they have no `account`, and neither an answer nor an
 error mentions one. In a personal book there is no `person` or `added_by`.
 """
+import asyncio
 import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
-from typing import Annotated, Any, Dict, Iterable, List, Literal, Mapping, Optional, Sequence, Set, Tuple, Type
+from decimal import ROUND_HALF_UP, Decimal
+from typing import (Annotated, Any, Callable, Dict, Iterable, List, Literal, Mapping, Optional, Sequence, Set, Tuple,
+                    Type)
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -34,6 +36,7 @@ MAX_LISTED, DEFAULT_LISTED = 50, 20
 MAX_GROUPS = 40
 MAX_DESCRIPTION = 120
 MAX_ANSWER = 8000
+MAX_READING = 2        # look-ups of one question that may read at a time: each holds a connection of the server's pool
 _ROOM_FOR_NOTE = 200   # kept free of an answer's lines, for the note that says it was cut
 _MAX_NAMED = 8         # categories named when one word covers several
 
@@ -248,7 +251,8 @@ class _Book:
 
 def _category(index: CategoryIndex, asked: str, type_: Optional[str]) -> Tuple[Set[str], List[str]]:
     """The categories a name covers: the ids of the subs, and the names to say so. A whole name (a main's, a sub's, or
-    both as "Main > Sub", English or Myanmar) wins over a part of one. Nothing: (set(), [])."""
+    both as "Main > Sub", English or Myanmar) wins over a part of one. Nothing: (set(), []). The categories of moves are
+    never covered, since moves are in no answer; BadInput says so when only they have the name."""
     key = " > ".join(_key(part) for part in asked.split(">"))
 
     def names(c: Category) -> List[str]:
@@ -259,14 +263,17 @@ def _category(index: CategoryIndex, asked: str, type_: Optional[str]) -> Tuple[S
         return [f"{_key(m)} > {_key(s)}" for m, s in ((main.name, c.name), (main.name_my, c.name_my))
                 if m and s and c.parent_id is not None]
 
-    found: List[Category] = []
+    def called(cats: List[Category]) -> List[Category]:
+        return ([c for c in cats if key in names(c) + in_full(c)]
+                or [c for c in cats if any(key in name for name in names(c))])
+
+    every = [c for one in _TYPE_NAMES for c in index.all_of(one)]
+    kept = [c for c in every if not index.is_transfer(c.id)]
     # A name of the type asked about first: "gift" as spending is not the income category called exactly that.
-    for types in ([type_], list(_TYPE_NAMES)) if type_ else [list(_TYPE_NAMES)]:
-        cats = [c for one in types for c in index.all_of(one)]
-        found = ([c for c in cats if key in names(c) + in_full(c)]
-                 or [c for c in cats if any(key in name for name in names(c))])
-        if found:
-            break
+    found = called([c for c in kept if c.type == type_]) or called(kept)
+    if not found and called(every):
+        raise BadInput(f"{_quoted(asked)} is only a category of moves. Moves between accounts are neither spending nor "
+                       "income: they are not in these look-ups.")
     mains = {c.id: c for c in found if c.parent_id is None}
     subs = [c for c in found if c.parent_id is not None and c.parent_id not in mains]
     ids = {s.id for m in mains for s in index.subs_of(m, include_hidden=True)} | {s.id for s in subs}
@@ -274,9 +281,10 @@ def _category(index: CategoryIndex, asked: str, type_: Optional[str]) -> Tuple[S
                                    + [_one_line(index.label(s.id)) for s in subs]))
 
 
-async def _used_categories(book_id: str) -> str:
+async def _used_categories(book_id: str, index: CategoryIndex) -> str:
+    used = [i for i in await lookups_db.used_categories(book_id) if not index.is_transfer(i)]
     by_main: Dict[str, List[str]] = {}
-    for main, sub in await lookups_db.used_categories(book_id):
+    for main, sub in sorted((index.main_of(i).name, index.get(i).name) for i in used):
         by_main.setdefault(_one_line(main), []).append(_one_line(sub))
     return "\n".join(f"- {main}: {', '.join(subs)}" for main, subs in by_main.items())
 
@@ -309,9 +317,10 @@ async def _question(book: _Book, asked: _Filters) -> _Question:
         words.append(f"with {_quoted(text)} in the description or category"
                      + (" or as the amount" if values["text_amount"] is not None else ""))
     if asked.category:
-        ids, covers = _category(await categories_db.load_index(), asked.category, type_)
+        index = await categories_db.load_index()
+        ids, covers = _category(index, asked.category, type_)
         if not covers:
-            used = await _used_categories(book.id)
+            used = await _used_categories(book.id, index)
             raise BadInput(f"There is no category called {_quoted(asked.category)}. "
                            + (f"The categories used in this book are:\n{used}" if used else "This book has no entries yet."))
         values["category_ids"] = tuple(sorted(ids))
@@ -374,26 +383,42 @@ def _total_lines(totals: Sums) -> List[str]:
             for k in _in_order(totals)]
 
 
+_ROUNDED = ("The amounts are shown rounded: added up, the lines can differ a little from the total. The total is the right "
+            "figure.")
+
+
+def _seem_wrong(currency: str, amounts: Iterable[Decimal], total: Decimal) -> bool:
+    """Whether the amounts as they are shown don't add up to the total as it is shown."""
+    unit = Decimal(1).scaleb(-currency_list.decimals(currency))
+    shown = (a.quantize(unit, rounding=ROUND_HALF_UP) for a in amounts)
+    return sum(shown, Decimal(0)) != total.quantize(unit, rounding=ROUND_HALF_UP)
+
+
 async def _totals(f: EntryFilter) -> Sums:
     return {(r["currency"], r["type"]): (r["total"], r["count"]) for r in await lookups_db.totals(f)}
 
 
-async def _split_entries(book: _Book, f: EntryFilter) -> List[Dict[str, Any]]:
-    """The entries of a filter with who they were for, split as the "Who we spent on" card splits them
+def _split_entries(book: _Book, columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> List[Dict[str, Any]]:
+    """The entries sql.entry_lookups.shares read, split between who they were for as the "Who we spent on" card splits them
     (families.breakdown.entry_shares): the entry's columns, "amount" (at the currency's precision), "for" and "split"."""
     by_currency: Dict[str, List[Mapping[str, Any]]] = {}
-    for row in await lookups_db.shares(f):
+    for values in rows:
+        row = dict(zip(columns, values))
         by_currency.setdefault(row["currency"], []).append(row)
     return [{**e["row"], "amount": e["amount"], "for": e["for"], "split": e["split"]}
             for currency, rows in by_currency.items()
             for e in entry_shares(currency, rows, list(book.members)).values()]
 
 
-async def _nothing(book: _Book, words: str) -> str:
+# What a look-up gives when it has read what it needs: writes the answer, without the database.
+Writer = Callable[[], str]
+
+
+async def _nothing(book: _Book, words: str) -> Writer:
     span = await lookups_db.first_and_last(book.id)
     if span is None:
-        return "This book has no entries yet."
-    return f"No entries match ({words}). This book's first entry is dated {span[0]}, its last {span[1]}."
+        return lambda: "This book has no entries yet."
+    return lambda: f"No entries match ({words}). This book's first entry is dated {span[0]}, its last {span[1]}."
 
 
 # ---- find_entries
@@ -430,23 +455,33 @@ def _entry_line(book: _Book, entry: Mapping[str, Any], whom: Sequence[str], shar
     return "- " + " | ".join(parts)
 
 
-async def _find_entries(book: _Book, asked: _Find) -> str:
+async def _find_entries(book: _Book, asked: _Find) -> Writer:
     q = await _question(book, asked)
     sort, limit = asked.sort or "newest", asked.limit or DEFAULT_LISTED
     if q.split:
-        found = [{**e, "share": e["split"][q.person]} for e in await _split_entries(book, q.entries)]
-        totals: Sums = {}
-        for e in found:
-            _add(totals, (e["currency"], e["type"]), e["share"])
-        listed = _first(found, sort, limit)
-        whom = {e["id"]: e["for"] for e in listed}
-    else:
-        totals = await _totals(q.entries)
-        listed = await lookups_db.entries(q.entries, sort, limit) if totals else []
-        whom = await families_db.beneficiaries_for([e["id"] for e in listed]) if book.is_family else {}
+        columns, rows = await lookups_db.shares(q.entries)
+        if not rows:
+            return await _nothing(book, q.words)
+
+        def split() -> str:
+            found = [{**e, "share": e["split"][q.person]} for e in _split_entries(book, columns, rows)]
+            totals: Sums = {}
+            for e in found:
+                _add(totals, (e["currency"], e["type"]), e["share"])
+            listed = _first(found, sort, limit)
+            return _found(book, q, sort, totals, listed, {e["id"]: e["for"] for e in listed})
+        return split
+    totals = await _totals(q.entries)
     if not totals:
         return await _nothing(book, q.words)
+    listed = await lookups_db.entries(q.entries, sort, limit)
+    whom = await families_db.beneficiaries_for([e["id"] for e in listed]) if book.is_family else {}
+    return lambda: _found(book, q, sort, totals, listed, whom)
 
+
+def _found(book: _Book, q: _Question, sort: str, totals: Sums, listed: List[Dict[str, Any]],
+           whom: Mapping[str, Sequence[str]]) -> str:
+    """The answer of find_entries: the totals of all matches, and `listed` of them (`whom`: who each was for)."""
     count = sum(n for _, n in totals.values())
     share_of = book.member_labels[q.person] if q.person else None
     head = [f"{_entries(count)} {'matches' if count == 1 else 'match'} ({q.words}).", *_total_lines(totals)]
@@ -463,6 +498,9 @@ async def _find_entries(book: _Book, asked: _Find) -> str:
                     + (" (the answer reached its length limit)" if shown < len(listed) else "")
                     + ". The totals above are of all of them.")
     else:
+        if any(_seem_wrong(key[0], [e.get("share", e["amount"]) for e in listed if (e["currency"], e["type"]) == key], total)
+               for key, (total, _) in totals.items()):
+            head.append(_ROUNDED)
         head.append(f"Listed: all of them, {order}.")
     return "\n".join(head + [line for _, line in lines])
 
@@ -489,10 +527,14 @@ def _allowance(sizes: Sequence[int]) -> List[int]:
     return allowed
 
 
-def _group_lines(by: str, groups: Mapping[Tuple[str, str], Sums]) -> List[str]:
+# Per (currency, type): the sums of its groups.
+Groups = Dict[Tuple[str, str], Sums]
+
+
+def _group_lines(by: str, groups: Groups) -> Tuple[List[str], bool]:
     """A block per currency and type: its groups, largest first (months and days by date), and one line for the smallest
-    ones when there are too many."""
-    lines = []
+    ones when there are too many. And whether rounding makes the lines of a block seem not to add up to its total."""
+    lines, rounded = [], False
     in_date_order = by in ("month", "day")
     title = "who it was for" if by == "person" else by.replace("_", " ")
     keys = _in_order(groups)
@@ -505,46 +547,62 @@ def _group_lines(by: str, groups: Mapping[Tuple[str, str], Sums]) -> List[str]:
                      + ("in date order:" if in_date_order else "largest first:"))
         for name, (total, count) in sorted(kept) if in_date_order else kept:
             lines.append(f"- {name}: {currency_list.prompt_amount(total, currency)} ({_entries(count)})")
+        others = sum((g[1][0] for g in rest), Decimal(0))
+        amounts = [g[1][0] for g in kept] + [others]
+        rounded |= _seem_wrong(currency, amounts, sum(amounts, Decimal(0)))
         if rest:
-            total, count = sum((g[1][0] for g in rest), Decimal(0)), sum(g[1][1] for g in rest)
+            total, count = others, sum(g[1][1] for g in rest)
             lines.append(f"- others ({len(rest)} smaller, together): {currency_list.prompt_amount(total, currency)} "
                          f"({_entries(count)})")
-    return lines
+    return lines, rounded
 
 
-async def _add_up(book: _Book, asked: _Filters) -> str:
+async def _add_up(book: _Book, asked: _Filters) -> Writer:
     q = await _question(book, asked)
     by = asked.group_by or "none"
-    totals: Sums = {}
-    groups: Dict[Tuple[str, str], Sums] = {}
     if q.split or by == "person":
-        for e in await _split_entries(book, q.entries):
-            key = (e["currency"], e["type"])
-            split = {q.person: e["split"][q.person]} if q.split else e["split"]
-            counted = sum(split.values(), Decimal(0))
-            _add(totals, key, counted)
-            if by == "person":
-                for member, share in split.items():
-                    _add(groups.setdefault(key, {}), book.member_labels[member] if member else WHOLE_FAMILY, share)
-            elif by != "none":
-                _add(groups.setdefault(key, {}), _group_name(book, by, e), counted)
-    elif by == "none":
+        columns, rows = await lookups_db.shares(q.entries)
+        return (lambda: _added_up_split(book, q, by, columns, rows)) if rows else await _nothing(book, q.words)
+    totals: Sums = {}
+    groups: Groups = {}
+    if by == "none":
         totals = await _totals(q.entries)
     else:
         for row in await lookups_db.groups(q.entries, by):
             key = (row["currency"], row["type"])
             _add(totals, key, row["total"], row["count"])
             _add(groups.setdefault(key, {}), _group_name(book, by, row), row["total"], row["count"])
-    if not totals:
-        return await _nothing(book, q.words)
+    return (lambda: _added_up(book, q, by, totals, groups)) if totals else await _nothing(book, q.words)
 
+
+def _added_up_split(book: _Book, q: _Question, by: str, columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    """add_up when it matters who the entries were for: one person's shares, or everybody's as the groups."""
+    totals: Sums = {}
+    groups: Groups = {}
+    for e in _split_entries(book, columns, rows):
+        key = (e["currency"], e["type"])
+        split = {q.person: e["split"][q.person]} if q.split else e["split"]
+        counted = sum(split.values(), Decimal(0))
+        _add(totals, key, counted)
+        if by == "person":
+            for member, share in split.items():
+                _add(groups.setdefault(key, {}), book.member_labels[member] if member else WHOLE_FAMILY, share)
+        elif by != "none":
+            _add(groups.setdefault(key, {}), _group_name(book, by, e), counted)
+    return _added_up(book, q, by, totals, groups)
+
+
+def _added_up(book: _Book, q: _Question, by: str, totals: Sums, groups: Groups) -> str:
+    """The answer of add_up."""
     head = [f"{_entries(sum(n for _, n in totals.values()))} added up ({q.words}).", *_total_lines(totals)]
     if q.person:
         head.append(f"Of an entry for several people, only {book.member_labels[q.person]}'s share is counted.")
     elif by == "person" and not q.split:
         head.append(f"An entry for several people is split between them; {WHOLE_FAMILY} is what was for nobody in "
                     "particular.")
-    lines = _group_lines(by, groups)
+    lines, rounded = _group_lines(by, groups)
+    if rounded:
+        head.append(_ROUNDED)
     shown = _that_fit("\n".join(head), lines)
     if shown < len(lines):
         lines = lines[:shown] + [f"(Cut: the answer reached its length limit, {len(lines) - shown} more lines are not "
@@ -605,12 +663,13 @@ def _specs(family: bool) -> Tuple[ToolSpec, ToolSpec]:
     return find, add
 
 
-async def _run(book: _Book, name: str, values: Any) -> Tuple[str, bool]:
+async def _run(book: _Book, reading: asyncio.Semaphore, name: str, values: Any) -> Tuple[str, bool]:
     try:
         asked = _parse(name, book.is_family, values)
-        async with shared_reads():
-            answer = await (_find_entries if name == "find_entries" else _add_up)(book, asked)
-        return _cut(answer), False
+        async with reading, shared_reads():
+            write = await (_find_entries if name == "find_entries" else _add_up)(book, asked)
+        # With the connection given back, and in a thread: splitting 20,000 entries takes a few tenths of a second.
+        return _cut(await asyncio.to_thread(write)), False
     except BadInput as e:
         return _cut(str(e)), True
 
@@ -625,8 +684,10 @@ async def lookups_for(book_id: str, max_rounds: int) -> Lookups:
     book = _Book(book_id, family is not None, tuple(members), _member_labels(members), names,
                  {a["_id"]: names[a["_id"]] + (" (archived)" if a["archived_at"] else "") for a in accounts})
 
+    reading = asyncio.Semaphore(MAX_READING)
+
     async def run(name: str, values: dict) -> Tuple[str, bool]:
-        return await _run(book, name, values)
+        return await _run(book, reading, name, values)
 
     return Lookups(specs=_specs(book.is_family), run=run, max_rounds=max_rounds)
 
