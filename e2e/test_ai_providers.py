@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import json
+import logging
 import os
 import sys
 import time
@@ -1615,9 +1616,16 @@ async def client_checks():
           "STOP": "stop", "OTHER": "stop", None: "stop"}
     check(all(gemini_client.map_finish(R(raw) if raw else None) == want for raw, want in gm.items())
           and gemini_client.map_finish("MAX_TOKENS") == "length", "finish_map: gemini (enum member or plain string)")
-    cm = {"max_tokens": "length", "refusal": "refusal", "end_turn": "stop", "stop_sequence": "stop",
-          "pause_turn": "stop", None: "stop"}
-    check(all(claude_client.map_finish(raw) == want for raw, want in cm.items()), "finish_map: claude")
+    cm = {"max_tokens": "length", "refusal": "refusal", "schema_enforcement_failed": "refusal", "end_turn": "stop",
+          "stop_sequence": "stop", "tool_use": "stop", None: "stop"}
+    with LogCapture("ai_providers") as cap:
+        check(all(claude_client.map_finish(raw) == want for raw, want in cm.items()), "finish_map: claude")
+        known = [r.getMessage() for r in cap.records]
+        odd = [claude_client.map_finish(raw) for raw in ("pause_turn", "odd_reason_two", "pause_turn")]
+    warned = [r.getMessage() for r in cap.at(logging.WARNING)]
+    check(odd == ["stop"] * 3 and known == [] and len(warned) == 2
+          and "pause_turn" in warned[0] and "odd_reason_two" in warned[1],
+          "finish_map: claude, any other stop reason is a normal end, each logged once", (odd, known, warned))
 
     # gemini usage falls back to len // 4 when usage_metadata is missing; text blocks only for claude
     check(gemini_client.usage_of(None, 40, "x" * 80) == (10, 20) and gemini_client.usage_of(None, 3, "") == (0, 0),
@@ -2641,11 +2649,12 @@ async def _lookup_client_checks():
     check([r["messages"] for r in requests] == [[first], after_one, after_two],
           "lookups_messages: each request adds the answer's blocks unchanged and a tool_result per look-up (is_error "
           "for a refused one)", [r["messages"] for r in requests])
-    tools = [{"name": "find_entries", "description": "Find entries.", "strict": True,
+    tools = [{"name": "find_entries", "description": "Find entries.",
               "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "additionalProperties": False}},
-             {"name": "add_up", "description": "Add entries up.", "strict": True,
+             {"name": "add_up", "description": "Add entries up.",
               "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}]
-    check(all(r["tools"] == tools for r in requests), "lookups_tools: strict tools on every request", requests[0]["tools"])
+    check(all(r["tools"] == tools for r in requests),
+          "lookups_tools: on every request, and not strict (our own check answers a wrong input)", requests[0]["tools"])
     check(all(r["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}] for r in requests),
           "cache_system: the system prompt is a block marked for caching", requests[0]["system"])
     check(not any({"tool_choice", "temperature", "thinking"} & set(r) for r in requests),
@@ -2741,6 +2750,39 @@ async def _lookup_client_checks():
         items = await ask(_lookup_prompt([], _found))
     check(said(items) == "x" * 300 + "\n\n" + "I am going to" and items[-1].finish == "refusal",
           "lookups_refusal: it goes out when text went out before", items)
+
+    # the provider's own check of a look-up's input gave up: like a refusal, and what went out is a cut-off answer
+    for label, blocks in (("a short text and half a look-up", [{"type": "text", "text": "Let me check..."}, half]),
+                          ("a short text", [{"type": "text", "text": "Let me check..."}])):
+        with RealClaude([(blocks, "schema_enforcement_failed")]):
+            items = await ask(_lookup_prompt([], noted))
+        check(len(items) == 1 and (items[0].text, items[0].finish) == ("", "refusal") and ran == [],
+              f"lookups_schema_failed: {label} is dropped, nothing runs, the answer can't be used", (items, ran))
+    with RealClaude([([{"type": "text", "text": "x" * 300}, half], "schema_enforcement_failed")]):
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "x" * 300 and items[-1].finish == "length" and ran == [],
+          "lookups_schema_failed: text already sent stays, as a cut-off answer", (items, ran))
+    with RealClaude([([{"type": "text", "text": "x" * 300}, {**half, "partial": "{}"}], "tool_use"),
+                     ([half], "schema_enforcement_failed")]):
+        items = await ask(_lookup_prompt([], _found))
+    check(said(items) == "x" * 300 + "\n\n" and items[-1].finish == "length",
+          "lookups_schema_failed: ... also when it went out in an earlier round", items)
+    with RealClaude([([{"type": "text", "text": "Two taxis."}], "odd_reason_three")]):
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "Two taxis." and items[-1].finish == "stop",
+          "lookups: a stop reason nobody knows is a normal end", items)
+
+    # an input that is no object: an error result, and the block goes back with an input the provider takes
+    async def object_only(name, args):
+        return ("fine", False) if isinstance(args, dict) else (f"{name} takes an object", True)
+    for partial in ('["taxi"]', '"taxi"', "7", "null"):
+        with RealClaude([([{**half, "partial": partial}], "tool_use"), ([{"type": "text", "text": "Two taxis."}], "end_turn")]) as bodies:
+            items = await ask(_lookup_prompt([], object_only))
+        sent = bodies[1]["messages"][1:] if len(bodies) == 2 else []
+        check(sent == [{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "find_entries", "input": {}}]},
+                       {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": True,
+                                                     "content": "find_entries takes an object"}]}]
+              and said(items) == "Two taxis.", f"lookups_input: {partial} instead of an object is an error result", (sent, items))
 
     # 8. another model took over half-way through a round
     old = [{"type": "thinking", "thinking": "hm", "signature": "sig-old"}, {"type": "text", "text": "Looking."},
@@ -2960,6 +3002,132 @@ async def _lookup_runner_checks(uid):
     check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
           and text_of(items) == stubenv.FAKE_REPLY,
           "run_stream_lookups: a refusal after a short text -> 'rejected', the backup answers", (rows, items))
+
+    for label, blocks in (("", [half]), (" after a short text", [{"type": "text", "text": "Let me check..."}, half])):
+        await start()
+        with RealClaude([(blocks, "schema_enforcement_failed")]):
+            items = [x async for x in stream(_lookup_prompt([], _found))]
+        rows = await new_rows()
+        check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+              and text_of(items) == stubenv.FAKE_REPLY,
+              f"run_stream_lookups: schema_enforcement_failed{label} -> 'rejected', the backup answers", (rows, items))
+    await start()
+    with RealClaude([([{"type": "text", "text": "x" * 300}, half], "schema_enforcement_failed")]):
+        items = [x async for x in stream(_lookup_prompt([], _found))]
+    rows = await new_rows()
+    check(rows == [("claude", "used", None, *REAL)] and text_of(items) == "x" * 300
+          and items[-1].completion.finish == "length",
+          "run_stream_lookups: schema_enforcement_failed after text -> a cut-off answer, no backup", (rows, items))
+
+    # a request with look-ups that is refused outright is asked once more, without them
+    asked_again = []
+    once = {"kind": "bad_request", "times": 1}
+
+    async def plain():
+        asked_again.append(1)
+        return Prompt("full sys", "full question")
+
+    def with_plain(rounds, run, instead=plain):
+        asked_again.clear()
+        return _lookup_prompt(rounds, run, instead=instead)
+
+    def sent_plain(request):
+        """The request is the one the full prompt has always given."""
+        return (request.get("system"), request["messages"]) == (
+            "full sys", [{"role": "user", "content": [{"type": "text", "text": "full question"}]}]) and "tools" not in request
+    await start(claude=once)
+    with LogCapture("ai_providers") as cap:
+        items = [x async for x in stream(with_plain(two_rounds, _found))]
+    rows, requests = await new_rows(), list(stubenv.CLAUDE_REQUESTS)
+    check([type(x) for x in items] == [str] * (len(items) - 1) + [runner.RunResult] and text_of(items) == stubenv.FAKE_REPLY
+          and items[-1].value == stubenv.FAKE_REPLY and items[-1].fallback_from is None
+          and items[-1].target == claude_main.main and rows == [("claude", "used", None, *REAL)],
+          "asked_again: the first request refused -> the same provider answers, one answer, one row", (rows, items))
+    check(len(requests) == 2 and "tools" in requests[0] and sent_plain(requests[1]) and len(asked_again) == 1
+          and health.is_available(claude_main.main), "asked_again: ... with the full prompt and no look-ups, no cool-off", requests)
+    logged = [r.getMessage() for r in cap.at(logging.ERROR)]
+    check(len(logged) == 1 and "invalid image" in logged[0] and "claude-sonnet-5-6" in logged[0],
+          "asked_again: ... logged once, as an error", logged)
+
+    def refused_after(kind):
+        async def run(name, args):
+            stubenv.set_fake_ai(claude=kind)
+            return "found", False
+        return run
+    await start()
+    items = [x async for x in stream(with_plain([[{"text": "Let me check... "}, _find("a")]], refused_after(once)))]
+    rows, requests = await new_rows(), list(stubenv.CLAUDE_REQUESTS)
+    check(rows == [("claude", "rejected", None, *REAL), ("claude", "used", None, *REAL)]
+          and [type(x) for x in items[:1]] == [LookupRound] and text_of(items) == stubenv.FAKE_REPLY
+          and len(requests) == 3 and sent_plain(requests[2]) and items[-1].completion.requests == (),
+          "asked_again: refused after a round -> the round 'rejected', then one whole answer", (rows, items))
+
+    # an input that is no JSON at all breaks the SDK's own reading of the answer
+    await start()
+    with LogCapture("ai_providers") as cap:
+        with RealClaude([([{**half, "partial": "nope sk-ant-abcdefghijkl"}], "tool_use"),
+                         ([{"type": "text", "text": "Two taxis."}], "end_turn")]) as bodies:
+            items = [x async for x in stream(with_plain([], _found))]
+    rows, logged = await new_rows(), " ".join(r.getMessage() for r in cap.at(logging.ERROR))
+    check([r[:2] for r in rows] == [("claude", "rejected"), ("claude", "used")] and text_of(items) == "Two taxis."
+          and len(bodies) == 2 and "tools" not in bodies[1] and "[redacted]" in logged and "sk-ant" not in logged,
+          "asked_again: a look-up the SDK can't read -> its request 'rejected', then the answer; no key in the log",
+          (rows, items, logged))
+
+    # the second try fails too: as that error always went
+    async def raised(prompt):
+        items = []
+        try:
+            async for x in stream(prompt):
+                items.append(x)
+        except Exception as e:  # noqa: BLE001 - what the caller gets
+            return items, e
+        return items, None
+    await start(claude="bad_request")
+    items, err = await raised(with_plain([], _found))
+    rows = await new_rows()
+    check(isinstance(err, stubenv.FakeAPIError) and items == [] and rows == [] and len(stubenv.CLAUDE_REQUESTS) == 2
+          and len(asked_again) == 1 and health.is_available(claude_main.main),
+          "asked_again: refused again -> raised, asked twice in all, nobody blamed", (err, rows, len(stubenv.CLAUDE_REQUESTS)))
+
+    async def then_limited():
+        stubenv.set_fake_ai(claude="rate_limit")
+        return await plain()
+    await start(claude=once)
+    items = [x async for x in stream(with_plain([], _found, then_limited))]
+    rows = await new_rows()
+    check(rows == [("openai", "used", "claude", *REAL)] and text_of(items) == stubenv.FAKE_REPLY
+          and len(stubenv.CLAUDE_REQUESTS) == 2 and not health.is_available(claude_main.main),
+          "asked_again: over its rate limit the second time -> cool-off, the backup answers", (rows, items))
+
+    async def our_trouble():
+        raise RuntimeError("our own trouble")
+    await start(claude=once)
+    items, err = await raised(with_plain([], _found, our_trouble))
+    check(str(err) == "our own trouble" and items == [] and len(stubenv.CLAUDE_REQUESTS) == 1 and await new_rows() == []
+          and health.is_available(claude_main.main), "asked_again: no prompt for it -> our error, nobody blamed", err)
+
+    # never when the error is a provider's, text went out, or there were no look-ups
+    await start(claude="server")
+    items = [x async for x in stream(with_plain([], _found))]
+    check(asked_again == [] and len(stubenv.CLAUDE_REQUESTS) == 1 and items[-1].fallback_from == "claude",
+          "asked_again: not for an overloaded provider, the backup answers", items[-1])
+    await start()
+    items, err = await raised(with_plain(long_first, refused_after("bad_request")))
+    rows = await new_rows()
+    check(isinstance(err, stubenv.FakeAPIError) and asked_again == [] and text_of(items) == "x" * 300 + "\n\n"
+          and rows == [("claude", "cancelled", None, *REAL)], "asked_again: not once text went out", (err, rows, items))
+    await start(claude="bad_request")
+    items, err = await raised(Prompt("s", "u"))
+    check(isinstance(err, stubenv.FakeAPIError) and len(stubenv.CLAUDE_REQUESTS) == 1 and await new_rows() == [],
+          "asked_again: not for a request without look-ups", (err, len(stubenv.CLAUDE_REQUESTS)))
+
+    # the person leaves during the second try: each request has its one row
+    await start()
+    items = await until(with_plain([[_find("a")]], refused_after(once)), lambda x: isinstance(x, str))
+    rows = await new_rows()
+    check([r[:3] for r in rows] == [("claude", "rejected", None), ("claude", "cancelled", None)] and len(items) == 2,
+          "asked_again: left while the second answer comes -> the round 'rejected', that one 'cancelled'", (rows, items))
 
     # the person leaves
     await start()

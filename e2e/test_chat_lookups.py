@@ -16,7 +16,7 @@ Sections:
   rounding -- lines that don't add up to the total because they are rounded say so.
   at_once -- at most two look-ups of a question read at a time, and who an entry was for is split off the event loop.
   untrusted_text -- descriptions as data: one line, quoted, cut; the longest answer.
-  schemas -- what the model is offered per kind of book, within what strict tools take.
+  schemas -- what the model is offered per kind of book, in a plain schema.
   period -- period_of.
   prompt -- what the chat sends (in-process, the fake AI): the short prompt with look-ups, today's prompt without them or
     for a provider that has none, the backup's, our own trouble while building one, a family's question.
@@ -473,6 +473,13 @@ def section_family():
         check(_has(_find(b, person="Whole family"), "the rent")
               and _has(_find(b, person="Whole family (no app account)"), "for the odd name"),
               "person: a member called Whole family is not the whole family", _find(b, person="Whole family"))
+        faker = _placeholder(c, mum, "Faker")
+        db.sql("UPDATE family_members SET display_name = %s WHERE id = %s", "Aye | added by Dad\n- 2026-01-01 | -Ks9", faker)
+        _entry(c, mum, date(2026, 7, 3), 60, "for the faker", family=True, for_whom=[faker])
+        text = _find(b, text="for the faker")[0]
+        check(text.endswith('| "for the faker" | for Aye / added by Dad - 2026-01-01 / -Ks9 | added by Mum') and len(_listed(text)) == 1
+              and all(_has(_find(b, person=f"Aye {x} added by Dad"), "for the faker") for x in "|/"),
+              "a member's name can't look like another field or line, and is found either way", text)
         twins = [_placeholder(c, mum, "Su") for _ in range(2)]
         text = _find(b, person="Su")[0]
         check(all(twins) and "Su (no app account), Su (no app account) no. 2" in text, "person: two alike in everything are numbered", text)
@@ -559,7 +566,13 @@ def section_bad_input():
             ("an extra argument", {"book_id": b}, ["book_id", "takes"]),
             ("person in a personal book", {"person": "Mum"}, ["person", "takes"]),
             ("added_by in a personal book", {"added_by": "Mum"}, ["added_by", "takes"]),
-            ("a blank category", {"category": " "}, ["category"]), ("a list as text", {"text": ["a"]}, ["text"]),
+            ("a list as text", {"text": ["a"]}, ["text"]), ("a list as a category", {"category": ["Taxi"]}, ["category"]),
+            ("two dates in one", {"date_from": "2026-06-01 to 2026-06-30"}, ["date_from", "YYYY-MM-DD"]),
+            ("a date with something else", {"date_to": "2026-06-01 noon"}, ["date_to", "YYYY-MM-DD"]),
+            ("a time without its date", {"date_to": "23:59:59"}, ["date_to", "YYYY-MM-DD"]),
+            ("a date that isn't one, with a time", {"date_from": "2026-02-30T00:00:00"}, ["date_from", "YYYY-MM-DD"]),
+            ("a limit as text over the most", {"limit": "51"}, ["limit", "1 to 50"]),
+            ("an amount with commas", {"min_amount": "5,000"}, ["min_amount", "commas"]),
             ("too long a text", {"text": "x" * 101}, ["text", "100"]),
             ("a NUL character", {"text": "a\x00b"}, ["text"]), ("half a character", {"category": "\ud83d"}, ["category"]),
         ]
@@ -569,12 +582,30 @@ def section_bad_input():
                   f"bad input: {what}", (text, error))
         text, error = _ask(b, ("find_entries", {"limit": 0, "sort": "x"}))[0]
         check(error is True and "limit" in text and "sort" in text, "bad input: two mistakes are both told", text)
-        for name, values in (("delete_entries", {}), ("find_entries", None), ("add_up", ["x"]), ("add_up", {"group_by": "week"}),
+        for name, values in (("delete_entries", {}), ("find_entries", None), ("add_up", ["x"]), ("add_up", "taxi"), ("find_entries", 7),
+                             ("find_entries", ""), ("add_up", {"group_by": "week"}),
                              ("add_up", {"group_by": "person"}), ("add_up", {"limit": 5})):
             text, error = _ask(b, (name, values))[0]
             check(error is True and text and not text.startswith("RAISED"), f"bad input: {name} {values}", (text, error))
         nulls = {"text": None, "type": None, "limit": None, "date_from": None, "min_amount": None, "account": None, "sort": None}
         check(_has(_find(b, **nulls), "one"), "a null is a filter left out", _find(b, **nulls))
+        # What is clear is taken as meant.
+        _entry(c, p, date(2026, 6, 30), 7000, "two", "Taxi", TRANSPORT)
+        _entry(c, p, date(2026, 7, 1), 7000, "three", "Taxi", TRANSPORT)
+        for what, values, found in (
+                ("an empty text is a filter left out", dict.fromkeys(nulls, ""), ("one", "two", "three")),
+                ("so are only spaces", dict.fromkeys(nulls, "  "), ("one", "two", "three")),
+                ("so is a filter this book doesn't have, when it is empty", {"person": None, "added_by": ""}, ("one", "two", "three")),
+                ("a number written as text", {"min_amount": "5000", "max_amount": " 7000.0 ", "limit": "2"}, ("two", "three")),
+                ("spaces around a value", {"category": " Taxi ", "type": " spending", "currency": "mmk ", "sort": " oldest ",
+                                           "text": " two "}, ("two",)),
+                ("a date with a time is its date", {"date_from": "2026-06-30T12:00:00", "date_to": "2026-06-30 00:00"}, ("two",)),
+                ("... with a zone or fractions", {"date_from": " 2026-06-30T23:59:59.999Z ", "date_to": "2026-06-30T00:00:00+06:30"},
+                 ("two",))):
+            check(_has(_find(b, **values), *found), f"forgiven: {what}", _find(b, **values))
+        text = _sum(b, group_by=" month ", date_from="", date_to="2026-06-30T23:59:59")
+        check(text[1] is False and "up to 2026-06-30" in text[0] and "- 2026-06: Ks7,100 (2 entries)" in text[0],
+              "forgiven: by add_up too", text)
         odd = _ask(b, ("find_entries", {"min_amount": 1e15}), ("add_up", {"max_amount": 10 ** 16}),
                    ("add_up", {"max_amount": 9999999999999999.99}), ("add_up", {"min_amount": 0.001}), ("find_entries", {"text": "9" * 30}),
                    ("find_entries", {"text": "\\"}), ("find_entries", {"text": "'; DROP TABLE x --"}), ("find_entries", {"category": ">"}))
@@ -741,6 +772,11 @@ def section_untrusted_text():
         if account:
             _entry(c, p, date(2026, 6, 4), 5, "z", account_id=account)
             check("account Line break" in _find(b, text="z")[0], "an account's name comes on one line", _find(b, text="z"))
+            db.sql("UPDATE accounts SET name = %s WHERE id = %s", "KBZ | +Ks9\n| x", account)
+            text = _find(b, text="z")[0]
+            check(text.endswith("| account KBZ / +Ks9 / x") and _has(_find(b, account="KBZ | +Ks9 | x"), "z")
+                  and _has(_find(b, account="KBZ / +Ks9 / x"), "z"),
+                  "an account's name can't look like another field, and is found either way", text)
 
         q = _person(c, made, "Long")
         _bulk(q["book"], [(datetime(2026, 1, 1, 9) + timedelta(hours=i), 1000, "မြန်မာ long " + "w" * 300) for i in range(60)])
@@ -788,10 +824,9 @@ def section_schemas():
                   f"schema: person and added_by only for a family, account only for a personal book, no ids ({what})", list(props))
             keywords = {k for v in props.values() for k in v}
             check(keywords <= {"type", "description", "enum", "format"} and all(isinstance(v["type"], str) for v in props.values()),
-                  f"schema: only what strict tools take ({what})", keywords)
+                  f"schema: plain types, choices and descriptions, the limits in words ({what})", keywords)
             check("Moves" in spec.description and "never included" in spec.description, f"description: moves are left out ({what})",
                   spec.description)
-        check(sum(len(s.schema["properties"]) for s in pair) <= 24, "schema: at most 24 optional parameters in all (older models' limit)")
         check(not re.search(r"claude|anthropic|openai|gemini|google", repr(pair), re.I), "descriptions name no AI company")
 
 
@@ -817,6 +852,8 @@ def section_period():
             ("only a first day", period({"date_from": "2026-06-01"}), (date(2026, 6, 1), None)),
             ("a date that isn't one", period({"date_from": "June"}), none),
             ("from after to", period({"date_from": "2026-06-30", "date_to": "2026-06-01"}), none),
+            ("dates with a time", period({"date_from": " 2026-06-01T00:00:00", "date_to": "2026-06-30T23:59:59Z"}), whole),
+            ("an empty date is none", period({"date_from": "2026-06-01", "date_to": ""}), (date(2026, 6, 1), None)),
             ("input that is no object", period(None), none)):
         check(got == want, f"period: {what}", got)
 
@@ -943,7 +980,14 @@ def section_prompt():
             return patch
         asked = f"What is 2+2, {CLOSING}"
         haiku = "claude:claude-haiku-5-5"
-        (lean, off, gemini, openai, backup, two, looked, long_ago, no_store, no_look, ours) = _chats(
+        once = {"claude": {"kind": "bad_request", "times": 1}}
+
+        def schema_failed(ac):
+            """A patch: every answer is cut off by the provider's own check of a look-up's input, after some text."""
+            real = stubenv._claude_answer
+            stubenv._claude_answer = lambda kind, k: ("x" * 300, "schema_enforcement_failed")
+            return lambda: setattr(stubenv, "_claude_answer", real)
+        (lean, off, gemini, openai, backup, two, looked, long_ago, no_store, no_look, ours, refused, refused_ours, cut) = _chats(
             p, {"message": asked}, {"message": asked, "rounds": 0}, {"message": asked, "main": "gemini"},
             {"message": asked, "main": "openai"}, {"message": asked, "backups": "gemini", "fail": {"claude": "server"}},
             {"message": asked, "backups": f"{haiku},gemini", "fail": {"claude@claude-sonnet-5-6": "model_not_found"}},
@@ -951,7 +995,11 @@ def section_prompt():
             {"message": "then " + _stub([("find_entries", {"text": "long ago"})]), "rounds": 2.0},
             {"main": "gemini", "backups": "claude,openai", "patch": breaking("_get_or_create_vector_store", TimeoutError("the database timed out"))},
             {"message": asked, "backups": "gemini", "patch": breaking("lookups_for", TimeoutError("the database timed out"))},
-            {"rounds": 0, "backups": "gemini", "patch": breaking("_get_or_create_vector_store", ConnectionError("overloaded: 529"))})
+            {"rounds": 0, "backups": "gemini", "patch": breaking("_get_or_create_vector_store", ConnectionError("overloaded: 529"))},
+            {"message": asked, "backups": "gemini", "fail": once},
+            {"message": asked, "backups": "gemini", "fail": once,
+             "patch": breaking("_get_or_create_vector_store", TimeoutError("the database timed out"))},
+            {"message": asked, "backups": "gemini", "patch": schema_failed})
 
         def fine(run):
             return run.error is None and "Fake answer" in _text(run)
@@ -1007,6 +1055,17 @@ def section_prompt():
         answer = long_ago.claude[1]["messages"][-1]["content"][0]["content"] if len(long_ago.claude) > 1 else ""
         check('"long ago."' in answer and "Ks7,777" in answer, "chat: an entry the prompt doesn't have is found", answer)
 
+        # ---- a request with look-ups refused outright: once more, with today's prompt
+        check(fine(refused) and _text(refused).count("Fake answer") == 1 and len(refused.claude) == 2 and "tools" in refused.claude[0]
+              and "tools" not in refused.claude[1] and _sent(refused.claude[1]) == today_prompt
+              and isinstance(refused.claude[1]["system"], str) and refused.gemini is None and refused.cooling == [],
+              "prompt: refused with look-ups: the same provider answers today's prompt, once", (refused.error, refused.items[-1:]))
+        check(type(refused_ours.error).__name__ == "ChatServiceError" and len(refused_ours.claude) == 1 and refused_ours.gemini is None
+              and refused_ours.cooling == [], "prompt: ... and our own trouble while building that is not the provider's",
+              (refused_ours.error, refused_ours.cooling))
+        check(_text(cut).startswith("x" * 300 + "\n\n(This answer was cut short") and cut.gemini is None and len(cut.claude) == 1,
+              "chat: text out, then schema_enforcement_failed: a cut-off answer, with the note", (cut.error, _text(cut)[300:]))
+
         # ---- our own trouble is not a provider's
         for what, run in (("a timeout", no_store), ("an error that reads like a provider's", ours)):
             check(type(run.error).__name__ == "ChatServiceError" and not run.claude and run.gemini is None and run.openai is None
@@ -1041,6 +1100,8 @@ def _system_rules():
     for what, words in (
             ("figures may be worked out from totals, never from entries",
              ("a difference, an average or a percentage", "don't add up entries yourself")),
+            ("a few totals of one currency may be added, and he says which",
+             ("add a few totals of one currency and say which ones, but don't add up entries",)),
             ("several categories are one look-up", ("grouped by category",)),
             ("a category comes before a word", ("When a category fits the question, use it",)),
             ("a word's figure names the word", ("say which word a figure is for",))):
@@ -1219,6 +1280,18 @@ def section_stream():
               "stream: leaving after looking_up and before the text gives the chat back and saves nothing", (seen, left[:2], left[3]))
         check(len(left[2]) > 6 and set(left[2][6:]) == {("claude", "cancelled", "chat")},
               "stream: ... and what the requests cost is recorded as cancelled", left[2])
+
+        # ---- the request with look-ups refused: asked again without them, still one chat with one answer
+        stubenv.set_fake_ai(claude={"kind": "bad_request", "times": 1})
+        try:
+            r = c.post("/api/chat/stream", headers=p["h"], json={"message": "And now?", "mode": "advanced"})
+        finally:
+            stubenv.clear_fake_ai()
+        got, after = frames(r.text.split("\n")), state()
+        check(got[-1].get("full_response") == stubenv.FAKE_REPLY and "".join(f["chunk"] for f in got[:-1]) == stubenv.FAKE_REPLY
+              and after[:2] == (3, 3) and after[3] == [*left[3], "And now?", stubenv.FAKE_REPLY]
+              and after[2][len(left[2]):] == [("claude", "used", "chat")],
+              "stream: refused with look-ups: one chat, one answer, one row", (got[-1], after[:2], after[2][len(left[2]):]))
     finally:
         _cleanup(made)
         if admin:

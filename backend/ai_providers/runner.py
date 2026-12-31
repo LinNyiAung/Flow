@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 # What run_stream() sends: one prompt for every target, or a function that makes the prompt for the target tried.
 PromptFor = Prompt | Callable[[Target], Awaitable[Prompt]]
+PromptMaker = Callable[[], Awaitable[Prompt]]
 
 BACKGROUND_ATTEMPTS = 3       # background jobs retry a rate-limited target before moving on
 BACKGROUND_BACKOFF = 5        # seconds; doubled each retry (5, 10)
@@ -66,6 +67,14 @@ def _targets(feature: str) -> Iterator[Target]:
     for t in targets:
         if not _configured(t.provider) or health.is_available(t):
             yield t
+
+
+def _with_second_tries(targets: Iterator[Target], again: list[PromptMaker]) -> Iterator[tuple[Target, PromptMaker | None]]:
+    """The targets, each followed by itself when its first try left in `again` what makes the prompt for a second one."""
+    for t in targets:
+        yield t, None
+        if again:
+            yield t, again.pop()
 
 
 def _effort(feature: str, t: Target) -> str | None:
@@ -301,13 +310,16 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
     Same chain and rules as run(), but the next target is tried only while nothing has been yielded:
     once the first non-empty chunk is out, any error propagates. A refusal or an empty answer before
     the first chunk counts as unusable and moves on (its usage is recorded as "rejected").
+    A request with look-ups that fails before any text with an error of the request itself (the provider may refuse the
+    tools) doesn't end the answer: the same target is asked once more, with Lookups.instead when that is given.
     A stream that ends early after text went out (closed by the consumer, cancelled, or a provider error)
     still records one usage row ("cancelled"; see _cut_short). With look-ups, every request that started has its row,
     text or not: "cancelled" when the consumer left or text went out, "rejected" when the next target is tried.
     `user_id` / `book_id`: as for run().
     """
     failures: list[ProviderFailure] = []
-    for t in _targets(feature):
+    again: list[PromptMaker] = []
+    for t, instead in _with_second_tries(_targets(feature), again):
         client = get_client(t.provider)
         if not client.configured():
             failures.append(_not_configured(t))
@@ -324,7 +336,7 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
             last = final or (in_progress.used() if in_progress.used else None)
             return [*rounds, last] if last else rounds
         try:
-            p = prompt if isinstance(prompt, Prompt) else await prompt(t)
+            p = await instead() if instead else prompt if isinstance(prompt, Prompt) else await prompt(t)
             kwargs = {"effort": _effort(feature, t)}
             if p.lookups is not None and client.supports_lookups:
                 in_progress = kwargs["in_progress"] = RequestInProgress()
@@ -358,6 +370,11 @@ async def run_stream(feature: str, *, user_id: str | None, prompt: PromptFor,
                 raise
             await _rejected(feature, user_id, book_id, t, _combined(cut_short()), failures)
             if f is None:
+                if instead is None and in_progress is not None and p.lookups.instead is not None:
+                    logger.error(f"{t.provider}/{t.model} failed with look-ups, asking again without them: "
+                                 f"{type(e).__name__}: {redact(str(e))}")
+                    again.append(p.lookups.instead)
+                    continue  # asked out there, not here: this error must not be in the chain of the next one
                 raise
             await _record_failure(f)
             failures.append(f)

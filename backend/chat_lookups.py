@@ -2,9 +2,11 @@
 find_entries lists entries, add_up totals them. Both only read, and the book is the server's: no look-up names one.
 
 The answers are plain text for the model to write from. Every figure in them is worked out here, so it never adds up
-entries itself, and each answer says which entries it is about, how many there are and what it leaves out. Input it can
-correct (a name nobody has, a date that isn't one) gets an answer that says how, marked as an error. What people typed
-(descriptions, names) is data: it comes on one line, a description inside quotes.
+entries itself, and each answer says which entries it is about, how many there are and what it leaves out. Nothing but
+this module checks the input: what is clear is taken as meant (an empty value as left out, a number as text, a date with a
+time), and input the model can correct (a name nobody has, a date that isn't one) gets an answer that says how, marked as
+an error. What people typed (descriptions, names) is data: it comes on one line, a description inside quotes, a name
+without the | between an entry's fields.
 
 A family's look-ups never read an account or anyone's personal book: they have no `account`, and neither an answer nor an
 error mentions one. In a personal book there is no `person` or `added_by`.
@@ -56,6 +58,11 @@ def _one_line(value: Any) -> str:
     return text if len(text) <= MAX_DESCRIPTION else text[:MAX_DESCRIPTION] + "…"
 
 
+def _name(value: Any) -> str:
+    """The name of a member or an account, on one line and without the | that parts the fields of an entry."""
+    return _one_line(value).replace("|", "/")
+
+
 def _quoted(value: Any) -> str:
     """The same inside quotes, which the text itself can't close."""
     return '"' + _one_line(value).replace('"', "'") + '"'
@@ -86,16 +93,24 @@ def _that_fit(head: str, lines: Sequence[str]) -> int:
 
 
 # ------------------------------------------------------------------------------------------------- the input
-_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_DAY = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})"
+                  r"(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?)?")   # a time: left out
+
+
+def _given(value: Any) -> Any:
+    """A value of a look-up's input as it was meant: without spaces around it, None when nothing is in it."""
+    return (value.strip() or None) if isinstance(value, str) else value
 
 
 def _day(value: Any) -> Optional[date]:
-    """A date written YYYY-MM-DD (date.fromisoformat takes other ways to write one too)."""
+    """A date written YYYY-MM-DD (date.fromisoformat takes other ways to write one too); the date of one with a time."""
+    value = _given(value)
     if value is None:
         return None
-    if not isinstance(value, str) or not _DAY.fullmatch(value.strip()):
+    written = _DAY.fullmatch(value) if isinstance(value, str) else None
+    if written is None:
         raise ValueError("not a date")
-    return date.fromisoformat(value.strip())
+    return date.fromisoformat(written[1])
 
 
 def _storable(text: str) -> str:
@@ -168,8 +183,9 @@ def _parse(name: str, family: bool, values: Any) -> _Filters:
     takes = ", ".join(model.model_fields)
     if not isinstance(values, dict):
         raise BadInput(f"{name} takes an object with any of: {takes}.")
+    given = {field: _given(value) for field, value in values.items()}
     try:
-        asked = model.model_validate(values)
+        asked = model.model_validate({field: value for field, value in given.items() if value is not None})
     except ValidationError as e:
         hints = {**_HINTS, "group_by": "must be none, category, main_category, month, day or "
                                        + ("person" if family else "account")}
@@ -192,7 +208,7 @@ def _parse(name: str, family: bool, values: Any) -> _Filters:
 def _member_labels(members: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
     """Each member's name as the answers write it (by id): their display name, with what tells them apart when it is
     also someone else's (or "Whole family")."""
-    names = {m["id"]: _one_line(m["display_name"]) for m in members}
+    names = {m["id"]: _name(m["display_name"]) for m in members}
     used = [_key(n) for n in names.values()] + [_key(WHOLE_FAMILY)]
     out: Dict[str, str] = {}
     taken: Set[str] = set()
@@ -221,12 +237,12 @@ class _Book:
 
     def member(self, asked: str, or_whole_family: bool = False) -> Optional[str]:
         """The id of the member called `asked`; None for "Whole family", where that is an answer."""
-        key, labels = _key(asked), self.member_labels
+        key, labels = _key(_name(asked)), self.member_labels
         if or_whole_family and key == _key(WHOLE_FAMILY):
             return None
         found = ([i for i in labels if _key(labels[i]) == key]
-                 or [m["id"] for m in self.members if _key(m["display_name"]) == key]
-                 or [m["id"] for m in self.members if key in _key(m["display_name"])])
+                 or [m["id"] for m in self.members if _key(_name(m["display_name"])) == key]
+                 or [m["id"] for m in self.members if key in _key(_name(m["display_name"]))])
         if len(found) == 1:
             return found[0]
         if found:
@@ -237,7 +253,7 @@ class _Book:
 
     def accounts(self, asked: str) -> List[str]:
         """The ids of the accounts called `asked`: one name can be an account in each currency, and an archived one."""
-        key, names, labels = _key(asked), self.account_names, self.account_labels
+        key, names, labels = _key(_name(asked)), self.account_names, self.account_labels
         found = ([i for i in names if _key(names[i]) == key] or [i for i in labels if _key(labels[i]) == key]
                  or [i for i in names if key in _key(names[i])])
         listed = ", ".join(dict.fromkeys(names[i] for i in (found or names)))
@@ -612,8 +628,9 @@ def _added_up(book: _Book, q: _Question, by: str, totals: Sums, groups: Groups) 
 
 # ------------------------------------------------------------------------------------------------- what the model sees
 def _specs(family: bool) -> Tuple[ToolSpec, ToolSpec]:
-    """The look-ups of a personal or a family book. Limits are in the descriptions and checked here, never schema
-    keywords (minimum, maximum ...): strict tools refuse those. Nothing of the book itself is in a schema."""
+    """The look-ups of a personal or a family book. Limits are in the descriptions, not in schema keywords (minimum,
+    maximum ...): the provider doesn't hold the model to the schema, _parse does and says what is wrong. Nothing of the
+    book itself is in a schema."""
     def text(description: str, **more: Any) -> dict:
         return {"type": "string", "description": description, **more}
 
@@ -680,7 +697,7 @@ async def lookups_for(book_id: str, max_rounds: int) -> Lookups:
         family = await families_db.family_for_book(book_id)
         members = await families_db.list_members(family["id"]) if family else []
         accounts = [] if family else await accounts_db.list_accounts(book_id)
-    names = {a["_id"]: _one_line(a["name"]) for a in accounts}
+    names = {a["_id"]: _name(a["name"]) for a in accounts}
     book = _Book(book_id, family is not None, tuple(members), _member_labels(members), names,
                  {a["_id"]: names[a["_id"]] + (" (archived)" if a["archived_at"] else "") for a in accounts})
 

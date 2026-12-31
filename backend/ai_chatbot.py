@@ -4,7 +4,7 @@ import threading
 import json
 from collections import OrderedDict
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
@@ -1240,7 +1240,8 @@ class FinancialChatbot:
 - To compare periods, look up each one with its own dates, all at the same time. For several categories, one look-up
   grouped by category gives them all.
 - Every total and count comes from the app: use the ones given here and in the look-ups as they are. You may work out
-  a difference, an average or a percentage from them, but don't add up entries yourself: look up the total you need.
+  a difference, an average or a percentage from them, or add a few totals of one currency and say which ones, but
+  don't add up entries yourself: look up the total you need.
 - When a category fits the question, use it. Otherwise search with one short, basic word ("taxi", not "taxis"), and
   say which word a figure is for: it leaves out entries written another way. If nothing is found, try once more with
   the word in the other language (English or Myanmar) or with a category. If there is still nothing, say so plainly,
@@ -1743,7 +1744,8 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                 try:
                     documents = await processor.create_financial_documents(
                         LOOKUP_TIMELINE_ENTRIES, goals=goals, budgets=budgets, summary=summary)
-                    return prompt(chat_context(core_documents(documents), []), await lookups_for(book_id, rounds))
+                    lookups = replace(await lookups_for(book_id, rounds), instead=lambda: ours(full_prompt))
+                    return prompt(chat_context(core_documents(documents), []), lookups)
                 except Exception as e:  # he can still answer without looking things up
                     print(f"⚠️ Chat without look-ups: {type(e).__name__}: {redact(str(e))}")
                     return await made_once(full_prompt)
@@ -1756,16 +1758,20 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                     made[make] = await make()
                 return made[make]
 
-            async def prompt_for(target: Target) -> Prompt:
-                """The prompt for the provider about to be tried, made when the first one needs it."""
-                can_look_up = rounds > 0 and get_client(target.provider).supports_lookups
+            async def ours(make) -> Prompt:
+                """made_once, for the runner."""
                 try:
-                    return await made_once(lookup_prompt if can_look_up else full_prompt)
+                    return await made_once(make)
                 except Exception as e:
                     print(f"❌ Error building the chat prompt: {type(e).__name__}: {redact(str(e))}")
                 # Our own trouble. Raised out here, without the cause: the runner reads the whole chain, and would take
                 # a database timeout in it for the provider's.
                 raise ChatServiceError()
+
+            async def prompt_for(target: Target) -> Prompt:
+                """The prompt for the provider about to be tried, made when the first one needs it."""
+                can_look_up = rounds > 0 and get_client(target.provider).supports_lookups
+                return await ours(lookup_prompt if can_look_up else full_prompt)
 
             # The runner falls back to a backup only before the first chunk; after that a failure propagates
             # (it never stitches two providers' text together). aclosing: if our consumer stops early (client

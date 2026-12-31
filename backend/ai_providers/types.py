@@ -41,6 +41,9 @@ class Lookups:
     run: Callable[[str, dict], Awaitable[tuple[str, bool]]]
     max_rounds: int = 4   # after this many rounds of look-ups the model has to answer
     max_calls: int = 6    # look-ups in one round; the rest get an error
+    # The prompt without look-ups to send when the provider refuses the request because of them (see runner.run_stream).
+    # Its failure is ours: it must not raise what reads like a provider's error.
+    instead: "Callable[[], Awaitable[Prompt]] | None" = None
 
 
 @dataclass

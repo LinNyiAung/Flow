@@ -35,11 +35,23 @@ MAX_RETRIES = 1
 # ("Let me check...") is then dropped instead of shown.
 HOLD_BACK_CHARS = 240
 
+# The provider gave up on a look-up's input that didn't fit its schema: there is no answer, as with a refusal.
+SCHEMA_FAILED = "schema_enforcement_failed"
+_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "tool_use": "stop", "max_tokens": "length", "refusal": "refusal",
+           SCHEMA_FAILED: "refusal", None: "stop"}
+_logged_reasons: set[str] = set()   # the stop reasons not in _FINISH that were logged
+
 logger = logging.getLogger(__name__)
 
 
 def map_finish(raw) -> str:
-    return {"max_tokens": "length", "refusal": "refusal"}.get(raw, "stop")
+    """A stop reason as one of Completion.finish. One not known here is a normal end, and is logged once."""
+    if raw in _FINISH:
+        return _FINISH[raw]
+    if raw not in _logged_reasons:
+        _logged_reasons.add(raw)
+        logger.warning(f"Unknown stop reason from Claude, taken as a normal end: {redact(str(raw))}")
+    return "stop"
 
 
 def text_of(message) -> str:
@@ -106,10 +118,13 @@ def _used_so_far(stream, prompt: Prompt) -> Completion:
 def _turn(message) -> tuple[list, list]:
     """(blocks to send back, look-ups asked for) of an answer. The blocks go back unchanged, thinking included. When
     another model took over half-way (a `fallback` block), the thinking and the look-ups before the last such block
-    belong to the model that declined: they are neither sent back nor counted."""
+    belong to the model that declined: they are neither sent back nor counted. A look-up whose input is no object goes
+    back with an empty one (the provider refuses anything else); it is still run as it came, to get its error."""
     blocks = list(message.content)
     start = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=0)
-    echo = [b for i, b in enumerate(blocks)
+    echo = [{"type": "tool_use", "id": b.id, "name": b.name, "input": {}}
+            if b.type == "tool_use" and not isinstance(b.input, dict) else b
+            for i, b in enumerate(blocks)
             if i >= start or b.type not in ("thinking", "redacted_thinking", "tool_use")]
     return echo, [b for b in blocks[start:] if b.type == "tool_use"]
 
@@ -205,10 +220,13 @@ class ClaudeClient:
         longer than HOLD_BACK_CHARS or the request ends without asking for a look-up. What is still held when it does
         ask is dropped, also when the look-up is cut off and never runs: "Let me check..." is not an answer. Nor is the
         start of a refused one, unless text of this stream went out before. Text already sent is followed by a blank
-        line before the look-ups run."""
+        line before the look-ups run.
+
+        The tools are not `strict`: the look-ups check their input themselves and say what is wrong with it, and strict
+        tools bring failures of their own (a schema the provider finds too complex, SCHEMA_FAILED)."""
         kwargs = self._request(model, prompt, effort)
-        kwargs["tools"] = [{"name": s.name, "description": s.description, "input_schema": strict_schema(s.schema),
-                            "strict": True} for s in lookups.specs]
+        kwargs["tools"] = [{"name": s.name, "description": s.description, "input_schema": strict_schema(s.schema)}
+                           for s in lookups.specs]
         rounds, any_sent = 0, False
         while True:
             if rounds >= lookups.max_rounds:
@@ -235,6 +253,8 @@ class ClaudeClient:
             if not uses or final.stop_reason != "tool_use" or rounds >= lookups.max_rounds:
                 if held and not sent and not uses and (any_sent or done.finish != "refusal"):
                     yield held
+                if any_sent and final.stop_reason == SCHEMA_FAILED:
+                    done.finish = "length"  # what went out stays, as an answer that was cut off
                 yield done
                 return
             if sent:

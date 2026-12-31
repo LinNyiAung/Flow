@@ -48,7 +48,7 @@
 - `runner.PromptFor = Prompt | Callable[[Target], Awaitable[Prompt]]`; `run_stream(feature, *, user_id, prompt: PromptFor, book_id=None)` yields `str | LookupRound | RunResult[str]`. `RunResult.completion` has the summed tokens and `requests` = every request, when there was more than one.
 
 Rules the signatures don't show:
-- One look-up request: `tools=[{"name","description","input_schema": strict_schema(schema),"strict": True}]`. With `cache_system`, `system=[{"type":"text","text":...,"cache_control":{"type":"ephemeral"}}]`.
+- One look-up request: `tools=[{"name","description","input_schema": strict_schema(schema)}]`, without `strict` (changed after the final review: it said `"strict": True`; our own check of the input is the only gate). With `cache_system`, `system=[{"type":"text","text":...,"cache_control":{"type":"ephemeral"}}]`.
 - With look-ups, iterate the stream's events (`async for event in s`): `event.type == "text"` carries `event.text`. Hold back per spec; flush what is held when the request ends without look-ups to run. Without `lookups` keep today's `text_stream` path untouched.
 - Look-ups run only when `stop_reason == "tool_use"`. After them append `{"role":"assistant","content":<the message's blocks, unchanged>}` and one user message with a `tool_result` per `tool_use` (same ids, `is_error` when so). Thinking blocks go back unchanged.
 - A server-side fallback leaves a `fallback` block in the content: when echoing, drop `thinking`, `redacted_thinking` and `tool_use` blocks before the last `fallback` block, keep the rest and the `fallback` block in place; run only the `tool_use` blocks after it.
@@ -58,7 +58,7 @@ Rules the signatures don't show:
 
 - [ ] **Step 1: The fake.** In `stubenv`, `_FakeClaudeStream` also supports `async for event in s` (events `_ns(type="text", text=part)` for the same parts and delays) and look-ups: when the request has `tools` and the first user message contains `STUB_LOOKUPS <json>` (one line: a list of rounds, each a list of `{"name","input"}` or `{"text": "..."}` items), the request with n assistant messages so far answers with round n's blocks (`text` / `tool_use` with ids `toolu_fake_<n>_<i>`), `stop_reason="tool_use"`; past the last round, or with `tool_choice.type == "none"`, the normal answer. Keep every request's kwargs of a run in `CLAUDE_REQUESTS` (list, cleared by `clear_claude_requests()`).
 - [ ] **Step 2: Failing checks** in `lookup_checks`, each its own `check(...)`:
-  1. a two-round run yields two `LookupRound`s, then the normal reply; the second request's messages hold the assistant blocks unchanged and `tool_result`s with matching ids; the tools are strict; `cache_system` marks the system block
+  1. a two-round run yields two `LookupRound`s, then the normal reply; the second request's messages hold the assistant blocks unchanged and `tool_result`s with matching ids; the tools are not strict (changed after the final review: they were); `cache_system` marks the system block
   2. two calls in one round run at the same time (each waits for the other's start) and their results keep their order
   3. a short preamble before a look-up never reaches the consumer; a preamble of 300 characters does, followed by "\n\n"; a 30-character final answer arrives
   4. `max_rounds=1` with a stub asking for two rounds: the second request has `tool_choice {"type":"none"}` and answers
