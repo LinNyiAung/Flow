@@ -39,7 +39,7 @@ void main() {
     my.financialGoals,
     my.outflowAnalytics,
     my.inflowAnalytics,
-    my.allTransactionsTitle,
+    my.transactions,
     my.financialReports,
   ]) {
     testWidgets('Myanmar 360: "$title" shows in full inside the bar', (tester) async {

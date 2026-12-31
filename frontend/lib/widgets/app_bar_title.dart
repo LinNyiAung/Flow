@@ -29,6 +29,16 @@ class AppBarTitle extends StatelessWidget {
   static double wantedWidth(BuildContext context, String text) =>
       _TwoLines.of(context, text, const TextStyle()).width;
 
+  /// The room [text] needs on one line at that smaller size. From inside an
+  /// app bar's title.
+  static double oneLineWidth(BuildContext context, String text) {
+    final base = DefaultTextStyle.of(context).style;
+    final painter = _painter(context, text, base.copyWith(fontSize: (base.fontSize ?? 22) * wrappedScale));
+    final width = painter.width.ceilToDouble();
+    painter.dispose();
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(

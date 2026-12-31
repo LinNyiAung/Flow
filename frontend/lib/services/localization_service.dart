@@ -233,7 +233,6 @@ class AppLocalizations {
       'errorStopRecording': 'Failed to stop recording:',
 
       // Additions for Transactions List Screen
-      'allTransactionsTitle': 'All Transactions',
       'filtersSectionTitle': 'Filters',
       'transactionTypeFilterLabel': 'Transaction Type:',
       'filterChipAll': 'All',
@@ -1784,7 +1783,6 @@ class AppLocalizations {
       'errorStopRecording': 'အသံသွင်းခြင်း ရပ်ရန် မအောင်မြင်ပါ:',
 
       // Additions for Transactions List Screen
-      'allTransactionsTitle': 'ငွေစာရင်းသွင်းမှုများ အားလုံး',
       'filtersSectionTitle': 'စစ်ထုတ်မှုများ',
       'transactionTypeFilterLabel': 'ငွေစာရင်းသွင်းမှု အမျိုးအစား:',
       'filterChipAll': 'အားလုံး',
@@ -3338,7 +3336,6 @@ class AppLocalizations {
 
 
   // Transactions List Screen Getters
-  String get allTransactionsTitle => translate('allTransactionsTitle');
   String get filtersSectionTitle => translate('filtersSectionTitle');
   String get transactionTypeFilterLabel => translate('transactionTypeFilterLabel');
   String get filterChipAll => translate('filterChipAll');

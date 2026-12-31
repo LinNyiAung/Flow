@@ -25,16 +25,25 @@ class BookChip extends StatelessWidget {
   /// Never wider than this share of the screen.
   static const double maxScreenShare = 0.4;
 
-  /// With less room than this the chip drops the name and keeps its icon and
+  /// With less room than this the chip drops a name that has to be cut (and
+  /// "Personal" whenever it has to be cut) and keeps its icon and
   /// ▾ (the sheet and the screen-reader label still name the book).
   static const double compactBelow = 80;
 
   /// The width of that small chip.
   static const double compactWidth = 52;
 
-  /// With less room than this (but enough for the name) the ▾ goes first; a
-  /// read-only family's lock always stays.
+  /// With less room than this a name that has to be cut goes without the ▾. (A
+  /// name that is whole only without it always does.) A read-only family's
+  /// lock always stays.
   static const double caretBelow = 120;
+
+  static const double _side = 8;
+  static const double _icon = 16;
+  static const double _iconGap = 5;
+  static const double _trailingGap = 2;
+  static const double _lock = 14;
+  static const double _caret = 18;
 
   /// The space the chip keeps after itself, outside [maxWidth].
   static const double outerPadding = 4;
@@ -54,20 +63,50 @@ class BookChip extends StatelessWidget {
     return family != null && books != null && family.inFamily;
   }
 
+  /// The open book's name, as the chip shows it.
+  static String _name(BuildContext context) => Provider.of<BookModeProvider>(context).isFamily
+      ? (Provider.of<FamilyProvider>(context).family?.name ?? '')
+      : AppLocalizations.of(context).bookPersonal;
+
+  static TextStyle _nameStyle(BuildContext context) =>
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface);
+
+  /// The width of the chip with the whole name, without the ▾ (but with a
+  /// read-only family's lock). Call it from `build` (it listens).
+  static double wholeWidth(BuildContext context) {
+    final painter = TextPainter(
+      // The chip is a Material, which starts its text from bodyMedium.
+      text: TextSpan(text: _name(context), style: Theme.of(context).textTheme.bodyMedium?.merge(_nameStyle(context))),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    // Whole pixels up, so that rounding never cuts the last letter.
+    final name = painter.width.ceilToDouble();
+    painter.dispose();
+    return _side + _icon + _iconGap + name + (isFamilyReadOnly(context) ? _trailingGap + _lock : 0) + _side;
+  }
+
+  /// The most the chip may take, whatever room the bar has.
+  static double mostWidth(BuildContext context) => MediaQuery.sizeOf(context).width * maxScreenShare;
+
   @override
   Widget build(BuildContext context) {
     if (!shows(context)) return const SizedBox.shrink();
-    final family = Provider.of<FamilyProvider>(context);
     final books = Provider.of<BookModeProvider>(context);
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final name = books.isFamily ? (family.family?.name ?? '') : l.bookPersonal;
+    final name = _name(context);
     final readOnly = isFamilyReadOnly(context);
-    final width = min(maxWidth ?? double.infinity, MediaQuery.sizeOf(context).width * maxScreenShare);
-    final compact = width < compactBelow;
+    final width = min(maxWidth ?? double.infinity, mostWidth(context));
+    final whole = wholeWidth(context);
+    // "Perso…" says no more than its icon; a cut family name still does.
+    final cut = width < whole;
+    final compact = cut && (width < compactBelow || !books.isFamily);
+    final caretFits = width >= whole + _trailingGap + _caret;
     final trailing = readOnly
         ? Icons.lock_rounded
-        : (compact || width >= caretBelow ? Icons.expand_more_rounded : null);
+        : (compact || caretFits || (cut && width >= caretBelow) ? Icons.expand_more_rounded : null);
     void open() => showBookSheet(context, routeName: routeName);
 
     return Padding(
@@ -88,29 +127,29 @@ class BookChip extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 onTap: open,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+                  padding: const EdgeInsets.fromLTRB(_side, 7, _side, 7),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         books.isFamily ? Icons.family_restroom_rounded : Icons.person_rounded,
-                        size: 16,
+                        size: _icon,
                         color: AppTheme.accentFor(context),
                       ),
                       if (!compact) ...[
-                        const SizedBox(width: 5),
+                        const SizedBox(width: _iconGap),
                         Flexible(
                           child: Text(
                             name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                            style: _nameStyle(context),
                           ),
                         ),
                       ],
                       if (trailing != null) ...[
-                        const SizedBox(width: 2),
-                        Icon(trailing, size: readOnly ? 14 : 18, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: _trailingGap),
+                        Icon(trailing, size: readOnly ? _lock : _caret, color: scheme.onSurfaceVariant),
                       ],
                     ],
                   ),
@@ -129,7 +168,8 @@ class BookChip extends StatelessWidget {
 /// to be read (at least [AppBarTitle.minWidth], 40% of the slot, and what its
 /// words need on two lines); the chip gets what is left, up
 /// to [BookChip.maxScreenShare] of the screen, and drops the name when that is
-/// too little. With no family it is just the title.
+/// too little. A title that fits on one (smaller) line beside the chip's whole
+/// name stays on one line. With no family it is just the title.
 class BookAppBarTitle extends StatelessWidget {
   const BookAppBarTitle(this.title, {super.key, required this.routeName});
 
@@ -151,7 +191,11 @@ class BookAppBarTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!BookChip.shows(context)) return AppBarTitle(title);
     return LayoutBuilder(builder: (context, constraints) {
-      final chip = BookChip(routeName: routeName, maxWidth: chipRoom(constraints.maxWidth, wanted: AppBarTitle.wantedWidth(context, title)));
+      final oneLine = AppBarTitle.oneLineWidth(context, title);
+      final nameWidth = min(BookChip.wholeWidth(context), BookChip.mostWidth(context));
+      final besideName = oneLine + _gap + nameWidth + BookChip.outerPadding <= constraints.maxWidth;
+      final wanted = besideName ? oneLine : AppBarTitle.wantedWidth(context, title);
+      final chip = BookChip(routeName: routeName, maxWidth: chipRoom(constraints.maxWidth, wanted: wanted));
       return Row(
         children: [
           Expanded(child: AppBarTitle(title)),

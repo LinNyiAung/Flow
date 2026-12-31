@@ -466,7 +466,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       drawerEnableOpenDragGesture: true,
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       appBar: AppBar(
-        title: BookAppBarTitle(localizations.allTransactionsTitle, routeName: '/transactions'),
+        // With two buttons in the bar the book chip needs the bar's empty space
+        // after the title too, or "Personal" is cut on a 390 px phone.
+        titleSpacing: 0,
+        title: Padding(
+          padding: const EdgeInsetsDirectional.only(start: NavigationToolbar.kMiddleSpacing),
+          child: BookAppBarTitle(localizations.transactions, routeName: '/transactions'),
+        ),
         leading: IconButton(
           tooltip: localizations.openMenu,
           icon: Icon(Icons.menu_rounded),
