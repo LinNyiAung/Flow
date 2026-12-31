@@ -141,13 +141,20 @@ def _rows(c: Completion, outcome: str) -> list[tuple[Completion, str]]:
 async def _track(feature: str, user_id: str | None, book_id: str | None, t: Target, c: Completion,
                  fallback_from: str | None, outcome: str, unowned: bool = False) -> None:
     """The usage rows for this answer, recorded on the person (user_id) or a family book (book_id); nothing without
-    either, unless `unowned` (the admin panel's Try it): then with both NULL."""
+    either, unless `unowned` (the admin panel's Try it): then with both NULL.
+
+    `fallback_from` marks a backup's answer, and the backups' answers are counted by it (sql.ai_usage.backup_answer_counts):
+    of an answer's requests only the last one that wasn't rejected carries it, the one that gave the answer. Rejected
+    ones aren't counted and keep it."""
     if not (user_id or book_id or unowned):
         return
-    for r, row_outcome in _rows(c, outcome):
+    rows = _rows(c, outcome)
+    answered = max((i for i, (_, o) in enumerate(rows) if o != "rejected"), default=None)
+    for i, (r, row_outcome) in enumerate(rows):
         await track_ai_usage(user_id, FEATURES[feature].usage_type, AIProviderType(t.provider), t.model,
                              r.input_tokens, r.output_tokens, r.input_tokens + r.output_tokens,
-                             fallback_from=fallback_from, audio_seconds=r.audio_seconds,
+                             fallback_from=fallback_from if i == answered or row_outcome == "rejected" else None,
+                             audio_seconds=r.audio_seconds,
                              audio_input_tokens=r.audio_input_tokens, cached_input_tokens=r.cached_input_tokens,
                              cache_write_tokens=r.cache_write_tokens, served_model=r.served_model,
                              cost_estimated=r.estimated, outcome=row_outcome, book_id=book_id, unowned=unowned)

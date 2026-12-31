@@ -20,9 +20,11 @@ Sections:
   period -- period_of.
   prompt -- what the chat sends (in-process, the fake AI): the short prompt with look-ups, today's prompt without them or
     for a provider that has none, the backup's, our own trouble while building one, a family's question.
-  stream -- the chat over HTTP: the looking_up frame, history, usage and allowance, leaving while he looks.
+  stream -- the chat over HTTP: the looking_up frame (never after text), history, usage and allowance, leaving while he
+    looks.
 """
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -824,8 +826,10 @@ JUNE = {"date_from": "2026-06-01", "date_to": "2026-06-30"}
 
 
 def _stub(*rounds):
-    """The line that makes the fake AI ask for these rounds of look-ups, each a list of (name, input)."""
-    return "STUB_LOOKUPS " + json.dumps([[{"name": n, "input": i} for n, i in calls] for calls in rounds])
+    """The line that makes the fake AI ask for these rounds of look-ups, each a list of (name, input) or, for text it
+    writes first, {"text": ...}."""
+    return "STUB_LOOKUPS " + json.dumps([[c if isinstance(c, dict) else {"name": c[0], "input": c[1]} for c in calls]
+                                         for calls in rounds])
 
 
 def _chats(p, *runs, book=None):
@@ -959,7 +963,7 @@ def section_prompt():
         check(isinstance(request["system"], list) and request["system"][0].get("cache_control") == {"type": "ephemeral"},
               "prompt: ... and its system prompt is marked for caching", str(request["system"])[:200])
         check(LOOK in system and "Look before you say that you can't see something" in system
-              and "say so plainly, and for which dates" in system and "The last time of something" in system and "🔴 TODAY" in system,
+              and "say so plainly, and for which dates" in " ".join(system.split()) and "The last time of something" in system and "🔴 TODAY" in system,
               "prompt: ... and says what he can look up and when", system[2800:5200])
         for gone in (FULL, "chronological index", "It is NOT every entry", "records that best match", "if you must add",
                      "individual goal details", "individual budget details"):
@@ -1009,6 +1013,7 @@ def section_prompt():
               and no_look.cooling == [], "prompt: look-ups that can't be made: today's prompt answers", (no_look.error, no_look.cooling))
 
         _system_rules()
+        _without_lookups_as_before()
         _family_prompt(c, made)
         _try_it()
     finally:
@@ -1029,7 +1034,75 @@ def _system_rules():
               and not any(name in text for name in ("find_entries", "add_up", "group_by")),
               f"rules ({style}, {'family' if family else 'personal'}): complete, no AI company, no look-up's own name")
         check(("by the person it was for" in text) == family, f"rules ({style}, {'family' if family else 'personal'}): people only in a family")
+    personal, family = (" ".join(prompts[i][2].split()) for i in (0, 1))
+    for what, words in (
+            ("figures may be worked out from totals, never from entries",
+             ("a difference, an average or a percentage", "don't add up entries yourself")),
+            ("several categories are one look-up", ("grouped by category",)),
+            ("a category comes before a word", ("When a category fits the question, use it",)),
+            ("a word's figure names the word", ("say which word a figure is for",))):
+        check(all(w in personal and w in family for w in words), f"rules: {what}", [w for w in words if w not in personal])
+    check("Entries in the TRANSACTION TIMELINE say who added them (\"Added by\"), not who they were for; an entry you looked up says both"
+          in family and "It doesn't say who the entry was for" not in family,
+          "rules: a family's timeline says who added an entry, a look-up also who it was for", family.split("FAMILY MODE")[1])
+
+    # The app's own week, not a second one written down in the rules.
+    async def weeks():
+        import ai_chatbot as ac
+        real, out = ac.current_week_to_date_range, [ac.financial_chatbot._build_system_prompt("today", lookups=True)]
+        ac.current_week_to_date_range = lambda tz, now=None: (datetime(2026, 6, 7), datetime(2026, 6, 9))  # from a Sunday
+        try:
+            return out + [ac.financial_chatbot._build_system_prompt("today", lookups=True)]
+        finally:
+            ac.current_week_to_date_range = real
+    now, moved = _backend_async(weeks)
+    check("weeks start on Monday" in now and "weeks start on Sunday" in moved and "Monday" not in moved,
+          "rules: weeks start on the day of the app's \"This week so far\"", re.findall(r".*[Ww]eeks start.*", now + moved))
     check("look" not in old_family.split("FAMILY MODE")[1].lower(), "rules: a family's without look-ups say nothing of them")
+
+
+# The prompts without look-ups for the fixed input below, as they were before he could look things up (sha256). They serve
+# the providers without look-ups and chat_lookup_rounds 0. A check that fails after a wanted change of those prompts
+# prints the new values; after a change of the look-ups it has found a mistake.
+AS_BEFORE = {
+    "personal system": "41e12acec64756a41ccb14669b60b6cd6835975f5026ba02f2ee0abc8c744e03",
+    "personal question": "f64f0a5858ae7cb649b628582df18d5f9f50254e9e039603cd89e9c6b7b138ca",
+    "family system": "57bc2f8935a947da6ddd39c4929925ccd270e3c50b839ae505c6604633b5cb17",
+    "family question": "c12c5d525e5d404c931e19dc90f7ff8eff37c31117761ecba02871a1cafd718a",
+}
+
+
+def _without_lookups_as_before():
+    async def build():
+        import currency_list
+        from ai_chatbot import financial_chatbot as bot
+        saved, today = currency_list.all(), "Friday, June 12, 2026"
+        currency_list._reset()
+        budget = {"name": "Food", "start_date": date(2026, 6, 1), "end_date": date(2026, 6, 30), "total_spent": 85000,
+                  "total_budget": 100000}
+        goals = [{"status": "active", "current_amount": 20000}, {"status": "achieved", "current_amount": 5000}]
+        summary = {"currencies": {"mmk": {"balance": 300000, "total_inflow": 900000, "total_outflow": 600000},
+                                  "usd": {"balance": 12.5, "total_inflow": 20, "total_outflow": 7.5}},
+                   "accounts": ["Cash: Ks100,000", "KBZPay: Ks200,000"]}
+        periods = [{"label": "This week so far", "from": date(2026, 6, 8), "to": date(2026, 6, 12), "currencies": {}, "top_spending": {}},
+                   {"label": "Last month", "from": date(2026, 5, 1), "to": date(2026, 5, 31),
+                    "currencies": {"mmk": {"income": 400000, "spending": 250000}},
+                    "top_spending": {"mmk": [("Food & Daily Living > Groceries", 90000), ("Transportation > Taxi", 30000)]}}]
+        out = {}
+        try:
+            for who, family in (("personal", ""), ("family", "Family name: Test family\nMembers: Mum (owner), Dad")):
+                out[f"{who} system"] = "\n=====\n".join(
+                    bot._build_system_prompt(today, style, bool(family), personality="Kind.", myanmar="Plain.")
+                    for style in ("normal", "concise", "explanatory"))
+                out[f"{who} question"] = bot._build_user_prompt(
+                    {"name": "Mum", "language": "my", "default_currency": "mmk"}, summary, {"goals_by_currency": {"mmk": goals}},
+                    {"budgets_by_currency": {"mmk": {"budgets": [budget], "active_count": 1}}}, "CONTEXT", "User: hello",
+                    "How much did I spend?", today, family, periods)
+        finally:
+            currency_list._set(saved)
+        return {what: hashlib.sha256(text.encode("utf-8")).hexdigest() for what, text in out.items()}
+    for what, got in _backend_async(build).items():
+        check(got == AS_BEFORE[what], f"prompt: without look-ups the {what} prompt is the one from before, to the letter", got)
 
 
 def _family_prompt(c, made):
@@ -1110,6 +1183,22 @@ def section_stream():
         check((chats, advanced) == (1, 1), "stream: one question is one chat, whatever he looks up", (chats, advanced))
         check(rows == [("claude", "used", "chat")] * 3, "stream: one usage row for each request, on the person asking", rows)
 
+        # ---- text long enough to go out before a round: the app shows the answer by then, so it isn't told of that round
+        before = "I'll look at both months. " * 12
+        question = "And May? " + _stub([("add_up", JUNE)], [{"text": before}, ("add_up", {"date_from": "2026-05-01"})])
+        r = c.post("/api/chat/stream", headers=p["h"], json={"message": question, "mode": "advanced"})
+        got = frames(r.text.split("\n"))
+        kinds = ["looking_up" if "looking_up" in f else "text" if f.get("chunk") else "done" if f.get("done") else "meta" for f in got]
+        check(len(before) > 240 and kinds[:3] == ["meta", "looking_up", "text"] and kinds.count("looking_up") == 1
+              and kinds[-1] == "done" and "text" in kinds[3:] and got[1].get("looking_up") == JUNE,
+              "stream: no looking_up once text went out", kinds)
+        check(got[-1].get("full_response") == "".join(f["chunk"] for f in got[:-1])
+              and got[-1]["full_response"].startswith(before.strip()) and got[-1]["full_response"].endswith(stubenv.FAKE_REPLY),
+              "stream: ... and all of the text is the answer", got[-1])
+        chats, advanced, rows, history = state()
+        check((chats, advanced, len(rows), len(history)) == (2, 2, 6, 4), "stream: ... one more chat, its three requests recorded",
+              (chats, advanced, rows, len(history)))
+
         # ---- leaving while he looks: before any text the chat is given back, what was billed is recorded
         stubenv.set_fake_ai(claude="slow")
         seen = []
@@ -1123,9 +1212,9 @@ def section_stream():
         finally:
             stubenv.clear_fake_ai()
         left = state()
-        check(len(seen) == 2 and left[:2] == (1, 1) and left[3] == history,
+        check(len(seen) == 2 and left[:2] == (2, 2) and left[3] == history,
               "stream: leaving after looking_up and before the text gives the chat back and saves nothing", (seen, left[:2], left[3]))
-        check(len(left[2]) > 3 and set(left[2][3:]) == {("claude", "cancelled", "chat")},
+        check(len(left[2]) > 6 and set(left[2][6:]) == {("claude", "cancelled", "chat")},
               "stream: ... and what the requests cost is recorded as cancelled", left[2])
     finally:
         _cleanup(made)

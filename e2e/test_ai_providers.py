@@ -2839,10 +2839,13 @@ async def _lookup_client_checks():
 
 
 async def _lookup_runner_checks(uid):
+    from datetime import UTC, datetime
+
     from sqlalchemy import select
 
     from ai_providers import health, runner, settings
     from ai_providers.types import FeatureSetting, LookupRound, Prompt, Target
+    from sql import ai_usage as ai_usage_db
     from sql.db import fetch_all
     from sql.tables import ai_usage
 
@@ -3034,6 +3037,33 @@ async def _lookup_runner_checks(uid):
         check(err is not None and [type(x) for x in items] == [str, str, LookupRound]
               and rows == [("claude", "cancelled", None, *REAL), *second],
               f"run_stream_lookups: {kind} after a round's text raises; 'cancelled' for what started", (err, rows))
+
+    # a backup that looks things up gives one answer: only the request that gave it names the provider that failed
+    async def with_backup():
+        """start(), with Claude as Gemini's backup; the moment before anything is recorded."""
+        await start(gemini="server")
+        await settings.save_panel("chat", FeatureSetting(Target("gemini", "gemini-2.5-flash"), (claude_main.main, Target(
+            "openai", "gpt-4o-mini")), "panel"), "lookups@x")
+        return datetime.now(UTC)
+
+    async def counted(since):
+        return await ai_usage_db.backup_answer_counts(since)
+    since = await with_backup()
+    items = [x async for x in stream(_lookup_prompt(two_rounds, _found))]
+    rows, n = await new_rows(), await counted(since)
+    check(rows == [("claude", "used", None, *REAL)] * 2 + [("claude", "used", "gemini", *REAL)]
+          and items[-1].fallback_from == "gemini" and n == {"gemini": 1},
+          "backup_answers: a backup's answer after two rounds of look-ups counts as one", (rows, n))
+    since = await with_backup()
+    await until(_lookup_prompt(two_rounds, _found), lambda x: isinstance(x, str))
+    rows, n = await new_rows(), await counted(since)
+    check(rows == [("claude", "cancelled", None, *REAL)] * 2 + [("claude", "cancelled", "gemini", *REAL)] and n == {"gemini": 1},
+          "backup_answers: ... and as one when it was cut short", (rows, n))
+    since = await with_backup()
+    items = [x async for x in stream(_lookup_prompt([[_find("a")]], failing("refusal")))]
+    rows, n = await new_rows(), await counted(since)
+    check(rows == [("claude", "rejected", "gemini", *REAL)] * 2 + [("openai", "used", "gemini", *REAL)] and n == {"gemini": 1},
+          "backup_answers: a backup's rejected look-ups don't count, the next one's answer does", (rows, n))
 
     # 10. a prompt made per target
     made = []

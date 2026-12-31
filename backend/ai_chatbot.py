@@ -1193,19 +1193,22 @@ class FinancialChatbot:
                                           myanmar=myanmar)
         if not family:
             return prompt
-        prompt += """
+        if lookups:
+            added_by = """- Entries in the TRANSACTION TIMELINE say who added them ("Added by"), not who they were for; an entry you looked up says both. When asked who added or entered something, go by that. An entry that doesn't say: say it isn't recorded."""
+        else:
+            added_by = """- Entries say who added them ("Added by"): use it when asked who added or entered something. It doesn't say who the entry was for. An entry without it: say it isn't recorded."""
+        prompt += f"""
 
 👨‍👩‍👧 FAMILY MODE:
 - You are answering about the user's family book (shared household money), not their personal money.
 - All the financial data you are given is the family book's: the household's shared wallet, budgets and goals. You never see any member's personal money; if asked about it, say that in Family mode you can only see the family book.
 - "We", "us" and "our" mean the family. Use the FAMILY section for the members and for spending per person (counted by who it was for, not who added it).
-- Entries say who added them ("Added by"): use it when asked who added or entered something. It doesn't say who the entry was for. An entry without it: say it isn't recorded.
+{added_by}
 - Moves between accounts and the family wallet are not income or spending: never count them as either.
 - You only see the family wallet's balance. A member who paid a family bill from their own account just made a family expense; you never know which account."""
         if lookups:
             prompt += """
-- The FAMILY section covers this month. For spending on someone in other dates, or what it went on, look it up by the person it was for.
-- An entry you looked up says who it was for and who added it."""
+- The FAMILY section covers this month. For spending on someone in other dates, or what it went on, look it up by the person it was for."""
         return prompt
 
     @staticmethod
@@ -1227,18 +1230,21 @@ class FinancialChatbot:
 - NEVER confuse older transactions with newer ones""", """- For "latest/recent" queries, ALWAYS check the chronological index FIRST
 - For goal-related queries, check the goals overview and individual goal details
 - For budget-related queries, check the budgets overview and individual budget details""")
+        week_start = current_week_to_date_range(timezone.utc)[0].strftime("%A")  # of "This week so far"; the same in every zone
         return (f"""📂 THE DATA YOU HAVE, AND WHAT YOU CAN LOOK UP (most important):
 - The Quick Overview and INCOME AND SPENDING BY PERIOD (this week so far, this month so far, last month) are
   computed by the app: when they already have the figure asked for, answer with it straight away.
 - FINANCIAL DATA has the summary, the goals and budgets, and only the newest {LOOKUP_TIMELINE_ENTRIES} entries. The book can have many more.
 - For anything else about income or spending, look it up: you can find entries and total them, for any dates, by
   words, category, amount and more. Look before you say that you can't see something.
-- To compare periods, look up each one with its own dates, all at the same time.
-- Every total and count comes from the app: use the ones given here and in the look-ups as they are. If you need
-  another sum of entries, look it up; don't add up entries yourself.
-- Search with one short, basic word ("taxi", not "taxis"). If nothing is found, try its category or the word in
-  the other language (English or Myanmar) once. If there is still nothing, say so plainly, and for which dates you
-  looked. Never guess or fill in.
+- To compare periods, look up each one with its own dates, all at the same time. For several categories, one look-up
+  grouped by category gives them all.
+- Every total and count comes from the app: use the ones given here and in the look-ups as they are. You may work out
+  a difference, an average or a percentage from them, but don't add up entries yourself: look up the total you need.
+- When a category fits the question, use it. Otherwise search with one short, basic word ("taxi", not "taxis"), and
+  say which word a figure is for: it leaves out entries written another way. If nothing is found, try once more with
+  the word in the other language (English or Myanmar) or with a category. If there is still nothing, say so plainly,
+  and for which dates you looked. Never guess or fill in.
 - Look-ups cover income and spending entries only. If the question needs something else that isn't given here (a move
   between accounts, a past budget, someone else's money), say you can't see it here and where in the app they can look.
 - A figure in an earlier message can be out of date: take it from the data or look it up again.
@@ -1247,7 +1253,7 @@ class FinancialChatbot:
 - Transaction #1 in it is ALWAYS the most recent
 - Look for visual indicators like "🔴 TODAY" or "days ago"
 - The last time of something that isn't in the timeline (a shop, a category): look it up, newest first
-- Work out the dates to look up from today's date; a month named without a year is the most recent one
+- Work out the dates to look up from today's date: weeks start on {week_start}, and a month named without a year is the most recent one
 - NEVER confuse older transactions with newer ones""", """- For "latest/recent" queries, check the TRANSACTION TIMELINE first, then look up what it doesn't show
 - For goal-related queries, check the goals overview
 - For budget-related queries, check the budgets overview""")
@@ -1622,9 +1628,9 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
         the Family-mode rules; nobody's personal data is read for it.
 
         Yields (chunk, None) for each text chunk and ("", LookingUp) just before each round of look-ups (not a part of
-        the answer), then ("", usage) once, where usage has input_tokens,
-        output_tokens, total_tokens, model_name, provider and fallback_from. The runner has already recorded
-        the usage. Raises ChatServiceError (safe user_message) on any failure, including every provider failing.
+        the answer), then ("", usage) once, where usage has input_tokens, output_tokens, total_tokens, model_name,
+        provider and fallback_from. The runner has already recorded the usage. Raises ChatServiceError (safe
+        user_message) on any failure, including every provider failing.
         """
         try:
             # [FIX] Direct await (no to_thread needed for DB)
