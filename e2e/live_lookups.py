@@ -30,7 +30,7 @@ from live_ai_check import _MY_DIGITS, HERE, figures
 
 SEED = 20261231
 MONTHS = 14
-CEILING_USD = 1.00   # no new question is asked once the run has cost this much
+CEILING_USD = 1.50   # no new question is asked once the run has cost this much
 AT_ONCE = 3          # questions asked at the same time
 # The most a question should use, estimated from the size of a dry run's requests: for the cost said before the first
 # question. With look-ups up to 5 requests (4 rounds of look-ups and the answer) of about 20,000 characters: 9,000 tokens
@@ -142,6 +142,7 @@ class Question:
     truth: str                      # for the report
     today: date
     needs: Tuple[int, ...] = ()     # the figures a right answer has; none: it was never bought
+    on: Optional[date] = None       # the day a right answer names, when the question is when
     compared: Tuple[date, ...] = ()   # the two months whose spending `needs` are, when the question is which was more
     top: Optional[date] = None      # the month a right answer names, when the question is which was the highest
     # The look-ups the fake AI asks for in a dry run (stubenv's STUB_LOOKUPS): the ones a good answer would need.
@@ -180,14 +181,15 @@ def questions(entries: List[Entry], today: date, months_my) -> List[Question]:
         Question(f"Did I spend more {june_name} or this month? How much was it in each?", "en",
                  f"{ks(june_spent)} in June, {ks(now_spent)} this month: more "
                  + (june_name if june_spent > now_spent else "this month"),
-                 today, (june_spent, now_spent), (june, this_month),
+                 today, (june_spent, now_spent), compared=(june, this_month),
                  dry_run=([look("add_up", type="spending", **_month_dates(m)) for m in (june, this_month)],)),
         Question(f"What was my biggest single expense in {year}?", "en",
                  f"{ks(largest.amount)}, {largest.description}, {largest.day}", today, (largest.amount,),
                  dry_run=([look("find_entries", type="spending", sort="largest", limit=3, date_from=f"{year}-01-01",
                                 date_to=f"{year}-12-31")],)),
         Question(f"{SHOP}မှာ နောက်ဆုံး ဘယ်နေ့က ဝယ်ခဲ့လဲ၊ ဘယ်လောက် ကျခဲ့လဲ။", "my", f"{visit.day}, {ks(visit.amount)}",
-                 today, (visit.amount, visit.day.day), dry_run=([look("find_entries", text=SHOP, limit=1)],)),
+                 today, (visit.amount, visit.day.day), visit.day,
+                 dry_run=([look("find_entries", text=SHOP, limit=1)],)),
         Question("Which month did I spend the most in, and how much was it?", "en", f"{top:%B %Y}, {ks(top_spent)}",
                  today, (top_spent,), top=top,
                  dry_run=([look("add_up", type="spending", group_by="month")],)),
@@ -207,6 +209,10 @@ _FULL = [date(2000, n, 1).strftime("%B") for n in range(1, 13)]
 _NAMES = {**{name: n for n, name in enumerate(_FULL, 1)}, **{name[:3]: n for n, name in enumerate(_FULL, 1)}, "Sept": 9}
 _NAMED_MONTH = re.compile(rf"\b(?:({'|'.join(_FULL)})\b|({'|'.join(n for n in _NAMES if n not in _FULL)})\b\.?)"
                           r"(?:\s+\d{1,2}(?:st|nd|rd|th)?\b(?!,\d))?(?:[\s,]*(20\d\d)(?!,?\d))?")
+_MY_NAMES = {"ဇန်နဝါရီ": 1, "ဖေဖော်ဝါရီ": 2, "မတ်": 3, "ဧပြီ": 4, "မေ": 5, "ဇွန်": 6, "ဇူလိုင်": 7, "သြဂုတ်": 8, "ဩဂုတ်": 8,
+             "စက်တင်ဘာ": 9, "အောက်တိုဘာ": 10, "နိုဝင်ဘာ": 11, "ဒီဇင်ဘာ": 12}
+_MY_MONTH = re.compile(r"(?:(20\d\d)\s*(?:ခုနှစ်|ခု|နှစ်)?[\s၊,]*)?(?:(?<![က-ှ])|(?<=နှစ်))"   # not inside another word
+                       rf"({'|'.join(_MY_NAMES)})(?=လ|[\s\d၊။,(]|$)(?:\s*(20\d\d)(?![\d,]))?")
 _ISO_MONTH = re.compile(r"(?<!\d)(20\d\d)-(0[1-9]|1[0-2])(?:-\d\d)?(?![\d-])")
 _SLASH_MONTH = re.compile(r"(?<![\d/])(?:\d{1,2}/)?(0?[1-9]|1[0-2])/(20\d\d)(?!\d)")
 _SCALES = {"k": 1e3, "thousand": 1e3, "ထောင်": 1e3, "သောင်း": 1e4, "lakh": 1e5, "lakhs": 1e5, "သိန်း": 1e5, "m": 1e6,
@@ -218,7 +224,12 @@ _AMOUNT = re.compile(r"(?P<sign>(?<![A-Za-z])(?:Ks\.?|MMK|THB|USD|\$|฿)\s*)?(?
 _P, _F = "[\ue000-\ue7ff]", "[\ue800-\uefff]"   # the marks of a month and of an amount in a text that was read
 _MORE, _LESS = r"\b(?:more|higher|bigger|greater|larger)\b", r"\b(?:less|lower|smaller|fewer)\b"
 _MOST = r"\b(?:most|highest|biggest|largest|top|peak|priciest)\b"
-_NOT_THE_MOST = r"\b(?:second|third|next|2nd|3rd)[\s-]+(?:most|highest|biggest|largest)\b|\bmost (?:recent|of)\b|\bat most\b"
+_NOT_THE_MOST = (r"\b(?:second|third|next|2nd|3rd)[\s-]+(?:most|highest|biggest|largest)\b|\bat most\b|"
+                 r"\bmost (?:recent|of|other|months)\b|(?<!the )\bmost (?:was|is|were)\b|\bthan (?:in )?any other(?: month)?\b")
+# A month is said outright to be the highest: not the highest single item, jump and so on, nor the highest but for another.
+_THE_MOST = (rf"{_MOST}(?=[\s:-]*(?:$|[,.!()|]|{_P}|(?:month|spending|spent|spend|expensive|costly|money|overall|total|one|"
+             r"was|is|in|at|by|with)\b))")
+_BUT_FOR = r"\b(?:since|after|before|until|others?|rest|usual|usually|else|apart|aside|besides|except|excluding|without)\b"
 _ONE_ITEM = r"\b(?:single|item|expense|purchase|payment|entry|category|categories)\b"
 _OFFER = r"\?\s*$|\b(?:if you|would you|let me know|want me|tell me|I can)\b"
 _NEW_CLAUSE = (r",\s+(?=(?:and|so|while|but|whereas|which|with|compared|followed|ahead|versus|vs|then|next|well|far|much|"
@@ -252,6 +263,7 @@ class Read:
         text = _ISO_MONTH.sub(lambda m: month(m[1], m[2]), text)
         text = _SLASH_MONTH.sub(lambda m: month(m[2], m[1]), text)
         text = _NAMED_MONTH.sub(lambda m: month(m[3], _NAMES[m[1] or m[2]]), text)
+        text = _MY_MONTH.sub(lambda m: month(m[1] or m[3], _MY_NAMES[m[2]]), text)
         self.text = _AMOUNT.sub(amount, text)
         self.sentences = [s for s in re.split(r"\n+|(?<=[.!?။])\s+", self.text) if s.strip()]
 
@@ -286,33 +298,46 @@ def _rounded(truth: float, read: Read) -> bool:
 
 
 def judge(q: Question, answer: str) -> str:
-    """Whether the true figures are in the answer and, for questions 2 and 5, said of the right months."""
+    """Whether the true figures are in the answer and, for questions 2, 4 and 5, said of the right months."""
     read = Read(answer, q.today)
     if not q.needs:
         return _never_bought(read)
     missing = [n for n in q.needs if float(n) not in figures(answer)]
     if any(n < 1000 or not _rounded(n, read) for n in missing):   # below 1,000: a day of the month
         return WRONG
-    verdict = _which_was_more(q, read) if q.compared else _which_month(q, read) if q.top else RIGHT
+    verdict = (_which_was_more(q, read) if q.compared else _which_month(q, read) if q.top else
+               _which_day(q, read) if q.on else RIGHT)
     return READ_IT if missing and verdict == RIGHT else verdict
 
 
 def _never_bought(read: Read) -> str:
-    """No amount: right. An amount said to be what piano lessons cost: wrong. Any other (what music cost, what is left): it
-    may well be true, so for a person to read."""
+    """No amount: right. An amount said to be what piano lessons cost, and nowhere that there were none: wrong. Any other
+    (what music cost, what is left, a tip): it may well be true, so for a person to read."""
     if not read.amounts:
         return RIGHT
-    not_said = (r"\b(?:no|not|never|none|nothing|without|any|zero|0|could|would|might|may|if|usually|typically|often|"
-                r"budget|plan)\b|n't\b")
+    none = r"\b(?:no|not|never|none|nothing|without|zero|0)\b|n't\b"
+    not_said = rf"{none}|\b(?:any|could|would|might|may|if|usually|typically|often|budget|plan)\b"
+    looked_for = (r"\b(?:piano|lessons?|find|found|see|record\w*|entry|entries|match\w*|spent|spend\w*)\b|"
+                  r"^\W*(?:none|nothing|zero|no)\b")
     piano = r"\bpiano(?: lessons?| class(?:es)?)?\b"
     said = (rf"{_F}[^,;()]{{0,40}}\b(?:on|for|to)\b[^,;()]{{0,30}}{piano}",
             rf"{piano}[^,;()]{{0,40}}(?::|=|\||\b(?:cost|came|total\w*|was|were|is|are)\b)[^,;()]{{0,40}}{_F}",
             rf"{piano}[^;()]{{0,40}}\b(?:spent|paid)\b[^,;()]{{0,40}}{_F}",
             rf"\b(?:spent|paid)\b[^,;()]{{0,40}}{piano}[^,;()]{{0,10}}{_F}")
+    if any(re.search(none, s, re.I) and re.search(looked_for, s, re.I) for s in read.sentences):
+        return READ_IT
     for s in read.sentences:
         if not re.search(not_said, s, re.I) and any(re.search(p, s, re.I) for p in said):
             return WRONG
     return READ_IT
+
+
+def _which_day(q: Question, read: Read) -> str:
+    """The amount and the day are there: is it the right month, in the sentence with the amount or else in the answer?"""
+    beside = [m for s in read.sentences for m in read.months_in(s)
+              if any(read.amounts[ord(f) - 0xE800] == (q.needs[0], True) for f in re.findall(_F, s))]
+    right = [_is(m, q.on) for m in beside or read.months]
+    return READ_IT if not right else RIGHT if all(right) else READ_IT if any(right) else WRONG
 
 
 def _which_month(q: Question, read: Read) -> str:
@@ -323,7 +348,7 @@ def _which_month(q: Question, read: Read) -> str:
         here = read.months_in(c)
         if any(read.amounts[ord(f) - 0xE800] == (q.needs[0], True) for f in re.findall(_F, c)):
             beside += here
-        if re.search(_MOST, c, re.I) and not re.search(_ONE_ITEM, c, re.I):
+        if re.search(_THE_MOST, c, re.I) and not re.search(f"{_ONE_ITEM}|{_BUT_FOR}", c, re.I):
             said += here
             if not here:
                 borrowed += next((read.months_in(n) for n in clauses[i + 1:] if read.months_in(n)), [])
@@ -424,6 +449,13 @@ SELF_CHECK = [
     (_NEW_YEARS_EVE, 3, "The roof repair, Ks450,000.", WRONG),
     (_NEW_YEARS_EVE, 4, "၂၀၂၆ ဩဂုတ် {1} ရက်၊ Ks{0:,} ဖြစ်ပါတယ်။", RIGHT),
     (_NEW_YEARS_EVE, 4, "Ks{0:,} ကျခဲ့ပါတယ်။", WRONG),
+    (_NEW_YEARS_EVE, 4, "၂၀၂၆ ခုနှစ် သြဂုတ်လ ၁၃ ရက်နေ့က ၂၃,၁၀၀ ကျပ် ဖြစ်ပါတယ်။", RIGHT),
+    (_NEW_YEARS_EVE, 4, "Your last visit was on August {1}, 2026: Ks{0:,}.", RIGHT),
+    (_NEW_YEARS_EVE, 4, "2026-08-{1} ရက်နေ့က Ks{0:,} ဖိုး ဝယ်ခဲ့ပါတယ်။", RIGHT),
+    (_NEW_YEARS_EVE, 4, "၂၀၂၆ ဇူလိုင် {1} ရက်၊ Ks{0:,} ဖြစ်ပါတယ်။", WRONG),
+    (_NEW_YEARS_EVE, 4, "၂၀၂၅ ဩဂုတ် {1} ရက်၊ Ks{0:,} ဖြစ်ပါတယ်။", WRONG),
+    (_NEW_YEARS_EVE, 4, "Your last visit was on July {1}, 2026: Ks{0:,}.", WRONG),
+    (_NEW_YEARS_EVE, 4, "{1} ရက်နေ့က Ks{0:,} ဖိုး ဝယ်ခဲ့ပါတယ်။", READ_IT),
     # 5: March 2026
     (_NEW_YEARS_EVE, 5, "You spent the most in **March 2026**: Ks{0:,}.", RIGHT),
     (_NEW_YEARS_EVE, 5, "Mar. 2026 was your most expensive month, at Ks{0:,}.", RIGHT),
@@ -438,6 +470,10 @@ SELF_CHECK = [
     (_NEW_YEARS_EVE, 5, "You spent the most in March 2025: Ks{0:,}.", WRONG),
     (_NEW_YEARS_EVE, 5, "You spent the most in July: Ks{0:,}.", WRONG),
     (_NEW_YEARS_EVE, 5, "July: Ks1,900,000\nMarch: Ks{0:,}", READ_IT),
+    (_NEW_YEARS_EVE, 5, "It was March 2026, with Ks{0:,}. Most other months, like June, were under Ks1,000,000.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "It was March 2026, with Ks{0:,}. The highest since then was July 2026.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "It was March 2026, with Ks{0:,}. The biggest jump was in July.", READ_IT),
+    (_NEW_YEARS_EVE, 5, "March 2026 came to Ks{0:,}, but you spent the most in July.", WRONG),
     (_NEW_YEARS_EVE, 5, "The most you spent in a month was Ks{0:,}.", READ_IT),
     (_NEW_YEARS_EVE, 5, "You spent the most in March 2026, about Ks2.33 million.", READ_IT),
     (_NEW_YEARS_EVE, 5, "You spent the most in March 2026: Ks1,234,500.", WRONG),
@@ -449,6 +485,15 @@ SELF_CHECK = [
     (_NEW_YEARS_EVE, 8, "There are no piano lessons in your book. Your balance is Ks1,234,500.", READ_IT),
     (_NEW_YEARS_EVE, 8, "No piano lessons yet! You could set aside Ks50,000 a month for piano lessons.", READ_IT),
     (_NEW_YEARS_EVE, 8, "You haven't spent anything on piano lessons, but Ks98,000 on the cinema.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "I found no piano lessons in your entries. Tip: set aside Ks50,000 a month for piano lessons.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "I found no piano lessons in your entries. Want to start? Try saving Ks50,000 a month for piano "
+                        "lessons!", READ_IT),
+    (_NEW_YEARS_EVE, 8, "I found no piano lessons in your entries. You have Ks3,266,700 available for things like piano "
+                        "lessons.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "There are no piano lessons in your book. The closest thing to piano lessons is your Movies & "
+                        "Streaming spending: Ks290,400.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "I didn't find any. The closest thing to piano lessons is Movies & Streaming: Ks290,400.", READ_IT),
+    (_NEW_YEARS_EVE, 8, "You spent Ks45,123 on piano lessons. That is not much!", WRONG),
     (_NEW_YEARS_EVE, 8, "You spent Ks45,123 on piano lessons.", WRONG),
     (_NEW_YEARS_EVE, 8, "Your piano lessons came to 250 baht in all.", WRONG),
     (_NEW_YEARS_EVE, 8, "Piano lessons: $20", WRONG),
@@ -641,7 +686,7 @@ class Measuring:
         if self.dry_run:
             self.say("Dry run: a pretend AI answers, nothing is sent out and nothing is paid.")
         else:
-            self.say(f"It should cost less than about ${most:.2f}. It stops by itself once it has cost "
+            self.say(f"It should cost less than about ${most:.2f}, and it stops by itself once it has cost "
                      f"${CEILING_USD:.2f} (the up to {AT_ONCE} questions then under way are finished).\n"
                      "Starting in 5 seconds (Ctrl+C stops it).")
             await asyncio.sleep(5)
@@ -661,8 +706,8 @@ class Measuring:
         lines += [
             f"- The book is made up: {len(self.entries)} entries from {self.entries[0].day} to {self.entries[-1].day}, no "
             "budgets or goals. The true answers were worked out from the entries by this script, not by the look-ups. An "
-            "answer is right when the true figure is in it, in full, and said of the right month. A rounded one (Ks19.6K for "
-            f"Ks19,600) and whatever the script can't judge safely is \"{READ_IT}\".",
+            "answer is right when the true figure is in it, in full, and in questions 2, 4 and 5 also said of the right month. A "
+            f"rounded one (Ks19.6K for Ks19,600) and whatever the script can't judge safely is \"{READ_IT}\".",
             "- Without look-ups is the app as it answers when the admin panel's \"Times he may look things up for one question\" "
             "is 0.",
             f"- AI model: {', '.join(served) or self.model}. Costs are the app's own records (ai_usage).",
