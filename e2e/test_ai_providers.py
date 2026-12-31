@@ -2479,6 +2479,512 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
     stubenv.clear_fake_ai()
 
 
+def _sse(blocks, stop_reason):
+    """One canned Claude answer as the real API streams it: server-sent events for these content blocks. A tool_use
+    block's `partial` (text) is sent as its arguments as is, e.g. arguments cut off half-way."""
+    events = [{"type": "message_start", "message": {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-6", "content": [],
+        "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}}]
+    for i, b in enumerate(blocks):
+        start, deltas = dict(b), []
+        if b["type"] == "text":
+            start["text"] = ""
+            deltas = [{"type": "text_delta", "text": b["text"][:4]}, {"type": "text_delta", "text": b["text"][4:]}]
+        elif b["type"] == "thinking":
+            start.update(thinking="", signature="")
+            deltas = [{"type": "thinking_delta", "thinking": b["thinking"]},
+                      {"type": "signature_delta", "signature": b["signature"]}]
+        elif b["type"] == "tool_use":
+            start["input"] = {}
+            deltas = [{"type": "input_json_delta", "partial_json": start.pop("partial", None) or json.dumps(b["input"])}]
+        events.append({"type": "content_block_start", "index": i, "content_block": start})
+        events += [{"type": "content_block_delta", "index": i, "delta": d} for d in deltas]
+        events.append({"type": "content_block_stop", "index": i})
+    events += [{"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+class RealClaude:
+    """with RealClaude([(blocks, stop_reason), ...]) as bodies: the Claude client talks through the real SDK to these
+    canned answers, one per request (nothing leaves this process); `bodies` holds each request's JSON body."""
+
+    def __init__(self, answers):
+        import httpx2  # the HTTP library the anthropic SDK is built on; it refuses an httpx client
+
+        from ai_providers.clients.base import get_client
+        self._claude, self.bodies, answers = get_client("claude"), [], list(answers)
+
+        def answer(request):
+            self.bodies.append(json.loads(request.content))
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(*answers.pop(0)))
+        self._sdk = stubenv.REAL_ASYNC_ANTHROPIC(
+            api_key="x", max_retries=0, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)))
+
+    def __enter__(self):
+        self._claude._sdk = (os.getenv("ANTHROPIC_API_KEY"), self._sdk)
+        return self.bodies
+
+    def __exit__(self, *exc):
+        self._claude._sdk = None  # the next call builds the fake again
+        return False
+
+
+async def lookup_checks():
+    """Look-ups inside an answer: the Claude client's loop, then the runner around it."""
+    from sqlalchemy import delete, insert
+
+    from ai_providers import health, settings
+    from sql import ai_settings
+    from sql.db import execute
+    from sql.tables import ai_provider_status, ai_usage, users
+
+    stubenv.clear_fake_ai()
+    await _lookup_client_checks()
+
+    saved = (settings._env, dict(settings._env_units), settings._panel)
+    uid = "lookups-runner-user"
+    await execute(delete(users).where(users.c.id == uid))
+    await execute(insert(users).values(id=uid, name="lookups", email="lookups-runner@x.test", password="x"))
+    try:
+        settings.set_panel_cache({})
+        settings.reload_env({})
+        await _lookup_runner_checks(uid)
+    finally:
+        stubenv.clear_fake_ai()
+        health.reset()
+        try:
+            await ai_settings.delete_feature_setting("chat")
+            await execute(ai_provider_status.delete())
+            await execute(delete(ai_usage).where(ai_usage.c.user_id == uid))
+            await execute(delete(users).where(users.c.id == uid))
+        finally:
+            settings._env, settings._panel = saved[0], saved[2]
+            settings._env_units.clear()
+            settings._env_units.update(saved[1])
+
+
+def _lookup_prompt(rounds, run, system="sys", **limits):
+    """A prompt the fake Claude answers with these look-up rounds (see stubenv), then with FAKE_REPLY."""
+    from ai_providers.types import Lookups, Prompt, ToolSpec
+    specs = (ToolSpec("find_entries", "Find entries.", {"type": "object", "properties": {"text": {"type": "string"}}}),
+             ToolSpec("add_up", "Add entries up.", {"type": "object", "properties": {}}))
+    return Prompt(system, "STUB_LOOKUPS " + json.dumps(rounds), lookups=Lookups(specs, run, **limits))
+
+
+def _find(text):
+    return {"name": "find_entries", "input": {"text": text}}
+
+
+async def _found(name, args):
+    return f"found {args.get('text')}", False
+
+
+async def _lookup_client_checks():
+    from ai_providers.clients.base import get_client
+    from ai_providers.types import Completion, LookupCall, LookupRound, Prompt
+
+    claude, model = get_client("claude"), "claude-sonnet-5-6"
+
+    async def ask(prompt):
+        """Everything the client's stream yields, in order."""
+        stubenv.clear_claude_requests()
+        return [x async for x in claude.stream(model, prompt)]
+
+    def said(items):
+        return "".join(x for x in items if isinstance(x, str))
+
+    check([get_client(p).supports_lookups for p in ("claude", "openai", "gemini")] == [True, False, False],
+          "lookups_supported: only the claude client can run look-ups")
+
+    # 1. two rounds, then the answer
+    ran = []
+
+    async def noted(name, args):
+        ran.append((name, args))
+        return (f"found {args['text']}", False) if name == "find_entries" else ("no such month", True)
+    prompt = _lookup_prompt([[_find("taxi")], [{"name": "add_up", "input": {"month": "Juune"}}]], noted)
+    prompt.cache_system = True
+    items = await ask(prompt)
+    requests = list(stubenv.CLAUDE_REQUESTS)
+    check([type(x) for x in items[:2]] == [LookupRound, LookupRound] and all(isinstance(x, str) for x in items[2:-1])
+          and said(items) == stubenv.FAKE_REPLY and isinstance(items[-1], Completion)
+          and (items[-1].text, items[-1].finish, items[-1].input_tokens) == ("", "stop", 10),
+          "lookups_two_rounds: two LookupRounds, the reply, then the last request's Completion", items)
+    check([x.calls for x in items[:2]] == [(LookupCall("find_entries", {"text": "taxi"}),),
+                                           (LookupCall("add_up", {"month": "Juune"}),)]
+          and all((x.spent.text, x.spent.input_tokens, x.spent.output_tokens) == ("", 10, 5) for x in items[:2])
+          and ran == [("find_entries", {"text": "taxi"}), ("add_up", {"month": "Juune"})],
+          "lookups_two_rounds: each round carries its calls and that request's usage; each call ran once", (items[:2], ran))
+    first = {"role": "user", "content": [{"type": "text", "text": prompt.user}]}
+    after_one = [first,
+                 {"role": "assistant", "content": [NS(type="tool_use", id="toolu_fake_0_0", name="find_entries",
+                                                      input={"text": "taxi"})]},
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fake_0_0",
+                                               "content": "found taxi"}]}]
+    after_two = after_one + [
+        {"role": "assistant", "content": [NS(type="tool_use", id="toolu_fake_1_0", name="add_up",
+                                             input={"month": "Juune"})]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fake_1_0",
+                                      "content": "no such month", "is_error": True}]}]
+    check([r["messages"] for r in requests] == [[first], after_one, after_two],
+          "lookups_messages: each request adds the answer's blocks unchanged and a tool_result per look-up (is_error "
+          "for a refused one)", [r["messages"] for r in requests])
+    tools = [{"name": "find_entries", "description": "Find entries.", "strict": True,
+              "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "additionalProperties": False}},
+             {"name": "add_up", "description": "Add entries up.", "strict": True,
+              "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}]
+    check(all(r["tools"] == tools for r in requests), "lookups_tools: strict tools on every request", requests[0]["tools"])
+    check(all(r["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}] for r in requests),
+          "cache_system: the system prompt is a block marked for caching", requests[0]["system"])
+    check(not any({"tool_choice", "temperature", "thinking"} & set(r) for r in requests),
+          "lookups: no tool_choice while look-ups are allowed, no temperature, no thinking", [sorted(r) for r in requests])
+
+    # 2. the calls of a round run at the same time; the results keep the calls' order
+    started = {"a": asyncio.Event(), "b": asyncio.Event()}
+
+    async def together(name, args):
+        me, other = ("a", "b") if args["text"] == "a" else ("b", "a")
+        started[me].set()
+        await asyncio.wait_for(started[other].wait(), 5)
+        if me == "a":
+            await asyncio.sleep(0.05)  # the first call finishes last
+        return f"found {me}", False
+    items = await ask(_lookup_prompt([[_find("a"), _find("b")]], together))
+    results_sent = stubenv.CLAUDE_REQUESTS[1]["messages"][2]["content"]
+    check([(r["tool_use_id"], r["content"]) for r in results_sent]
+          == [("toolu_fake_0_0", "found a"), ("toolu_fake_0_1", "found b")] and said(items) == stubenv.FAKE_REPLY,
+          "lookups_at_the_same_time: two calls of a round overlap, their results keep the order", results_sent)
+
+    # 3. text before a look-up
+    items = await ask(_lookup_prompt([[{"text": "Let me check your taxis... "}, _find("a")]], _found))
+    check(said(items) == stubenv.FAKE_REPLY, "lookups_preamble: a short one never reaches the consumer", items)
+    items = await ask(_lookup_prompt([[{"text": "x" * 240}, _find("a")]], _found))
+    check(said(items) == stubenv.FAKE_REPLY, "lookups_preamble: 240 characters are still held back", items)
+    items = await ask(_lookup_prompt([[{"text": "x" * 150}, {"text": "y" * 150}, {"text": "z"}, _find("a")]], _found))
+    check(items[:3] == ["x" * 150 + "y" * 150, "z", "\n\n"] and isinstance(items[3], LookupRound)
+          and said(items[4:]) == stubenv.FAKE_REPLY,
+          "lookups_preamble: past 240 characters it goes out as it comes, then a blank line", items)
+    items = await ask(_lookup_prompt([[_find("a")], [{"text": "x" * 30}]], _found))
+    check(items[1:-1] == ["x" * 30] and items[-1].finish == "stop", "lookups_short_answer: 30 characters arrive", items)
+
+    # 4. after the last round it has to answer
+    ran.clear()
+    items = await ask(_lookup_prompt([[_find("a")], [_find("b")]], noted, max_rounds=1))
+    requests = list(stubenv.CLAUDE_REQUESTS)
+    check(len(requests) == 2 and "tool_choice" not in requests[0] and requests[1]["tool_choice"] == {"type": "none"}
+          and requests[1]["tools"] == tools and said(items) == stubenv.FAKE_REPLY and len(ran) == 1,
+          "lookups_max_rounds: the request after the last round keeps the tools and says tool_choice none", requests)
+
+    # 5. too many calls in a round
+    ran.clear()
+    items = await ask(_lookup_prompt([[_find(str(i)) for i in range(7)]], noted, max_calls=6))
+    results_sent = stubenv.CLAUDE_REQUESTS[1]["messages"][2]["content"]
+    check([a["text"] for _, a in ran] == list("012345") and len(items[0].calls) == 6 and len(results_sent) == 7
+          and not any("is_error" in r for r in results_sent[:6])
+          and results_sent[6] == {"type": "tool_result", "tool_use_id": "toolu_fake_0_6",
+                                  "content": "Too many look-ups at once; ask for fewer.", "is_error": True}
+          and said(items) == stubenv.FAKE_REPLY, "lookups_max_calls: 6 run, the 7th gets an error result", results_sent)
+
+    # 6. a look-up that breaks
+    async def breaks(name, args):
+        raise RuntimeError("boom sk-ant-abcdefghijkl")
+    with LogCapture("ai_providers") as cap:
+        items = await ask(_lookup_prompt([[_find("a")]], breaks))
+    sent = stubenv.CLAUDE_REQUESTS[1]["messages"]
+    logged = " ".join(r.getMessage() for r in cap.records)
+    check(sent[2]["content"] == [{"type": "tool_result", "tool_use_id": "toolu_fake_0_0",
+                                  "content": "The look-up failed.", "is_error": True}]
+          and "boom" not in str(sent) and said(items) == stubenv.FAKE_REPLY,
+          "lookups_run_raises: an error result without the exception's text; the answer still comes", sent)
+    check("boom" in logged and "[redacted]" in logged and "sk-ant" not in logged,
+          "lookups_run_raises: logged, without the key in it", logged)
+
+    # 7. cut off half-way through a look-up's arguments (the real SDK keeps the half it has)
+    ran.clear()
+    half = {"type": "tool_use", "id": "toolu_1", "name": "find_entries", "input": {}, "partial": '{"text": "ta'}
+    with RealClaude([([half], "max_tokens")]) as bodies:
+        items = await ask(_lookup_prompt([], noted))
+    check(len(items) == 1 and (items[0].text, items[0].finish) == ("", "length") and ran == [] and len(bodies) == 1,
+          "lookups_cut_off: nothing runs; no text and finish length", (items, ran))
+    with RealClaude([([{"type": "text", "text": "Your taxis: "}, half], "max_tokens")]):
+        items = await ask(_lookup_prompt([], noted))
+    check(said(items) == "Your taxis: " and items[-1].finish == "length" and ran == [],
+          "lookups_cut_off: text that was held back still goes out", (items, ran))
+
+    # 8. another model took over half-way through a round
+    old = [{"type": "thinking", "thinking": "hm", "signature": "sig-old"}, {"type": "text", "text": "Looking."},
+           {"type": "tool_use", "id": "toolu_old", "name": "find_entries", "input": {"text": "old"}}]
+    fallback = {"type": "fallback", "from": {"model": model}, "to": {"model": "claude-opus-5-5"},
+                "trigger": {"type": "refusal", "category": None}}
+    new = [{"type": "thinking", "thinking": "so", "signature": "sig-new"},
+           {"type": "tool_use", "id": "toolu_new", "name": "find_entries", "input": {"text": "new"}}]
+    answer = [{"type": "text", "text": "Two taxis."}]
+    with RealClaude([([*old, fallback, *new], "tool_use"), (answer, "end_turn")]) as bodies:
+        items = await ask(_lookup_prompt([], noted))
+    sent = bodies[1]["messages"] if len(bodies) == 2 else []
+    check(sent[1:] == [{"role": "assistant", "content": [old[1], fallback, *new]},
+                       {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_new",
+                                                     "content": "found new"}]}]
+          and ran == [("find_entries", {"text": "new"})] and said(items) == "Two taxis.",
+          "lookups_after_fallback: the thinking and look-up before the fallback block are dropped, the block stays, "
+          "only the look-up after it runs", (sent[1:], ran))
+
+    # step 5: the whole loop through the real SDK
+    with RealClaude([(new, "tool_use"), ([{"type": "text", "text": "y" * 300}], "end_turn")]) as bodies:
+        items = await ask(_lookup_prompt([], _found))
+    check([type(x) for x in items] == [LookupRound, str, Completion] and items[1] == "y" * 300
+          and (items[0].spent.input_tokens, items[0].spent.output_tokens) == (10, 5),
+          "lookups_real_sdk: its text events arrive", items)
+    check(len(bodies) == 2 and bodies[1]["messages"][1:] == [
+        {"role": "assistant", "content": new},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_new", "content": "found new"}]}]
+          and bodies[1]["tools"] == tools and bodies[1]["stream"] is True,
+          "lookups_real_sdk: the thinking block goes back with its signature, and the tool_use", bodies[-1])
+
+    # 11. without look-ups every provider gets the request it got before they existed (captured at 37ee9a3)
+    schema = {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}
+    plain = Prompt("sys", "question", max_tokens=321, temperature=0.5)
+    full = Prompt("sys", "question", image=b"\x89PNG", image_mime="image/png", json_schema=schema, max_tokens=321,
+                  temperature=0.5)
+    claude_plain = {
+        "model": "claude-sonnet-5-6", "max_tokens": 321,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "question"}]}],
+        "system": "sys", "output_config": {"effort": "low"},
+        "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    claude_full = {
+        "model": "claude-sonnet-5-6", "max_tokens": 321,
+        "messages": [{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw=="}},
+            {"type": "text", "text": "question"}]}],
+        "system": "sys",
+        "output_config": {"format": {"type": "json_schema", "schema": {
+            "type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"],
+            "additionalProperties": False}}, "effort": "low"},
+        "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    openai_plain = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "question"}],
+        "max_completion_tokens": 321, "temperature": 0.5}
+    openai_full = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": [
+            {"type": "text", "text": "question"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}}]}],
+        "max_completion_tokens": 321, "temperature": 0.5, "response_format": {"type": "json_object"}}
+    streamed, whole = {"stream_options": {"include_usage": True}, "stream": True}, {"stream": False}
+    for p, m, wanted in (("claude", model, [(plain, claude_plain, claude_plain), (full, claude_full, claude_full)]),
+                         ("openai", "gpt-4o-mini", [(plain, {**openai_plain, **streamed}, {**openai_plain, **whole}),
+                                                    (full, {**openai_full, **streamed}, {**openai_full, **whole})])):
+        for label, (pr, by_stream, by_complete) in zip(("text", "image and schema"), wanted):
+            [x async for x in get_client(p).stream(m, pr, effort="low")]
+            k = stubenv.LAST_KWARGS[p]
+            await get_client(p).complete(m, pr, effort="low")
+            k2 = stubenv.LAST_KWARGS[p]
+            # as text: the order of the keys counts too
+            check(json.dumps(k) == json.dumps(by_stream) and json.dumps(k2) == json.dumps(by_complete),
+                  f"without_lookups_unchanged: {p}, {label}", (k, k2))
+    image_part = {"inline_data": {"data": b"\x89PNG", "mime_type": "image/png"}}
+    config = {"http_options": {"timeout": 60000}, "max_output_tokens": 321, "system_instruction": "sys", "temperature": 0.5}
+    for label, pr, contents, cfg in (
+            ("text", plain, "question", config),
+            ("image and schema", full, [image_part, "question"], {**config, "response_mime_type": "application/json"})):
+        for how in ("stream", "complete"):
+            if how == "stream":
+                [x async for x in get_client("gemini").stream("gemini-2.5-flash", pr, effort="low")]
+            else:
+                await get_client("gemini").complete("gemini-2.5-flash", pr, effort="low")
+            k = dict(stubenv.LAST_KWARGS["gemini"])
+            if isinstance(k["contents"], list):
+                k["contents"] = [c if isinstance(c, str) else c.model_dump(exclude_none=True) for c in k["contents"]]
+            k["config"] = k["config"].model_dump(exclude_none=True)
+            check(k == {"model": "gemini-2.5-flash", "contents": contents, "config": cfg},
+                  f"without_lookups_unchanged: gemini, {label}, {how}", k)
+
+
+async def _lookup_runner_checks(uid):
+    from sqlalchemy import select
+
+    from ai_providers import health, runner, settings
+    from ai_providers.types import FeatureSetting, LookupRound, Prompt, Target
+    from sql.db import fetch_all
+    from sql.tables import ai_usage
+
+    claude_main = FeatureSetting(Target("claude", "claude-sonnet-5-6"), None, "panel")
+    seen = 0
+
+    async def start(**fakes):
+        nonlocal seen
+        health.reset()
+        await settings.save_panel("chat", claude_main, "lookups@x")
+        stubenv.set_fake_ai(**fakes) if fakes else stubenv.clear_fake_ai()
+        stubenv.clear_claude_requests()
+        seen = len(await usage_rows())
+
+    async def usage_rows():
+        await asyncio.gather(*runner.pending_usage_writes())
+        return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(*USAGE_ORDER))
+
+    async def new_rows():
+        """The usage rows since start(): (provider, outcome, fallback_from, estimated, tokens in, tokens out)."""
+        return [(r["provider"], r["outcome"], r["fallback_from"], r["cost_estimated"], r["input_tokens"],
+                 r["output_tokens"]) for r in (await usage_rows())[seen:]]
+
+    def stream(prompt):
+        return runner.run_stream("chat", user_id=uid, prompt=prompt)
+
+    async def until(prompt, stop):
+        """Read the stream until `stop(item)` is true, then close it, as a person who leaves does."""
+        gen, items = stream(prompt), []
+        async for x in gen:
+            items.append(x)
+            if stop(x):
+                break
+        await gen.aclose()
+        return items
+
+    def failing(kind):
+        """A look-up after which every request to Claude fails with this kind."""
+        async def run(name, args):
+            stubenv.set_fake_ai(claude=kind)
+            return "found", False
+        return run
+
+    def text_of(items):
+        return "".join(x for x in items if isinstance(x, str))
+
+    two_rounds = [[_find("a")], [_find("b")]]
+    long_first = [[{"text": "x" * 300}, _find("a")]]
+    REAL = (False, 10, 5)  # a request the provider reported: not estimated, stubenv.FAKE_USAGE
+
+    # 9. success: one 'used' row per request, and the sums on the result
+    await start()
+    items = [x async for x in stream(_lookup_prompt(two_rounds, _found))]
+    rows, last = await new_rows(), items[-1]
+    check([type(x) for x in items[:2]] == [LookupRound, LookupRound] and text_of(items) == stubenv.FAKE_REPLY
+          and isinstance(last, runner.RunResult) and last.value == last.completion.text == stubenv.FAKE_REPLY,
+          "run_stream_lookups: the rounds are passed on, then the text and one RunResult", items)
+    check(rows == [("claude", "used", None, *REAL)] * 3, "run_stream_lookups: three requests, three 'used' rows", rows)
+    c = last.completion
+    check((c.input_tokens, c.output_tokens, c.finish, c.served_model, len(c.requests))
+          == (30, 15, "stop", "claude-sonnet-5-6", 3) and last.fallback_from is None,
+          "run_stream_lookups: the result has the summed tokens and every request", c)
+    await start()
+    items = [x async for x in stream(Prompt("s", "u"))]
+    check(items[-1].completion.requests == () and items[-1].completion.input_tokens == 10,
+          "run_stream: an answer of one request stays as it was", items[-1].completion)
+
+    # the second request fails: the first was billed, the backup answers
+    for kind in ("server", "fail_mid_stream"):  # (its one short piece of text was still held back)
+        await start()
+        items = [x async for x in stream(_lookup_prompt([[_find("a")]], failing(kind)))]
+        rows = await new_rows()
+        check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+              and text_of(items) == stubenv.FAKE_REPLY and items[-1].fallback_from == "claude"
+              and items[-1].target.provider == "openai",
+              f"run_stream_lookups: {kind} after a round -> 'rejected' for the round, the backup answers", (rows, items))
+    await start()
+    items = [x async for x in stream(_lookup_prompt([[_find("a")]], failing("refusal")))]
+    rows = await new_rows()
+    check(rows == [("claude", "rejected", None, *REAL)] * 2 + [("openai", "used", "claude", *REAL)]
+          and text_of(items) == stubenv.FAKE_REPLY,
+          "run_stream_lookups: a refusal after a round -> both requests 'rejected', the backup answers", (rows, items))
+    await start()
+    items, err = [], None
+    try:
+        async for x in stream(_lookup_prompt([[_find("a")]], failing("bad_request"))):
+            items.append(x)
+    except stubenv.FakeAPIError as e:
+        err = e
+    rows = await new_rows()
+    check(err is not None and rows == [("claude", "rejected", None, *REAL)],
+          "run_stream_lookups: an error of the request itself still raises, with the round recorded", (err, rows))
+
+    # 7. cut off inside a look-up's arguments: no answer, so the backup is asked
+    await start()
+    half = {"type": "tool_use", "id": "toolu_1", "name": "find_entries", "input": {}, "partial": '{"text": "ta'}
+    with RealClaude([([half], "max_tokens")]):
+        items = [x async for x in stream(_lookup_prompt([], _found))]
+    rows = await new_rows()
+    check(rows == [("claude", "rejected", None, *REAL), ("openai", "used", "claude", *REAL)]
+          and [type(x) for x in items] == [str] * (len(items) - 1) + [runner.RunResult]
+          and text_of(items) == stubenv.FAKE_REPLY,
+          "run_stream_lookups: cut off inside a look-up -> the backup answers", (rows, items))
+
+    # the person leaves
+    await start()
+    await until(_lookup_prompt(two_rounds, _found), lambda x: isinstance(x, LookupRound))
+    rows = await new_rows()
+    check(rows == [("claude", "cancelled", None, *REAL)],
+          "run_stream_lookups: closed after a round without text -> one 'cancelled' row", rows)
+    await start()
+    began = asyncio.Event()
+
+    async def never_ends(name, args):
+        began.set()
+        await asyncio.Event().wait()
+
+    async def read_all():
+        return [x async for x in stream(_lookup_prompt(two_rounds, never_ends))]
+    task = asyncio.create_task(read_all())
+    await asyncio.wait_for(began.wait(), 10)
+    task.cancel()
+    await asyncio.wait([task], timeout=10)
+    rows = await new_rows()
+    check(task.cancelled() and rows == [("claude", "cancelled", None, *REAL)],
+          "run_stream_lookups: cancelled while a look-up runs -> one 'cancelled' row", rows)
+    await start()
+    prompt = _lookup_prompt(two_rounds, _found, system="s" * 400)
+    items = await until(prompt, lambda x: isinstance(x, str))
+    rows = await new_rows()
+    check(rows == [("claude", "cancelled", None, *REAL)] * 2
+          + [("claude", "cancelled", None, True, (400 + len(prompt.user)) // 4, len(items[-1]) // 4)],
+          "run_stream_lookups: closed after text -> both rounds and an estimate of the last request", rows)
+    await start()
+    prompt = _lookup_prompt([[{"name": "a", "input": {}}]], _found, system="")
+    items = await until(prompt, lambda x: isinstance(x, str))
+    rows = await new_rows()
+    check(len(prompt.user) // 4 < 15 and rows[1:] == [("claude", "cancelled", None, True, 15, len(items[-1]) // 4)],
+          "run_stream_lookups: the estimate is never below what the round before it had in and out", rows)
+    # text went out in round 1, then request 2 fails: too late for the backup
+    await start()
+    items, err = [], None
+    prompt = _lookup_prompt(long_first, failing("server"), system="s" * 400)
+    try:
+        async for x in stream(prompt):
+            items.append(x)
+    except stubenv.FakeAPIError as e:
+        err = e
+    rows = await new_rows()
+    check(err is not None and [type(x) for x in items] == [str, str, LookupRound]
+          and rows == [("claude", "cancelled", None, *REAL),
+                       ("claude", "cancelled", None, True, (400 + len(prompt.user)) // 4, 0)],
+          "run_stream_lookups: a failure after a round's text raises; round 1's text isn't counted again", (err, rows))
+
+    # 10. a prompt made per target
+    made = []
+
+    async def prompt_for(target):
+        made.append(target)
+        return Prompt("sys", f"for {target.provider}")
+    await start(claude="billing")
+    items = [x async for x in stream(prompt_for)]
+    check([t.provider for t in made] == ["claude", "openai"] and made[0] == claude_main.main
+          and [r["messages"][0]["content"][0]["text"] for r in stubenv.CLAUDE_REQUESTS] == ["for claude"]
+          and stubenv.LAST_KWARGS["openai"]["messages"][1]["content"] == "for openai"
+          and items[-1].target == made[1], "prompt_for_target: asked once per target tried; its prompt is the one sent", made)
+    made.clear()
+
+    async def slow_for_claude(target):
+        if target.provider == "claude":
+            raise TimeoutError("the entries took too long")
+        return await prompt_for(target)
+    await start()
+    items = [x async for x in stream(slow_for_claude)]
+    check([t.provider for t in made] == ["openai"] and stubenv.CLAUDE_REQUESTS == []
+          and items[-1].fallback_from == "claude", "prompt_for_target: its failure counts as that target's failure", items)
+
+
 def pricing_checks():
     """AI cost fix: calculate_cost with the 2026-11-07 list prices (USD per 1M tokens, per minute for speech-to-text)."""
     import logging
@@ -4835,6 +5341,12 @@ async def all_async_checks():
         import traceback
         traceback.print_exc()
         check(False, "runner_checks ran to completion", repr(e))
+    try:
+        await lookup_checks()
+    except Exception as e:  # noqa: BLE001 - report instead of aborting the suite
+        import traceback
+        traceback.print_exc()
+        check(False, "lookup_checks ran to completion", repr(e))
     try:
         pricing_checks()
         await cost_tracking_checks()

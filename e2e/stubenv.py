@@ -10,6 +10,10 @@ With E2E_FAKE_AI=1 the three AI clients answer with canned replies and can be ma
 set_fake_ai(claude="billing") writes FAKE_CONTROL, which every fake call re-reads (so it also steers a
 separately running server). Without E2E_FAKE_AI every AI call raises AIStubError.
 
+Claude's chat look-ups: a request with `tools` whose first user message contains `STUB_LOOKUPS <json>` (one line: a list
+of rounds, each a list of {"name": ..., "input": {...}} or {"text": "..."} items) is answered with those rounds, one per
+request, then with the normal answer. CLAUDE_REQUESTS keeps every Claude request's keyword arguments.
+
 A pause point for races: arm_pause(key) writes PAUSE_CONTROL; patch_loaded_modules() wraps moves.payer_move so that
 the next call for that entry id (it runs in the edit and delete routes after their read and before the money lock) writes
 "paused" and waits until the state changes (release_pause()) or PAUSE_MAX_S passes, then returns the real answer. A test
@@ -589,9 +593,41 @@ except Exception:
 # ---- Claude (anthropic) ----
 import anthropic  # noqa: E402
 
+REAL_ASYNC_ANTHROPIC = anthropic.AsyncAnthropic  # for checks that run the real SDK against canned HTTP answers
 
-def _claude_message(text, stop_reason, model):
-    content = [_ns(type="text", text=text)] if text else []
+CLAUDE_REQUESTS = []  # the keyword arguments of every fake Claude request, oldest first
+
+
+def clear_claude_requests():
+    CLAUDE_REQUESTS.clear()
+
+
+STUB_LOOKUPS = "STUB_LOOKUPS "
+
+
+def _lookup_round(kind, k):
+    """The content blocks this request answers with when the test asked for look-ups (see the module's docstring), or
+    None for the normal answer. The last STUB_LOOKUPS counts: a chat's earlier questions come before the new one."""
+    if not k.get("tools") or (k.get("tool_choice") or {}).get("type") == "none" \
+            or kind not in (None, "slow", "fail_mid_stream"):
+        return None
+    messages = k["messages"]
+    content = messages[0]["content"]
+    asked = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in content)
+    if STUB_LOOKUPS not in asked:
+        return None
+    rounds, _ = json.JSONDecoder().raw_decode(asked.rsplit(STUB_LOOKUPS, 1)[1])
+    n = sum(m["role"] == "assistant" for m in messages)
+    if n >= len(rounds):
+        return None
+    return [_ns(type="text", text=item["text"]) if "text" in item
+            else _ns(type="tool_use", id=f"toolu_fake_{n}_{i}", name=item["name"], input=item["input"])
+            for i, item in enumerate(rounds[n])]
+
+
+def _claude_message(text, stop_reason, model, content=None):
+    if content is None:
+        content = [_ns(type="text", text=text)] if text else []
     return _ns(id="msg_fake", type="message", role="assistant", model=model, content=content, stop_reason=stop_reason,
                usage=_ns(input_tokens=FAKE_USAGE[0], output_tokens=FAKE_USAGE[1], cache_read_input_tokens=0,
                          cache_creation_input_tokens=0))
@@ -614,7 +650,8 @@ def _claude_has_image(k):
 
 
 class _FakeClaudeStream:
-    """Async context manager like anthropic's message stream: async text_stream plus get_final_message()."""
+    """Async context manager like anthropic's message stream: async text_stream, its events ("text" ones only) by
+    iterating the stream itself, plus get_final_message()."""
 
     def __init__(self, kind, k, error=None):
         self._kind = kind
@@ -622,6 +659,10 @@ class _FakeClaudeStream:
         self._model = k.get("model")
         self._text, self._stop = _claude_answer(kind, k)
         self._parts = _stream_parts(self._text) if self._text else ()
+        self._blocks = _lookup_round(kind, k)
+        if self._blocks is not None:
+            self._parts = [b.text for b in self._blocks if b.type == "text"]
+            self._stop = "tool_use" if any(b.type == "tool_use" for b in self._blocks) else "end_turn"
 
     async def __aenter__(self):
         if self._error:  # like the real SDK, the request (and so its failure) happens on entering
@@ -643,19 +684,25 @@ class _FakeClaudeStream:
                     raise FakeAPIError(503, None, "The service is unavailable")
         return gen()
 
+    async def __aiter__(self):
+        async for part in self.text_stream:
+            yield _ns(type="text", text=part)
+
     async def get_final_message(self):
-        return _claude_message(self._text, self._stop, self._model)
+        return _claude_message(self._text, self._stop, self._model, self._blocks)
 
 
 class _FakeClaudeMessages:
     async def create(self, **k):
         LAST_KWARGS["claude"] = dict(k)
+        CLAUDE_REQUESTS.append(dict(k))
         kind = _begin("claude", "beta.messages.create", k.get("model"), has_image=_claude_has_image(k))
         text, stop = _claude_answer(kind, k)
         return _claude_message(text, stop, k.get("model"))
 
     def stream(self, **k):
         LAST_KWARGS["claude"] = dict(k)
+        CLAUDE_REQUESTS.append(dict(k))
         try:
             kind = _begin("claude", "beta.messages.stream", k.get("model"), streaming=True)
         except Exception as e:  # noqa: BLE001

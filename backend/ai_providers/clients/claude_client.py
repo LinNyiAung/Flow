@@ -2,15 +2,19 @@
 
 SDK errors are deliberately not caught here: the runner classifies them.
 Never send temperature, top_p or top_k (they return a 400; Prompt.temperature is ignored here), and do not send `thinking` (adaptive is the default
-and Sonnet and Opus 5.5 / 5.6 reject "disabled").
+and Sonnet and Opus 5.5 / 5.6 reject "disabled"). Never send a forced tool_choice ("any" / "tool") either: also a 400.
 """
+import asyncio
 import base64
+import logging
 import os
+from contextlib import aclosing
 from typing import AsyncIterator
 
 import anthropic
 
-from ..types import Completion, Prompt
+from ..errors import redact
+from ..types import Completion, LookupCall, LookupRound, Lookups, Prompt
 from .base import DEFAULT_TIMEOUT
 
 # Models whose safety classifiers can decline a request: ask the API to re-run a declined request on its default
@@ -25,6 +29,12 @@ STREAM_ABOVE_TOKENS = 16000
 # See base.py for what the timeout bounds.
 TIMEOUT = DEFAULT_TIMEOUT  # seconds
 MAX_RETRIES = 1
+
+# With look-ups, a request's text is held back until it is longer than this: what is written just before a look-up
+# ("Let me check...") is then dropped instead of shown.
+HOLD_BACK_CHARS = 240
+
+logger = logging.getLogger(__name__)
 
 
 def map_finish(raw) -> str:
@@ -79,8 +89,37 @@ def _completion(message, prompt: Prompt | None = None) -> Completion:
                       served_model=served, cached_input_tokens=read, cache_write_tokens=write)
 
 
+def _turn(message) -> tuple[list, list]:
+    """(blocks to send back, look-ups to run) of an answer that asked for look-ups. The blocks go back unchanged,
+    thinking included. When another model took over half-way (a `fallback` block), the thinking and the look-ups before
+    the last such block belong to the model that declined: they are neither sent back nor run."""
+    blocks = list(message.content)
+    start = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=0)
+    echo = [b for i, b in enumerate(blocks)
+            if i >= start or b.type not in ("thinking", "redacted_thinking", "tool_use")]
+    return echo, [b for b in blocks[start:] if b.type == "tool_use"]
+
+
+async def _look_up(lookups: Lookups, use) -> tuple[str, bool]:
+    """(answer, is_error) of one look-up; one that breaks is an error the model sees, never the end of the answer."""
+    try:
+        return await lookups.run(use.name, use.input)
+    except Exception as e:
+        logger.warning(f"Look-up {use.name} failed: {type(e).__name__}: {redact(str(e))}")
+        return "The look-up failed.", True
+
+
+async def _tool_results(lookups: Lookups, uses: list) -> list[dict]:
+    """One tool_result per look-up asked for, in order; the first max_calls run at the same time."""
+    answers = await asyncio.gather(*(_look_up(lookups, use) for use in uses[:lookups.max_calls]))
+    answers += [("Too many look-ups at once; ask for fewer.", True)] * (len(uses) - len(answers))
+    return [{"type": "tool_result", "tool_use_id": use.id, "content": text, **({"is_error": True} if error else {})}
+            for use, (text, error) in zip(uses, answers)]
+
+
 class ClaudeClient:
     name = "claude"
+    supports_lookups = True
 
     def __init__(self):
         self._sdk = None  # (api key, AsyncAnthropic); created lazily, rebuilt if the key changes
@@ -105,7 +144,8 @@ class ClaudeClient:
         kwargs: dict = {"model": model, "max_tokens": prompt.max_tokens,
                         "messages": [{"role": "user", "content": content}]}
         if prompt.system:
-            kwargs["system"] = prompt.system
+            kwargs["system"] = [{"type": "text", "text": prompt.system, "cache_control": {"type": "ephemeral"}}] \
+                if prompt.cache_system else prompt.system
         output_config: dict = {}
         if prompt.json_schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": strict_schema(prompt.json_schema)}
@@ -128,7 +168,13 @@ class ClaudeClient:
                 return _completion(await s.get_final_message(), prompt)
         return _completion(await self._messages().create(**kwargs), prompt)
 
-    async def stream(self, model: str, prompt: Prompt, *, effort: str | None = None) -> AsyncIterator[str | Completion]:
+    async def stream(self, model: str, prompt: Prompt, *,
+                     effort: str | None = None) -> AsyncIterator[str | LookupRound | Completion]:
+        if prompt.lookups is not None:
+            async with aclosing(self._stream_with_lookups(model, prompt, prompt.lookups, effort)) as items:
+                async for item in items:
+                    yield item
+            return
         async with self._messages().stream(**self._request(model, prompt, effort)) as s:
             async for text in s.text_stream:
                 if text:
@@ -137,6 +183,47 @@ class ClaudeClient:
         done = _completion(final, prompt)
         done.text = ""
         yield done
+
+    async def _stream_with_lookups(self, model: str, prompt: Prompt, lookups: Lookups,
+                                   effort: str | None) -> AsyncIterator[str | LookupRound | Completion]:
+        """One request per round of look-ups, then the one that answers. Each request's text is held back until it is
+        longer than HOLD_BACK_CHARS or the request ends without look-ups to run; what is still held when it does ask
+        for look-ups is dropped, and text already sent is followed by a blank line."""
+        kwargs = self._request(model, prompt, effort)
+        kwargs["tools"] = [{"name": s.name, "description": s.description, "input_schema": strict_schema(s.schema),
+                            "strict": True} for s in lookups.specs]
+        rounds = 0
+        while True:
+            if rounds >= lookups.max_rounds:
+                kwargs["tool_choice"] = {"type": "none"}
+            held, sent = "", False
+            async with self._messages().stream(**kwargs) as s:
+                async for event in s:
+                    if event.type != "text" or not event.text:
+                        continue
+                    if sent:
+                        yield event.text
+                        continue
+                    held += event.text
+                    if len(held) > HOLD_BACK_CHARS:
+                        sent = True
+                        yield held
+                final = await s.get_final_message()
+            done = _completion(final, prompt)
+            done.text = ""
+            # Any other stop reason means no look-up to run: max_tokens can cut one off half-way through its input.
+            echo, uses = _turn(final) if final.stop_reason == "tool_use" and rounds < lookups.max_rounds else ([], [])
+            if not uses:
+                if held and not sent:
+                    yield held
+                yield done
+                return
+            if sent:
+                yield "\n\n"
+            yield LookupRound(tuple(LookupCall(u.name, u.input) for u in uses[:lookups.max_calls]), done)
+            kwargs["messages"] = [*kwargs["messages"], {"role": "assistant", "content": echo},
+                                  {"role": "user", "content": await _tool_results(lookups, uses)}]
+            rounds += 1
 
     async def transcribe(self, model: str, audio: bytes, filename: str, language: str | None) -> Completion:
         raise NotImplementedError("Claude cannot transcribe audio")

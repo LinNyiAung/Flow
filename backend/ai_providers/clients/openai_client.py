@@ -134,6 +134,7 @@ def _silent_wav() -> bytes:
 
 class OpenAIClient:
     name = "openai"
+    supports_lookups = False
 
     def __init__(self):
         self._sdk = None  # (api key, AsyncOpenAI); created lazily, rebuilt if the key changes
