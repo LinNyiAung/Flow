@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat.dart';
 import '../services/api_service.dart';
+import '../utils/safe_markdown.dart';
 import 'dart:async';
 
 /// Starts the streamed answer to one chat message ([ApiService.streamChatMessage]).
@@ -51,7 +52,8 @@ class ChatProvider with ChangeNotifier {
   String _currentStreamingMessage = '';
   StreamSubscription<String>? _streamSubscription;
 
-  /// What he last said he is looking at, while the answer has no text yet.
+  /// What he last said he is looking at, while the answer has nothing to read
+  /// yet ([nothingToReadYet]).
   ChatLookingUp? _lookingUp;
 
   /// Index of the assistant placeholder being streamed into.
@@ -213,8 +215,9 @@ class ChatProvider with ChangeNotifier {
 
   /// Appends a streamed chunk to the in-progress assistant message.
   void _updateStreamingMessage(String chunk) {
-    _lookingUp = null;
     _currentStreamingMessage += chunk;
+    // Kept as long as the screen shows him waiting.
+    if (_lookingUp != null && !nothingToReadYet(_currentStreamingMessage)) _lookingUp = null;
     final index = _streamingIndex;
     if (index != null && index < _messages.length) {
       final placeholder = _messages[index];
@@ -297,7 +300,7 @@ class ChatProvider with ChangeNotifier {
           _onStreamMeta(meta, requestedMode);
         },
         onLookingUp: (lookingUp) {
-          if (requestId != _requestId || _currentStreamingMessage.isNotEmpty) return;
+          if (requestId != _requestId || !nothingToReadYet(_currentStreamingMessage)) return;
           _lookingUp = lookingUp;
           notifyListeners();
         },
