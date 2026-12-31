@@ -516,7 +516,8 @@ async def stream_chat_with_ai(
     Frames (each `data: <json>\\n\\n`):
       - meta (always first, once): {"chunk": "", "done": false, "mode_used": "standard"|"advanced",
                                     "advanced_exhausted": bool, "timestamp": ...}
-      - looking_up (before each round of look-ups, so none, one or more; older apps see an empty chunk):
+      - looking_up (before each round of look-ups while no chunk has gone out, so none, one or more, and never after a
+                                   chunk; older apps see an empty chunk):
                                    {"chunk": "", "done": false, "looking_up": {"date_from": "2026-06-01"|null,
                                     "date_to": "2026-06-30"|null}, "timestamp": ...}: the round's one period, never what
                                     is searched for. Not a chunk of the answer: leaving after it gives the use back.
@@ -591,10 +592,11 @@ async def stream_chat_with_ai(
                 )) as stream:
                     async for chunk_text, info in stream:  # usage is already tracked by the provider runner
                         if isinstance(info, LookingUp):
-                            yield _sse({"chunk": "", "done": False, "looking_up": {
-                                "date_from": info.date_from.isoformat() if info.date_from else None,
-                                "date_to": info.date_to.isoformat() if info.date_to else None,
-                            }, "timestamp": datetime.now(UTC).isoformat()})
+                            if not full_response:  # once the answer shows, the app has no place for it
+                                yield _sse({"chunk": "", "done": False, "looking_up": {
+                                    "date_from": info.date_from.isoformat() if info.date_from else None,
+                                    "date_to": info.date_to.isoformat() if info.date_to else None,
+                                }, "timestamp": datetime.now(UTC).isoformat()})
                         elif chunk_text:
                             full_response += chunk_text
                             yield _sse({"chunk": chunk_text, "done": False, "timestamp": datetime.now(UTC).isoformat()})
