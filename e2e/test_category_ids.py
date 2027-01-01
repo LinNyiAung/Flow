@@ -1024,8 +1024,8 @@ def section_budgets():
                    "(%s, 'outflow', %s, %s, 96, false)", dup, food["id"], old_name)
             extra_cats.append(dup)
             db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, "
-                   "date, currency, account_id) VALUES (%s, %s, 'outflow', %s, 7, now(), 'usd', %s)", str(uuid.uuid4()),
-                   u["book"], hidden_sub, db.account_id(u["book"], "usd"))
+                   "date, currency, account_id) VALUES (%s, %s, 'outflow', %s, 7, %s, 'usd', %s)", str(uuid.uuid4()),
+                   u["book"], hidden_sub, app_now().replace(tzinfo=None), db.account_id(u["book"], "usd"))
             c.post(f"/api/budgets/{hb}/refresh", headers=u["h"])
             before = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
