@@ -25,6 +25,7 @@ from budget_models import (
     BudgetPeriod, CategoryBudget, CategoryBudgetIn, AIBudgetSuggestion, BudgetStatus
 )
 from budget_status import RUNNING_BUDGET_STATUSES, calculate_budget_status, derive_budget_state, is_budget_active  # noqa: F401  (re-exported)
+from budget_names import next_name
 from budget_categories import allocation_key, allocation_label, is_main_line, line_fields, split_legacy_label
 from category_index import Category, CategoryIndex
 from ai_providers import runner as _runner
@@ -1209,6 +1210,13 @@ def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict])
     return total
 
 
+async def _next_budget_name(budget: Dict, old_start: date, new_start: date) -> str:
+    """The next budget's name: the finished one's, with its month and year moved on when it is named after them
+    (budget_names)."""
+    starts = {old_start, *await budgets_db.starts_of_name(budget["book_id"], budget["name"])}
+    return next_name(budget["name"], starts, new_start) or budget["name"]
+
+
 async def auto_create_next_budget(budget: Dict) -> Optional[str]:
     """Create the next budget of a finished auto-create budget (the book's daily rollover job, budget_rollovers_for_book).
     `budget` is a document as read, its status worked out on the reader's day."""
@@ -1251,10 +1259,12 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         logger.error(f"Auto-create: cannot compute next period for budget {budget_id}: {e}")
         return None
 
-    # Duplicate check BEFORE calling OpenAI: any child of this parent, or a budget of the
-    # same name/period/currency starting on the same day, means it was already created.
+    name = await _next_budget_name(budget, old_start, new_start)
+
+    # Duplicate check BEFORE calling OpenAI: any child of this parent, or a budget with the finished one's name or the
+    # next one's and the same period/currency starting on the same day, means it was already created.
     existing = await budgets_db.find_existing_next(
-        book_id, budget_id, budget["name"], budget["period"], currency, new_start
+        book_id, budget_id, {budget["name"], name}, budget["period"], currency, new_start
     )
     if existing:
         return None
@@ -1296,7 +1306,7 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         new_budget = {
             "_id": new_budget_id,
             "book_id": book_id,
-            "name": budget['name'],
+            "name": name,
             "period": budget["period"],
             "start_date": new_start,
             "end_date": new_end,

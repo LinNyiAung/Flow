@@ -496,6 +496,7 @@ Start by adding your first transaction or creating a financial goal. The more da
             period_to_date=period_to_date,
             today=local_today(tz),
             accounts=await insight_accounts(book_id, week_start, week_end),
+            running_now=await budgets_running_now(book_id, budgets),
         )
 
         system_prompt = _build_weekly_system_prompt()
@@ -657,6 +658,11 @@ FORMAT:
 - Money as in the data: {", ".join(currency_list.examples(150000))}{f" ({no_decimals})" if no_decimals else ""}."""
 
 
+# Under the suggestions section of the weekly and monthly prompts.
+RUNNING_BUDGETS_RULE = """   A budget listed under BUDGETS RUNNING NOW, or listed above without "ended", is already set up: don't suggest making a
+   budget for that time. Suggest keeping to it, or changing it, instead."""
+
+
 def _build_weekly_system_prompt(personality: Optional[str] = None):
     """Build system prompt for weekly insights generation. personality: None means the current saved text."""
     import persona
@@ -678,6 +684,7 @@ SECTIONS (each only when the data has something for it):
    don't estimate them).
 7. **✨ Wins** and **⚠️ To watch**: only what the figures above show.
 8. **💡 For this week**: 2-4 specific, practical suggestions based on those figures.
+{RUNNING_BUDGETS_RULE}
 
 {report_ground_rules()}
 - At most 600 words; shorter when there is little data.
@@ -732,6 +739,25 @@ async def report_budgets(book_id: str, start, end) -> list:
     finished week or month judges the budgets that ran then, not the ones running when it is made (on the Monday or
     the 1st, last period's budget has ended and the new one has almost nothing spent)."""
     return await budgets_db.budgets_overlapping(book_id, start, end)
+
+
+async def budgets_running_now(book_id: str, listed: list) -> list:
+    """The book's running budgets that aren't in `listed` (report_budgets): they started after the report period, like
+    the one that followed last month's by itself."""
+    seen = {b["_id"] for b in listed}
+    return [b for b in await get_running_budgets(book_id) if b["_id"] not in seen]
+
+
+def running_budgets_context(budgets) -> str:
+    """The block naming the budgets already set up after the report period (budgets_running_now), at most 10, without what
+    was spent: that isn't this report's. "" when there are none."""
+    if not budgets:
+        return ""
+    lines = [f"  - {b['name']} ({b['period']}{budget_days(b)}): "
+             f"{currency_list.format_amount(b['total_budget'], b.get('currency', 'usd'))} in total" for b in budgets[:10]]
+    return ("\n=== BUDGETS RUNNING NOW ===\n"
+            "(Already set up; they started after the report period, so they are not part of its figures.)\n"
+            + "\n".join(lines) + "\n")
 
 
 def budget_days(budget, today: Optional[date] = None) -> str:
@@ -803,6 +829,7 @@ def _build_weekly_context(
     *,
     today: date,
     accounts: Optional[dict] = None,
+    running_now: Sequence[dict] = (),
 ):
     """Build context for weekly insights using aggregated data.
 
@@ -903,6 +930,7 @@ Total Transactions: {total_tx}
     context += goals_budgets_context(
         goals, budgets, today=today,
         header="BUDGETS DURING THIS WEEK SO FAR" if period_to_date else "BUDGETS DURING LAST WEEK")
+    context += running_budgets_context(running_now)
 
     # Previous insight summary
     if previous_insight:
@@ -1380,6 +1408,7 @@ Start by adding your first transaction or creating a financial goal. The more da
             period_to_date=period_to_date,
             today=local_today(tz),
             accounts=await insight_accounts(book_id, month_start, month_end),
+            running_now=await budgets_running_now(book_id, budgets),
         )
 
         system_prompt = _build_monthly_system_prompt()
@@ -1455,6 +1484,7 @@ SECTIONS (each only when the data has something for it):
    don't estimate them).
 7. **✨ Wins** and **⚠️ To watch**: only what the figures above show.
 8. **💡 For this month**: 3-5 specific, practical suggestions based on those figures.
+{RUNNING_BUDGETS_RULE}
 
 {report_ground_rules()}
 - At most 900 words; shorter when there is little data.
@@ -1474,6 +1504,7 @@ def _build_monthly_context(
     *,
     today: date,
     accounts: Optional[dict] = None,
+    running_now: Sequence[dict] = (),
 ):
     """Build context for monthly insights using aggregated data.
 
@@ -1613,6 +1644,8 @@ Total Transactions: {total_tx}
                     cat_util = cat_budget.get('percentage_used', 0)
                     context += f"       - {allocation_label(cat_budget)}: {currency_list.format_amount(cat_budget['spent_amount'], curr)} / {currency_list.format_amount(cat_budget['allocated_amount'], curr)} ({cat_util:.1f}%)\n"
                 context += "\n"
+
+    context += running_budgets_context(running_now)
 
     # Previous insight
     if previous_insight:

@@ -14,6 +14,8 @@ Sections:
     total_spent), the default total skips a sub line whose main has its own line, a sub line's alert names it
     'Main - Sub', the AI's "Main - Sub" answer is split into (main, sub), and the non-AI rollover copies keep the sub
     (Task 2). Needs the stub server on 127.0.0.1:8765.
+  names -- what a renewed budget is called: "December spending" is followed by "January spending", and a name that isn't
+    clearly the month's is kept. Needs the stub server on 127.0.0.1:8765.
 """
 import os
 import sys
@@ -550,7 +552,79 @@ def _rollover_keeps_sub(c, P):
     check(got == want, "rollover keeps sub: a non-AI auto-create copies each line with its sub_category", (child, got))
 
 
-SECTIONS = {"migration": section_migration, "api": section_api, "parity": section_parity}
+# -------------------------------------------------------------------------------------------------- the next one's name
+def section_names():
+    """What a renewed budget is called: the rule by itself, then real renewals."""
+    from datetime import date
+    import budget_service as bs
+    from budget_names import next_name
+    D, J, MAY, JUNE = date(2026, 12, 1), date(2027, 1, 1), date(2027, 5, 1), date(2027, 6, 1)
+    for name, start, new, want in (
+            ("December spending", D, J, "January spending"), ("Monthly Budget - Dec 2026", D, J, "Monthly Budget - Jan 2027"),
+            ("DECEMBER 2026", D, J, "JANUARY 2027"), ("dec food", D, J, "jan food"), ("Food 2026", D, J, "Food 2027"),
+            ("Yearly Budget - Jan 2027", J, date(2028, 1, 1), "Yearly Budget - Jan 2028"), ("May budget", MAY, JUNE, "June budget"),
+            ("Sept bills", date(2027, 9, 1), date(2027, 10, 1), "Oct bills"),
+            ("ဒီဇင်ဘာလ အသုံးစရိတ်", D, J, "ဇန်နဝါရီလ အသုံးစရိတ်"), ("၂၀၂၆ ဒီဇင်ဘာ", D, J, "၂၀၂၇ ဇန်နဝါရီ"),
+            ("မေလ စရိတ်", MAY, JUNE, "ဇွန်လ စရိတ်"), ("ဩဂုတ်လ", date(2027, 8, 1), date(2027, 9, 1), "စက်တင်ဘာလ"),
+            ("December week", date(2026, 12, 7), date(2026, 12, 14), None)):
+        got = next_name(name, {start}, new)
+        check(got == want, f"names: {name!r} is followed by {want or 'the same name'!r}", got)
+    for name, start, new in (
+            ("Groceries", D, J), ("Decor", D, J), ("December spending", J, date(2027, 2, 1)), ("December 2025", D, J),
+            ("2026-2027", D, J), ("Dec-Jan trip", D, J), ("Save 2,026 Ks", D, J), ("things we may need", MAY, JUNE),
+            ("May's allowance", MAY, JUNE), ("မေမေ့စရိတ်", MAY, JUNE), ("မေမေလစာ", MAY, JUNE),
+            ("ဇွန်းဝယ်ရန်", JUNE, date(2027, 7, 1))):
+        got = next_name(name, {start}, new)
+        check(got is None, f"names: {name!r} is kept", got)
+    long = "May " + "x" * 396
+    check(next_name(long, {MAY}, JUNE) is None, "names: a name that would grow past 400 letters is kept")
+    check(next_name("May", {MAY, date(2027, 4, 1)}, JUNE) is None,
+          "names: a name used in several months isn't the month's (May may be a person)")
+    check(next_name("Food 2026", {D, date(2026, 11, 1)}, J) == "Food 2027",
+          "names: a year moves on though the name was used all year")
+
+    import httpx
+    c, made = httpx.Client(base_url=BASE, timeout=60), []
+    try:
+        P = _register(c, uuid.uuid4().hex[:6], made, "Names")
+        last = (_som(P["book"]) - timedelta(days=1)).replace(day=1)
+
+        def finished(name, start):
+            """A finished auto-create budget -> its id. Made without auto-create, so that the server leaves it alone."""
+            r = c.post("/api/budgets", headers=P["h"], json={
+                "name": name, "period": "monthly", "start_date": start.isoformat(), "currency": "usd", "total_budget": 50,
+                "category_budgets": [{"main_category": MAIN1, "allocated_amount": 50}]})
+            return r.json().get("id") if r.status_code == 200 else None
+
+        def renewed(pid):
+            async def roll():
+                from sql import budgets as budgets_db
+                stubenv.patch_loaded_modules()
+                db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false WHERE id = %s", pid)
+                return await bs.auto_create_next_budget(await budgets_db.get_budget(pid, P["book"]))
+            kid = _backend_async(roll)
+            row = db.sql("SELECT name FROM budgets WHERE id = %s", kid) if kid else []
+            return row[0]["name"] if row else None
+        now = _som(P["book"])
+        got = renewed(finished(f"{last:%B} spending", last))
+        check(got == f"{now:%B} spending", "names: a renewed budget is called after its own month", got)
+        note = db.sql("SELECT message FROM notifications WHERE user_id = %s AND type = 'budget_auto_created'", P["id"])
+        check(len(note) == 1 and f"{last:%B} spending" in note[0]["message"],
+              "names: the notice names the budget that ended", note)
+        got = renewed(finished(f"{last:%B} spending", last))
+        check(got is None, "names: a budget already made under the new name isn't made again", got)
+        before = (last - timedelta(days=1)).replace(day=1)
+        finished(f"Fund {last:%B}", before)
+        got = renewed(finished(f"Fund {last:%B}", last))
+        check(got == f"Fund {last:%B}", "names: a name used the month before too is kept", got)
+        got = renewed(finished("Groceries", last))
+        check(got == "Groceries", "names: a name without a month is kept", got)
+    finally:
+        if made:
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+
+
+SECTIONS = {"migration": section_migration, "api": section_api, "parity": section_parity, "names": section_names}
 
 
 def main():

@@ -5,7 +5,7 @@ Documents keep the shape the budget code was written for: a budget dict with a
 same transaction as the budget row.
 """
 from datetime import date, datetime, time, timezone, tzinfo
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import Date, Text, case, cast, delete, exists, func, insert, literal_column, null, or_, select, true, union_all, update
 
@@ -230,16 +230,22 @@ async def find_child(book_id: str, parent_id: str) -> Optional[Dict[str, Any]]:
     return {"_id": row["id"]} if row else None
 
 
-async def find_existing_next(book_id: str, parent_id: str, name: str, period: str, currency: str,
+async def find_existing_next(book_id: str, parent_id: str, names: Collection[str], period: str, currency: str,
                              start_date: date) -> Optional[Dict[str, Any]]:
-    """A child of parent_id, or a same name/period/currency budget starting on start_date."""
+    """A child of parent_id, or a budget with one of these names and the same period/currency starting on start_date."""
     row = await fetch_one(select(b.c.id, b.c.parent_budget_id).where(
         b.c.book_id == book_id,
         or_(b.c.parent_budget_id == parent_id,
-            (b.c.name == name) & (b.c.period == period) & (b.c.currency == currency)
+            b.c.name.in_(names) & (b.c.period == period) & (b.c.currency == currency)
             & (b.c.start_date == as_calendar_date(start_date))),
     ).limit(1))
     return {"_id": row["id"], "parent_budget_id": row["parent_budget_id"]} if row else None
+
+
+async def starts_of_name(book_id: str, name: str) -> Set[date]:
+    """The first days of the book's budgets with this name."""
+    rows = await fetch_all(select(b.c.start_date).where(b.c.book_id == book_id, b.c.name == name))
+    return {row["start_date"] for row in rows}
 
 
 # Each daily job's question for one book and for many books at once ("who has anything to do?") share their conditions,
