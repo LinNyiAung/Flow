@@ -652,8 +652,9 @@ def section_moves():
                 check(error is True and "moves between accounts" in text.lower() and "all of Transfer" not in text,
                       f"category {name}: {look} says that moves are not in here", (text, error))
         text, error = _find(b, category="family")
-        check(_has((text, error), "from an uncle") and "category Gifts & Support > Family Support, all dates" in text,
-              "category family: covers the real category only, not the moves with the family wallet", text)
+        check(_has((text, error), "from an uncle") and "Family & Pets" in text
+              and "Gifts & Support > Family Support" in text and "Transfer" not in text and "wallet" not in text,
+              "category family: covers the real categories only, not the moves with the family wallet", text)
         text, error = _find(b, category="family", type="spending")
         check(error is False and "Transfer" not in text and "wallet" not in text, "category family as spending: no moves either", text)
         # An entry that is no move but has a move's category (none can be made in the app): still not offered as a category
