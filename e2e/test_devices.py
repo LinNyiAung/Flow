@@ -41,6 +41,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from app_clock import app_now  # noqa: E402
 from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
@@ -199,7 +200,7 @@ def _unreg(c, u, body):
 
 def _notice(c, u, tag):
     """A notice for `u` (a running budget's "budget started") -> the budget id, the push data's subject_id."""
-    som = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    som = app_now().replace(day=1, hour=0, minute=0, second=0)
     r = c.post("/api/budgets", headers=u["h"], json={
         "name": f"DV {tag}", "period": "monthly", "start_date": som.isoformat(), "currency": "usd",
         "total_budget": 100, "category_budgets": [{"main_category": "Transportation", "allocated_amount": 100}]})

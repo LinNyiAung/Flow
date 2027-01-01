@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
+from app_clock import app_now  # noqa: E402
 import httpx  # noqa: E402
 
 db = __import__("pgcompat").get_db()
@@ -32,7 +33,7 @@ def new_user():
     return tok, db.users.find_one({"email": email})["_id"]
 
 
-now = datetime.now(UTC)
+now = app_now()
 tok, uid = new_user()
 som = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 

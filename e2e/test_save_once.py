@@ -37,6 +37,7 @@ os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family_deletions as fd  # noqa: E402  (_setup, _account, _fam; runs stubenv)
 from test_accounts import GROC, SALARY, _cat  # noqa: E402
+from app_clock import app_today  # noqa: E402
 from plan_fixture import set_plan_sql  # noqa: E402
 
 import httpx  # noqa: E402
@@ -204,7 +205,7 @@ def _cases(c, w):
                       lambda r: c.delete(f"/api/goals/{gid}", headers=mum["h"]), mark=("goal_entries", "goal_id", gid)))
 
     def budget(category):
-        return lambda n: {"name": f"bg {n_}", "period": "monthly", "start_date": datetime.now(UTC).date().isoformat(),
+        return lambda n: {"name": f"bg {n_}", "period": "monthly", "start_date": app_today().isoformat(),
                           "currency": "mmk", "total_budget": n,
                           "category_budgets": [{"category_id": category, "allocated_amount": n}]}
     cases.append(Case("budget", mum, "/api/budgets", budget(groc), budget("nope")(1000),

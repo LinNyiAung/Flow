@@ -37,6 +37,7 @@ os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family_deletions as fd  # noqa: E402  (_setup, _account, _fam, _entry, _wallet, _race; runs stubenv)
 from test_accounts import GROC, SALARY, _cat  # noqa: E402
+from app_clock import app_today  # noqa: E402
 from plan_fixture import set_plan_sql  # noqa: E402
 import test_calendar_dates as tc  # noqa: E402  (_ticks, _runs, _at)
 
@@ -489,7 +490,7 @@ def section_split_alerts():
     def body(c, tag, made):
         u = tf._registrar(c, tag, made)("Bud", "plus")
         h = u["h"]
-        today = datetime.now(UTC).date()
+        today = app_today()
         r = c.post("/api/budgets", headers=h, json={
             "name": f"B {tag}", "period": "monthly", "start_date": today.isoformat(), "currency": "mmk", "total_budget": 1000,
             "category_budgets": [{"category_id": _cat(EATING)["id"], "allocated_amount": 1000}]})
