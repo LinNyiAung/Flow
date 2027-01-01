@@ -155,6 +155,7 @@
       a.hidden = !href;
       if (href) a.href = href;
     });
+    root.querySelectorAll('[data-if-apk]').forEach((el) => { el.hidden = !href; });
   }
 
   function webUrl(value) {
