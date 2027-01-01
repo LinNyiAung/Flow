@@ -2533,8 +2533,7 @@ class ApiService {
   }
 
   /// What a photo holds: one entry for a receipt or a payment, one for each
-  /// payment of a payment history. Never none: a photo with nothing to record
-  /// is an entry without an amount that says why.
+  /// payment of a payment history. None when there is no payment in it.
   static Future<List<ExtractedTransactionData>> extractTransactionsFromImage(
     Uint8List bytes, {
     required String filename,
@@ -2562,7 +2561,10 @@ class ApiService {
 
       if (response.statusCode == 200) {
         _notifyPlanUsage();
-        return MultipleExtractedTransactions.fromJson(jsonDecode(response.body)).transactions;
+        final body = jsonDecode(response.body);
+        // The one entry such an answer has is there for older apps.
+        if (body['nothing_found'] == true) return const [];
+        return MultipleExtractedTransactions.fromJson(body).transactions;
       } else {
         throw apiError(response, 'Failed to extract from image');
       }

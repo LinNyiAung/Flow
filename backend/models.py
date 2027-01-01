@@ -279,6 +279,9 @@ class MultipleTransactionExtraction(BaseModel):
     total_count: int
     overall_confidence: float
     analysis: Optional[str] = None
+    # A photo with no finished payment in it: `transactions` is then one item without an amount, for older apps, which
+    # expect at least one; the app says so instead of showing it.
+    nothing_found: bool = False
     
     
 class FeedbackCategory(str, Enum):

@@ -822,6 +822,8 @@ class AppLocalizations {
           'Merchant, date, amount and category. A payment history becomes one entry for each payment. '
           'Nothing is saved until you confirm.',
       'useDifferentPhotoButton': 'Use a different photo',
+      'noPaymentInPhoto': 'No payment found in this picture. Try a clear photo of a receipt, '
+          'or a screenshot of a payment that went through.',
       'savedOneTransaction': 'Successfully saved 1 transaction',
       'savedTransactions': 'Successfully saved {n} transactions',
       'whatYouSaidLabel': 'WHAT YOU SAID',
@@ -2354,6 +2356,8 @@ class AppLocalizations {
           'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား။ ငွေပေးချေမှု မှတ်တမ်းဆိုလျှင် ပေးချေမှုတစ်ခုစီအတွက် စာရင်းတစ်ခုစီ ဖြစ်လာပါမည်။ '
           'သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
       'useDifferentPhotoButton': 'အခြားဓာတ်ပုံကို သုံးရန်',
+      'noPaymentInPhoto': 'ဤပုံတွင် ငွေပေးချေမှု မတွေ့ပါ။ ဘောက်ချာကို ကြည်လင်စွာ ရိုက်ထားသောပုံ သို့မဟုတ် '
+          'အောင်မြင်ပြီးသော ငွေပေးချေမှု စခရင်ရှော့ဖြင့် ထပ်ကြိုးစားကြည့်ပါ။', // needs native review
       'savedOneTransaction': 'ငွေစာရင်း 1 ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
       'savedTransactions': 'ငွေစာရင်း {n} ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
       'whatYouSaidLabel': 'သင်ပြောခဲ့သည်များ',
@@ -4015,6 +4019,7 @@ class AppLocalizations {
   String get whatWeReadLabel => translate('whatWeReadLabel');
   String get whatWeReadDescription => translate('whatWeReadDescription');
   String get useDifferentPhotoButton => translate('useDifferentPhotoButton');
+  String get noPaymentInPhoto => translate('noPaymentInPhoto');
   String savedTransactions(int n) =>
       n == 1 ? translate('savedOneTransaction') : translate('savedTransactions').replaceAll('{n}', '$n');
   String get whatYouSaidLabel => translate('whatYouSaidLabel');
