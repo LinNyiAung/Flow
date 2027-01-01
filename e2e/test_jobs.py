@@ -20,6 +20,7 @@ warnings.simplefilter("always", RuntimeWarning)
 import notification_service as ns  # noqa: E402
 import insights_service as ins  # noqa: E402
 B = __import__("pgcompat").async_collection("budgets")  # budgets live in PostgreSQL
+from app_clock import app_today  # noqa: E402
 from tz_utils import default_zone  # noqa: E402  (A has no saved zone)
 from utils import get_book_balance  # noqa: E402
 T = __import__("pgcompat").async_collection("transactions")  # transactions live in PostgreSQL
@@ -100,7 +101,7 @@ async def main():
     # A tick that ran before this test started may already have made copies: put the repeat back 3 days behind.
     rid = state["rec_parent"]  # the repeat test_api started (its id is its first entry's)
     PG.sql("DELETE FROM transactions WHERE repeat_id = %s AND id <> %s", rid, rid)
-    PG.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", (now - timedelta(days=3)).date(), rid)
+    PG.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", app_today() - timedelta(days=3), rid)
 
     # ---------------- recurring transactions
     parent = PG.sql("SELECT type, amount, currency FROM repeats WHERE id = %s", rid)[0]

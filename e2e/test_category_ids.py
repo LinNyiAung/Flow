@@ -27,6 +27,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from app_clock import app_now, app_today  # noqa: E402
 from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
@@ -510,7 +511,7 @@ def _code(r):
 
 
 def _day(back=0):
-    return (datetime.now() - timedelta(days=back)).replace(microsecond=0).isoformat()
+    return (app_now() - timedelta(days=back)).replace(tzinfo=None).isoformat()
 
 
 def _new_tx(c, user, **kw):
@@ -1023,8 +1024,8 @@ def section_budgets():
                    "(%s, 'outflow', %s, %s, 96, false)", dup, food["id"], old_name)
             extra_cats.append(dup)
             db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, "
-                   "date, currency, account_id) VALUES (%s, %s, 'outflow', %s, 7, now(), 'usd', %s)", str(uuid.uuid4()),
-                   u["book"], hidden_sub, db.account_id(u["book"], "usd"))
+                   "date, currency, account_id) VALUES (%s, %s, 'outflow', %s, 7, %s, 'usd', %s)", str(uuid.uuid4()),
+                   u["book"], hidden_sub, app_now().replace(tzinfo=None), db.account_id(u["book"], "usd"))
             c.post(f"/api/budgets/{hb}/refresh", headers=u["h"])
             before = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
@@ -1071,7 +1072,7 @@ def section_budgets():
 
         async def basic(include=None):
             s = await bs.BudgetAnalyzer(empty["book"]).generate_ai_suggestions(
-                BudgetPeriod.MONTHLY, date.today(), None, 3, include, None, "usd")
+                BudgetPeriod.MONTHLY, app_today(), None, 3, include, None, "usd")
             return [(getattr(x, "category_id", None), x.main_category, x.sub_category) for x in s.category_budgets]
         try:
             db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Eats {tag}", food["id"])
@@ -1136,7 +1137,7 @@ def _bare_entry(book, cat, amount, when, **extra):
 
 
 def section_readers():
-    from datetime import timezone
+    from tz_utils import default_zone
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
     made, extra_cats, renamed = [], [], []
@@ -1215,7 +1216,7 @@ def section_readers():
             _bare_entry(p["book"], fuel_id, 5, _day(3 + i), description=f"filler {i}")
 
         def remind():
-            _backend_async(lambda: ns.payment_reminders_for_person(p["id"], date.today(), timezone.utc))
+            _backend_async(lambda: ns.payment_reminders_for_person(p["id"], app_today(), default_zone()))
             return db.sql("SELECT category_id, label FROM notifications WHERE user_id = %s AND type = 'payment_reminder'",
                           p["id"])
         rows = remind()
@@ -1235,12 +1236,9 @@ def section_readers():
         db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
                "(%s, 'outflow', %s, %s, 97, true)", twin, food["id"], old_sub)
         extra_cats.append(twin)
-        # now on the UTC clock: the chatbot check below and the report (a person with no time zone) count days in UTC;
-        # _day(0) is local time, a UTC "tomorrow" in the hours before local midnight reaches UTC (00:00-06:30 Yangon)
-        now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
-        _bare_entry(r_user["book"], groc["id"], 10, now_utc)
-        _bare_entry(r_user["book"], groc["id"], 5, now_utc)
-        _bare_entry(r_user["book"], twin, 7, now_utc)
+        _bare_entry(r_user["book"], groc["id"], 10, _day())
+        _bare_entry(r_user["book"], groc["id"], 5, _day())
+        _bare_entry(r_user["book"], twin, 7, _day())
         db.sql("UPDATE categories SET name = %s, name_my = %s WHERE id = %s", f"Market {tag}", f"ဈေး {tag}", groc["id"])
         db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Market {tag}", twin)
         renamed.append(groc)
@@ -1277,7 +1275,7 @@ def section_readers():
         from ai_chatbot import FinancialChatbot, FinancialDataProcessor
         import custom_insights_service as cis
         import insights_service as ins
-        proc = FinancialDataProcessor(r_user["book"], timezone.utc)
+        proc = FinancialDataProcessor(r_user["book"], default_zone())
 
         async def chat_inputs():
             return (await proc.get_period_totals(), await proc.get_financial_summary(),
@@ -1292,7 +1290,7 @@ def section_readers():
               and doc_text.count(f"─── Category: {want} (USD)") == 2,
               "readers: the chatbot context and insight input use current names (summary, category documents)",
               (cats, doc_text[:200]))
-        today = date.today()
+        today = app_today()
         start = today - timedelta(days=13)
         figures = _backend_async(lambda: cis.compute_figures(r_user["book"], start, today))
         tops = figures["currencies"][0]["top_categories"] if figures["currencies"] else []
@@ -1325,7 +1323,7 @@ def section_readers():
             _bare_entry(fbook, groc["id"], 40, _day(0))
             _bare_entry(fbook, twin, 25, _day(0))
             r = c.get("/api/family/spending/person", headers={**fam["h"], "X-Book": "family"},
-                      params={"month": date.today().strftime("%Y-%m"), "currency": "usd"})
+                      params={"month": app_today().strftime("%Y-%m"), "currency": "usd"})
             j = r.json() if r.status_code == 200 else {}
             mains = j.get("categories", [])
             subs = mains[0]["sub_categories"] if len(mains) == 1 else []

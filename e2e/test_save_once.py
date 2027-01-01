@@ -17,6 +17,8 @@ Sections:
   race -- three at the same moment: one stored, three times the same answer. Many saves of one person at once all work.
   waiting -- a save that arrives while the first is still being written waits: it answers from the first when that
     commits, and is stored when that is rolled back.
+  overtaken -- a save refused for what its first copy has just stored gets the first one's answer; a save refused for
+    itself stays refused.
   failure -- the write fails after the key was taken: no key is left and the same key works afterwards.
   locks -- a save waiting for its person's row (an account being deleted holds it) holds no lock on the book.
   people -- another person's equal key is their own; who left the family can't read from it; a read-only family still
@@ -37,6 +39,7 @@ os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family_deletions as fd  # noqa: E402  (_setup, _account, _fam; runs stubenv)
 from test_accounts import GROC, SALARY, _cat  # noqa: E402
+from app_clock import app_today  # noqa: E402
 from plan_fixture import set_plan_sql  # noqa: E402
 
 import httpx  # noqa: E402
@@ -204,7 +207,7 @@ def _cases(c, w):
                       lambda r: c.delete(f"/api/goals/{gid}", headers=mum["h"]), mark=("goal_entries", "goal_id", gid)))
 
     def budget(category):
-        return lambda n: {"name": f"bg {n_}", "period": "monthly", "start_date": datetime.now(UTC).date().isoformat(),
+        return lambda n: {"name": f"bg {n_}", "period": "monthly", "start_date": app_today().isoformat(),
                           "currency": "mmk", "total_budget": n,
                           "category_budgets": [{"category_id": category, "allocated_amount": n}]}
     cases.append(Case("budget", mum, "/api/budgets", budget(groc), budget("nope")(1000),
@@ -513,6 +516,42 @@ def section_waiting():
 
 
 # -------------------------------------------------------------------------------------------------------- failure
+def section_overtaken():
+    """The first copy commits between the second's look for the key and its own checks."""
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import save_once as so
+    body = SimpleNamespace(model_dump=lambda **_: {"n": 1})
+
+    def answer(stored_meanwhile):
+        once, looks = so.SaveOnce({"_id": "p", "language": "en"}, _key(), "POST /x"), []
+
+        async def get_saved(person, key):
+            looks.append(key)
+            return {"request_hash": once._hash, "result": {"id": "first"}} if stored_meanwhile and len(looks) > 1 else None
+
+        async def write():
+            raise HTTPException(422, "split_total")
+
+        async def again(ids):
+            return ids["id"]
+
+        async def go():
+            real, so.saved_requests_db = so.saved_requests_db, SimpleNamespace(get_saved=get_saved)
+            try:
+                return await once.answer(body, "b", write, again)
+            except HTTPException as e:
+                return e.status_code
+            finally:
+                so.saved_requests_db = real
+        return asyncio.run(go())
+    got = answer(True)
+    check(got == "first", "overtaken: refused for what the same save has just stored: the first one's answer", got)
+    got = answer(False)
+    check(got == 422, "overtaken: a save refused for itself stays refused", got)
+
+
 def section_failure():
     def body(c, w):
         tables = ("transactions", "goals", "goal_entries", "budgets", "accounts", "family_members", "feedback")
@@ -715,7 +754,8 @@ def section_migration():
 
 
 SECTIONS = {"twice": section_twice, "conflict": section_conflict, "refused": section_refused, "deleted": section_deleted,
-            "race": section_race, "waiting": section_waiting, "failure": section_failure, "locks": section_locks,
+            "race": section_race, "waiting": section_waiting, "overtaken": section_overtaken,
+            "failure": section_failure, "locks": section_locks,
             "people": section_people, "key": section_key, "tidy": section_tidy, "migration": section_migration}
 
 

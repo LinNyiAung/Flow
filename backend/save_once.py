@@ -69,6 +69,12 @@ class SaveOnce:
                 return await write()
             except Repeated as repeated:
                 ids = repeated.ids
+            except HTTPException:
+                # Refused, maybe only for what the same save, stored since the look above, has changed: a split entry no
+                # longer has the amount its parts add up to.
+                ids = await self._stored()
+                if ids is None:
+                    raise
         answer = await again(ids)
         if answer is None:
             self._refuse()

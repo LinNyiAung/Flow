@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from app_clock import app_now
 from plan_fixture import set_plan_sql
 
 BASE = "http://127.0.0.1:8765"
@@ -64,7 +65,7 @@ async def run(t):
         if tx:  # a transaction today: an insight has data to cover (month to date / week to date)
             c.post("/api/transactions", headers=h, json={
                 "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 12.5,
-                "currency": "usd", "date": datetime.now(UTC).isoformat(), "description": "t7 groceries"})
+                "currency": "usd", "date": app_now().isoformat(), "description": "t7 groceries"})
         return uid, h
 
     def set_plan(uid, plan, expires=None):
@@ -180,7 +181,7 @@ async def run(t):
         # the user then adds data: the placeholder is replaced by a real insight, which counts
         c.post("/api/transactions", headers=nh, json={
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 5,
-            "currency": "usd", "date": datetime.now(UTC).isoformat(), "description": "t7 first spend"})
+            "currency": "usd", "date": app_now().isoformat(), "description": "t7 first spend"})
         r, calls = calls_of(lambda: get(nh))
         check(r.status_code == 200 and "Welcome" not in (r.json().get("content") or "") and len(calls) == 1
               and used(nid, "insight_monthly") == 1,

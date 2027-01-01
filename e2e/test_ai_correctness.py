@@ -253,9 +253,13 @@ def section_insights():
         _budget(p["book"], "LastWeekFood", lw, lw_end, 100000, 150000)
         _budget(p["book"], "ThisWeekFood", this_monday, this_monday + timedelta(days=6), 100000, 0)
         ctx = _captured_context(p["book"], "weekly")
-        check("LastWeekFood" in ctx and "Ks150,000" in ctx and "ThisWeekFood" not in ctx,
+        report, _, running = ctx.partition("=== BUDGETS RUNNING NOW ===")
+        check("LastWeekFood" in report and "Ks150,000" in report and "ThisWeekFood" not in report,
               "insights: the weekly report judges the budget that ran last week (Ks150,000 of Ks100,000), not this "
               "week's new one", ctx[-1500:])
+        check("ThisWeekFood" in running and "LastWeekFood" not in running and "Ks100,000 in total" in running
+              and "not part of its figures" in running and "0.0%" not in running,
+              "insights: this week's new budget is named apart, as already set up, without what was spent", running)
         check(f"{lw:%b %d}" in ctx[ctx.find("LastWeekFood"):][:200],
               "insights: ... and says which days that budget ran", ctx[ctx.find("LastWeekFood"):][:200])
         check("REPORT PERIOD (last week)" in ctx and "Monday Morning" not in ctx,
@@ -283,8 +287,15 @@ def section_insights():
         _budget(q["book"], "LastMonthFood", lm, lm_end, 100000, 150000)
         _budget(q["book"], "ThisMonthFood", first, first + timedelta(days=27), 100000, 0)
         ctx = _captured_context(q["book"], "monthly")
-        check("LastMonthFood" in ctx and "Ks150,000" in ctx and "ThisMonthFood" not in ctx,
+        report, _, running = ctx.partition("=== BUDGETS RUNNING NOW ===")
+        check("LastMonthFood" in report and "Ks150,000" in report and "ThisMonthFood" not in report,
               "insights: the monthly report judges last month's budget, not this month's new one", ctx[-1500:])
+        check("ThisMonthFood" in running and "LastMonthFood" not in running,
+              "insights: this month's new budget is named apart, as already set up", running)
+        db.sql("DELETE FROM budgets WHERE book_id = %s AND name = 'ThisMonthFood'", q["book"])
+        ctx = _captured_context(q["book"], "monthly")
+        check("LastMonthFood" in ctx and "BUDGETS RUNNING NOW" not in ctx,
+              "insights: without a new budget there is no such part", ctx[-600:])
         income = next((ln for ln in ctx.splitlines() if ln.strip().startswith("Income:") and "→" in ln), "")
         check(income and "+0.0%" not in income and "none the month before" in income,
               "insights: income from nothing the month before is 'none the month before', not '+0.0%'", income)
@@ -977,6 +988,8 @@ def section_insight_prompts():
               f"insight prompts ({kind}): currencies kept apart; no investment advice")
         check("skip it otherwise" in p and "short report" in p,
               f"insight prompts ({kind}): sections only when the data has something; short when little data")
+        check("BUDGETS RUNNING NOW" in p and "don't suggest making a" in p,
+              f"insight prompts ({kind}): no advice to make a budget that is already running")
         check(not any(x in p for x in ("Financial Health Score", "Projected completion", "Contributions made",
                                        "800-1200", "1000-1500", "Monday morning", "1st of the month",
                                        "Comparison with previous weeks")),

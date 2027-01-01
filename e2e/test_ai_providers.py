@@ -17,6 +17,7 @@ os.environ.setdefault("E2E_FAKE_AI", "1")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from app_clock import app_now  # noqa: E402
 from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
@@ -4319,7 +4320,7 @@ async def insight_checks():
         if with_tx:
             c.post("/api/transactions", headers=hdr, json={
                 "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 12.5,
-                "currency": "usd", "date": datetime.now(UTC).isoformat(), "description": "t9 groceries"})
+                "currency": "usd", "date": app_now().isoformat(), "description": "t9 groceries"})
         return uid, hdr
 
     def newest(uid, insight_type="weekly"):

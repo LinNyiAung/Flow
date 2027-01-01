@@ -11,6 +11,7 @@ import httpx
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8765")
 HERE = os.path.dirname(os.path.abspath(__file__))
 db = __import__("pgcompat").get_db()
+from app_clock import app_now  # noqa: E402
 from plan_fixture import set_plan_sql  # noqa: E402
 c = httpx.Client(base_url=BASE, timeout=60)
 
@@ -50,7 +51,8 @@ def run(fn):
         rec(f"{fn.__name__} crashed", "ERROR", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-800:]}")
 
 
-now = datetime.now(UTC)
+now = app_now()  # the dates on entries, budgets, goals and repeats
+real_now = datetime.now(UTC)  # moments: when a row was made, when a plan ends
 S = {}
 
 
@@ -389,7 +391,7 @@ def t_transactions():
 
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     r = c.get("/api/transactions", headers=H(A), params={"start_date": iso(today), "end_date": iso(today)})
-    ok("start=end=today (UTC) returns today's tx", r.status_code == 200 and len(r.json()) >= 3, f"{r.status_code} n={len(r.json()) if r.status_code == 200 else r.text}")
+    ok("start=end=today returns today's tx", r.status_code == 200 and len(r.json()) >= 3, f"{r.status_code} n={len(r.json()) if r.status_code == 200 else r.text}")
     # fixed app sends wall-clock day bounds as UTC: 00:00:00Z .. 23:59:59Z
     r = c.get("/api/transactions", headers=H(A), params={"start_date": iso(today), "end_date": iso(today.replace(hour=23, minute=59, second=59))})
     ok("day filter with explicit 23:59:59 end returns today's tx", r.status_code == 200 and len(r.json()) >= 3, f"n={len(r.json()) if r.status_code == 200 else r.status_code}")
@@ -397,7 +399,7 @@ def t_transactions():
     batch = []
     for i in range(6):
         batch.append(tx(A, amount=1 + i, date=iso(now - timedelta(days=40)), description=f"page{i}").json()["id"])
-    db.transactions.update_many({"_id": {"$in": batch}}, {"$set": {"created_at": now}})  # same created_at as batch-create
+    db.transactions.update_many({"_id": {"$in": batch}}, {"$set": {"created_at": real_now}})  # same created_at as batch-create
     seen = []
     for skip in (0, 3, 6, 9):
         seen += [t["id"] for t in c.get("/api/transactions", headers=H(A), params={"limit": 3, "skip": skip}).json()]
@@ -807,7 +809,7 @@ def t_admin():
     r = c.get("/api/admin/users/nope", headers=H(AD))
     ok("user detail 404", r.status_code == 404, r.status_code)
     r = c.put(f"/api/admin/users/{S['B_id']}/subscription", headers=H(AD),
-              json={"subscription_type": "plus", "subscription_expires_at": iso(now + timedelta(days=30))})
+              json={"subscription_type": "plus", "subscription_expires_at": iso(real_now + timedelta(days=30))})
     ok("grant premium", r.status_code == 200, r.text[:200])
     r = c.get("/api/auth/subscription-status", headers=H(S["B"]))
     bug("subscription-status 500 after admin grants time-limited premium", r.status_code == 500, f"{r.status_code}")
@@ -834,13 +836,13 @@ def t_admin():
                json={"title": "Promo", "message": "hi", "target_users": "all", "notification_type": "promo"})
     ok("broadcast with unknown notification_type rejected (422)", r.status_code == 422, f"{r.status_code} {r.text[:150]}")
     db.notifications.insert_one({"_id": "legacy-promo", "user_id": S["A_id"], "type": "promo", "title": "old", "message": "old",
-                                 "created_at": now, "is_read": False})
+                                 "created_at": real_now, "is_read": False})
     r = c.get("/api/notifications", headers=H(S["A"]))
     bug("a stored notification with an unknown type makes GET /api/notifications 500", r.status_code == 500, f"{r.status_code}")
     db.notifications.delete_many({"type": "promo"})
     r = c.get("/api/admin/feedback/stats", headers=H(AD))
     ok("GET /api/admin/feedback/stats", r.status_code == 200 and "total" in r.json(), f"{r.status_code} {r.text[:150]}")
-    r = c.get("/api/admin/ai-usage/users", headers=H(AD), params={"start_date": iso(now - timedelta(days=1)), "end_date": iso(now)})
+    r = c.get("/api/admin/ai-usage/users", headers=H(AD), params={"start_date": iso(real_now - timedelta(days=1)), "end_date": iso(real_now)})
     ok("ai-usage/users accepts a date range", r.status_code == 200, f"{r.status_code} {r.text[:150]}")
     r = c.post("/api/admin/broadcast-notification", headers=H(AD),
                json={"title": "Hello", "message": "hi", "target_users": "paid"})

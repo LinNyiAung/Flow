@@ -25,6 +25,7 @@ from budget_models import (
     BudgetPeriod, CategoryBudget, CategoryBudgetIn, AIBudgetSuggestion, BudgetStatus
 )
 from budget_status import RUNNING_BUDGET_STATUSES, calculate_budget_status, derive_budget_state, is_budget_active  # noqa: F401  (re-exported)
+from budget_names import next_name
 from budget_categories import allocation_key, allocation_label, is_main_line, line_fields, split_legacy_label
 from category_index import Category, CategoryIndex
 from ai_providers import runner as _runner
@@ -1209,6 +1210,16 @@ def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict])
     return total
 
 
+async def _next_budget_names(budget: Dict, old_start: date, new_starts: List[date]) -> List[str]:
+    """What the budget following `budget` is called, for each first day it could have: the finished one's name, with its
+    month and year moved on when it is named after them (budget_names)."""
+    book_id, name = budget["book_id"], budget["name"]
+    starts = {old_start, *await budgets_db.starts_of_name(book_id, name)}
+    before = await budgets_db.named_before(book_id, name, budget.get("parent_budget_id"))
+    yearly = budget["period"] == BudgetPeriod.YEARLY.value
+    return [next_name(name, starts, new_start, yearly=yearly, before=before) or name for new_start in new_starts]
+
+
 async def auto_create_next_budget(budget: Dict) -> Optional[str]:
     """Create the next budget of a finished auto-create budget (the book's daily rollover job, budget_rollovers_for_book).
     `budget` is a document as read, its status worked out on the reader's day."""
@@ -1240,6 +1251,7 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
 
     try:
         new_start, new_end = _period_after(next_start_date)
+        following = [new_start]
         # If the user was away for several periods, jump straight to the period containing
         # today instead of creating (and paying AI for) every missed period one by one.
         today = local_today(tz)
@@ -1247,16 +1259,19 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
             if new_end >= today:
                 break
             new_start, new_end = _period_after(new_end + timedelta(days=1))
+            following.append(new_start)
     except Exception as e:
         logger.error(f"Auto-create: cannot compute next period for budget {budget_id}: {e}")
         return None
 
-    # Duplicate check BEFORE calling OpenAI: any child of this parent, or a budget of the
-    # same name/period/currency starting on the same day, means it was already created.
-    existing = await budgets_db.find_existing_next(
-        book_id, budget_id, budget["name"], budget["period"], currency, new_start
-    )
-    if existing:
+    # Duplicate check BEFORE calling OpenAI: any child of this parent, or a budget with the finished one's name or the
+    # next one's and the same period/currency starting on the same day, means it was already created. Looked for in all
+    # the periods since the finished one: a budget in one of them (made by hand, or left when the one between was
+    # deleted) carries the series on, and this one must not come back later to take it over.
+    names = await _next_budget_names(budget, old_start, following)
+    name = names[-1]
+    if await budgets_db.find_existing_next(
+            book_id, budget_id, {budget["name"], *names}, budget["period"], currency, following[0], new_start):
         return None
 
     # Claim the parent so two runs at once (a retried job tick) can't both generate (and both
@@ -1296,7 +1311,7 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         new_budget = {
             "_id": new_budget_id,
             "book_id": book_id,
-            "name": budget['name'],
+            "name": name,
             "period": budget["period"],
             "start_date": new_start,
             "end_date": new_end,

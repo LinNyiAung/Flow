@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from app_clock import app_now, app_today  # noqa: E402
 from people_fixture import start_in_usd  # noqa: E402
 from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
@@ -149,7 +150,7 @@ def _hold_local_jobs(book_id):
     """Hold the stub's 15-minute local-jobs tick for a book's jobs on the days around today (as
     test_accounts._hold_jobs), so the tick makes no repeat copies before a check's own run."""
     import local_jobs
-    today = datetime.now(UTC).date()
+    today = app_today()
     for job in local_jobs.LOCAL_JOBS:
         if job.subject != "book" or not book_id:
             continue
@@ -196,7 +197,7 @@ def section_book_users():
         # Entries in the family book make it look as active as possible to the counters.
         c.post("/api/transactions", headers={**O["h"], **FAM}, json={
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
-            "date": datetime.now(UTC).isoformat(), "amount": 5, "currency": "usd"})
+            "date": app_now().isoformat(), "amount": 5, "currency": "usd"})
         after = counts()
         check(after == before, "book users: admin stats and broadcast counts don't change when a family (and its book) is made",
               {k: (before[k], after[k]) for k in before if before[k] != after[k]})
@@ -719,7 +720,7 @@ def section_book_scope():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    now = datetime.now(UTC).replace(microsecond=0)
+    now = app_now()
     som = now.replace(day=1, hour=0, minute=0, second=0)
 
     def H(u, family=False):
@@ -1115,7 +1116,7 @@ def section_entries_breakdown():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    today = datetime.now(UTC).date()
+    today = app_today()
     d0 = today - timedelta(days=10)  # the breakdown window is d0 .. d0 + 1, away from today's recurring children
 
     def at(day, hour=12, minute=0, second=0):
@@ -1715,7 +1716,7 @@ def section_recurring_children():
         # to entries; an ordinary edit of a repeat's entry stays refused.
         r = c.post("/api/transactions", headers={**D["h"], **FAM}, json={
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
-            "date": datetime.now(UTC).isoformat(), "amount": 3, "currency": "usd",
+            "date": app_now().isoformat(), "amount": 3, "currency": "usd",
             "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": 1}}})
         dad_rec = r.json().get("id") if r.status_code == 200 else None
         move_plan_end_sql(M["id"], in_days(-1))
@@ -1740,7 +1741,7 @@ def section_transfers():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    today = datetime.now(UTC).date()
+    today = app_today()
     day = datetime(today.year, today.month, today.day, 12, tzinfo=UTC).isoformat()
     window = {"start_date": (today - timedelta(days=1)).isoformat(), "end_date": (today + timedelta(days=1)).isoformat()}
 
@@ -2145,7 +2146,7 @@ def section_budgets_goals():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    today = datetime.now(UTC).date()
+    today = app_today()
     day = datetime(today.year, today.month, today.day, 12, tzinfo=UTC).isoformat()
     window = {"start_date": (today - timedelta(days=1)).isoformat(), "end_date": (today + timedelta(days=1)).isoformat()}
 
@@ -2173,7 +2174,7 @@ def section_budgets_goals():
             "type": "inflow", "main_category": "Employment Income", "sub_category": "Salary", "date": day,
             "amount": amount, "currency": "mmk"})
 
-    suggest = {"period": "monthly", "start_date": datetime.now(UTC).isoformat(), "currency": "mmk", "analysis_months": 3}
+    suggest = {"period": "monthly", "start_date": app_now().isoformat(), "currency": "mmk", "analysis_months": 3}
 
     try:
         A = register("Ann", "plus")
@@ -2328,7 +2329,7 @@ def section_notifications():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    today = datetime.now(UTC).date()
+    today = app_today()
     noon = datetime(today.year, today.month, today.day, 12, tzinfo=UTC)
 
     def H(u, family=True):
@@ -2608,7 +2609,7 @@ def section_ai():
     made = []
     register = _registrar(c, tag, made)
     started = datetime.now(UTC) - timedelta(seconds=5)
-    now = datetime.now(UTC).replace(microsecond=0)
+    now = app_now()
     fam_name = f"AI family {tag}"
     grandma = f"Grandma {tag}"
 
@@ -2946,7 +2947,7 @@ def section_ai():
             from plans import quota
             from sql import custom_insights as ci
             seen = {}
-            today = datetime.now(UTC).date()
+            today = app_today()
             start = today - timedelta(days=7)
             rid = str(uuid.uuid4())
             res = quota.Reservation(D["id"], [("insight_custom", "month", today)])
@@ -3175,7 +3176,7 @@ def section_account_deletion():
                           "password": admin_utils.get_password_hash(pw), "role": "super_admin",
                           "created_at": datetime.now(UTC), "last_login": None})
     SUP = {"Authorization": "Bearer " + c.post("/api/admin/login", json={"email": sup_email, "password": pw}).json()["access_token"]}
-    now = datetime.now(UTC).replace(microsecond=0)
+    now = app_now()
 
     def H(u, family=False):
         return {**u["h"], **(FAM if family else {})}
@@ -3426,7 +3427,7 @@ def section_family_currency():
         def defaults(u, family=True):
             summary = c.get("/api/budgets/summary", headers=H(u, family))
             report = c.post("/api/reports/generate", headers=H(u, family), json={"period": "month"})
-            today = datetime.now(UTC).date()
+            today = app_today()
             breakdown = c.get("/api/family/breakdown", headers=H(u, family),
                               params={"start_date": (today - timedelta(days=30)).isoformat(), "end_date": today.isoformat()})
             return tuple(r.json().get("currency") if r.status_code == 200 else (r.status_code, r.text[:120])
@@ -3488,7 +3489,7 @@ def section_entry_rights():
     tag = uuid.uuid4().hex[:6]
     made = []
     register = _registrar(c, tag, made)
-    today = datetime.now(UTC).date()
+    today = app_today()
 
     def H(u):
         return {**u["h"], **FAM}

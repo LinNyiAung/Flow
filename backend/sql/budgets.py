@@ -5,7 +5,7 @@ Documents keep the shape the budget code was written for: a budget dict with a
 same transaction as the budget row.
 """
 from datetime import date, datetime, time, timezone, tzinfo
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import Date, Text, case, cast, delete, exists, func, insert, literal_column, null, or_, select, true, union_all, update
 
@@ -230,16 +230,39 @@ async def find_child(book_id: str, parent_id: str) -> Optional[Dict[str, Any]]:
     return {"_id": row["id"]} if row else None
 
 
-async def find_existing_next(book_id: str, parent_id: str, name: str, period: str, currency: str,
-                             start_date: date) -> Optional[Dict[str, Any]]:
-    """A child of parent_id, or a same name/period/currency budget starting on start_date."""
+async def find_existing_next(book_id: str, parent_id: str, names: Collection[str], period: str, currency: str,
+                             first_start: date, last_start: date) -> Optional[Dict[str, Any]]:
+    """A child of parent_id, or a budget with one of these names and the same period/currency starting from first_start
+    to last_start."""
     row = await fetch_one(select(b.c.id, b.c.parent_budget_id).where(
         b.c.book_id == book_id,
         or_(b.c.parent_budget_id == parent_id,
-            (b.c.name == name) & (b.c.period == period) & (b.c.currency == currency)
-            & (b.c.start_date == as_calendar_date(start_date))),
+            b.c.name.in_(names) & (b.c.period == period) & (b.c.currency == currency)
+            & b.c.start_date.between(first_start, last_start)),
     ).limit(1))
     return {"_id": row["id"], "parent_budget_id": row["parent_budget_id"]} if row else None
+
+
+async def starts_of_name(book_id: str, name: str) -> Set[date]:
+    """The first days of the book's budgets with this name."""
+    rows = await fetch_all(select(b.c.start_date).where(b.c.book_id == book_id, b.c.name == name))
+    return {row["start_date"] for row in rows}
+
+
+async def named_before(book_id: str, name: str, parent_id: Optional[str]) -> Optional[Tuple[str, date]]:
+    """(name, first day) of the nearest budget up the series from parent_id that isn't called `name`; None without one. A
+    weekly budget keeps a month's name for up to five weeks: looks at most 10 back."""
+    for _ in range(10):
+        if not parent_id:
+            return None
+        row = await fetch_one(select(b.c.name, b.c.start_date, b.c.parent_budget_id).where(
+            b.c.book_id == book_id, b.c.id == parent_id))
+        if not row:
+            return None
+        if row["name"] != name:
+            return row["name"], row["start_date"]
+        parent_id = row["parent_budget_id"]
+    return None
 
 
 # Each daily job's question for one book and for many books at once ("who has anything to do?") share their conditions,
