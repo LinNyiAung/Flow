@@ -567,7 +567,8 @@ def section_names():
             ("ဒီဇင်ဘာလ အသုံးစရိတ်", D, J, "ဇန်နဝါရီလ အသုံးစရိတ်"), ("၂၀၂၆ ဒီဇင်ဘာ", D, J, "၂၀၂၇ ဇန်နဝါရီ"),
             ("မေလ စရိတ်", MAY, JUNE, "ဇွန်လ စရိတ်"), ("ဩဂုတ်လ", date(2027, 8, 1), date(2027, 9, 1), "စက်တင်ဘာလ"),
             ("December trip to Bagan", D, J, "January trip to Bagan"), ("may food", MAY, JUNE, "june food"),
-            ("Monthly Budget - May 2027", MAY, JUNE, "Monthly Budget - Jun 2027"), ("မေစရိတ်", MAY, JUNE, "ဇွန်စရိတ်"),
+            ("School - May 2027", MAY, JUNE, "School - Jun 2027"), ("မေ ၂၀၂၇ စရိတ်", MAY, JUNE, "ဇွန် ၂၀၂၇ စရိတ်"),
+            ("အမေ့ ဒီဇင်ဘာလ စရိတ်", D, J, "အမေ့ ဇန်နဝါရီလ စရိတ်"), ("မေမေ့ ဒီဇင်ဘာလ", D, J, "မေမေ့ ဇန်နဝါရီလ"),
             ("ဖေဖော်၀ါရီ", date(2027, 2, 1), date(2027, 3, 1), "မတ်"),
             ("December week", date(2026, 12, 7), date(2026, 12, 14), None)):
         got = next_name(name, {start}, new)
@@ -584,13 +585,18 @@ def section_names():
             # people
             ("May Thu allowance", MAY, JUNE), ("Daw May", MAY, JUNE), ("Mar Mar food", date(2027, 3, 1), date(2027, 4, 1)),
             ("မေလင်း စရိတ်", MAY, JUNE), ("မေလမင်း", MAY, JUNE), ("မေ သူ", MAY, JUNE), ("မေမေစရိတ်", MAY, JUNE),
-            ("မဧပြီ စရိတ်", date(2027, 4, 1), MAY)):
+            ("မဧပြီ စရိတ်", date(2027, 4, 1), MAY), ("မေ အတွက်", MAY, JUNE), ("မေ ကျောင်းစရိတ်", MAY, JUNE),
+            ("For May", MAY, JUNE), ("May school", MAY, JUNE)):
         got = next_name(name, {start}, new)
         check(got is None, f"names: {name!r} is kept", got)
     long = "December " + "x" * 391
     check(next_name(long, {D}, date(2027, 9, 1)) is None, "names: a name that would grow past 400 letters is kept")
     check(next_name("Christmas 2026", {D}, date(2027, 12, 1), yearly=True) == "Christmas 2027",
           "names: a yearly budget's year moves on whatever its other words")
+    months = [date(2027, m, 1) for m in range(1, 13)]
+    wrong = [(kind, got) for kind in ("Weekly", "Monthly", "Yearly", "Custom") for m, n in zip(months, months[1:] + [date(2028, 1, 1)])
+             if (got := next_name(f"{kind} Budget - {m:%b %Y}", {m}, n)) != f"{kind} Budget - {n:%b %Y}"]
+    check(not wrong, "names: the app's own suggested names move on in every month", wrong)
     # A whole year and more, one renewal after the other, with words the rule doesn't know: no name gets stuck.
     for first in ("December clinic", "December's bills", "dec clinic", "Clinic - Dec 2026", "ဆေးခန်း ဒီဇင်ဘာလ",
                   "ဒီဇင်ဘာဆေးခန်း"):
@@ -648,11 +654,35 @@ def section_names():
         check(got == "Groceries", "names: a name without a month is kept", got)
         # One budget finished two months ago, the next month's made by hand: that one carries the series on.
         old = finished(f"{before:%B} food", before)
-        finished(f"{last:%B} food", last)
+        by_hand = finished(f"{last:%B} food", last)
         check(renewed(old) is None,
               "names: a budget whose next one was made by hand doesn't come back a month later to take the series over")
         check(not db.sql("SELECT 1 FROM budgets WHERE book_id = %s AND name = %s", P["book"], f"{now:%B} food"),
               "names: ... and makes nothing")
+        # The same with a budget still there two periods later, the one between deleted.
+        oldest = (before - timedelta(days=1)).replace(day=1)
+        first = finished(f"{oldest:%B} food", oldest)
+        db.sql("DELETE FROM budgets WHERE id = %s", old)
+        check(by_hand and renewed(first) is None, "names: nor does one whose following budget was deleted", by_hand)
+        # Weekly: the name stays for the month's weeks, then moves on though "clinic" isn't a word the rule knows.
+        week = [date(2027, 1, 25), date(2027, 2, 1), date(2027, 2, 8), date(2027, 2, 22), date(2027, 3, 1)]
+        ids = [str(uuid.uuid4()) for _ in week]
+        for i, (bid, start) in enumerate(zip(ids, week)):
+            db.sql("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, currency, total_budget, "
+                   "parent_budget_id, created_at, updated_at) VALUES (%s, %s, %s, 'weekly', %s, %s, 'usd', 1, %s, now(), now())",
+                   bid, P["book"], f"{start:%B} clinic", start, start + timedelta(days=6), ids[i - 1] if i else None)
+
+        async def above():
+            from sql import budgets as budgets_db
+            return (await budgets_db.named_before(P["book"], "March clinic", ids[3]),
+                    await budgets_db.named_before(P["book"], "February clinic", ids[2]),
+                    await budgets_db.named_before(P["book"], "January clinic", None))
+        got = _backend_async(above)
+        check(got == (("February clinic", week[3]), ("January clinic", week[0]), None),
+              "names: a weekly series is read back to the last other name", got)
+        check(next_name("February clinic", {week[1], week[2], week[3]}, week[4], before=got[1]) == "March clinic"
+              and next_name("March clinic", {week[4]}, date(2027, 4, 5), before=got[0]) == "April clinic",
+              "names: ... and so it moves on into March and April")
     finally:
         if made:
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
