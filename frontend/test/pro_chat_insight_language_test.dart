@@ -24,6 +24,7 @@ class _FakeChat {
     ResponseStyle? responseStyle,
     ChatMode mode = ChatMode.standard,
     void Function(ChatStreamMeta meta)? onMeta,
+    void Function(ChatLookingUp lookingUp)? onLookingUp,
   }) async* {
     sentModes.add(mode);
     final m = meta;

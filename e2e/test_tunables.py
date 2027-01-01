@@ -85,7 +85,8 @@ def _errors(tn, values):
 
 KEYS = ["trial_days", "ends_soon_days", "goal_reminder_days", "budget_ending_soon_days",
         "large_expense_multiple", "large_expense_min", "unusual_week_multiple", "unusual_week_min_diff", "invite_days",
-        "reminders_time", "unusual_spending_time", "weekly_report_time", "monthly_report_time"]
+        "reminders_time", "unusual_spending_time", "weekly_report_time", "monthly_report_time",
+        "chat_lookup_rounds"]
 
 
 # ------------------------------------------------------------------------------------------------------------ store
@@ -230,10 +231,10 @@ def section_store():
 
     check(res["defaults"] == (30, [14, 7, 3, 1], 2000, None, 100000, time(9, 0), 0),
           "store: with nothing stored the defaults apply (a currency with no amount gives None) and the version is 0", res["defaults"])
-    check([c["key"] for c in res["catalogue"]] == KEYS, "store: the catalogue lists the 13 keys in group order",
+    check([c["key"] for c in res["catalogue"]] == KEYS, "store: the catalogue lists the 14 keys in group order",
           [c["key"] for c in res["catalogue"]])
     check([c["group"] for c in res["catalogue"]] == ["Trial and plans"] * 2 + ["Reminders"] * 2 + ["Unusual spending"] * 4
-          + ["Family"] + ["Job times"] * 4, "store: the groups are in the panel order")
+          + ["Family"] + ["Job times"] * 4 + ["Ko Toe Pwar"], "store: the groups are in the panel order")
     c0 = res["catalogue"][0]
     check(c0["default"] == 30 and c0["value"] == 30 and c0["changed"] is False and (c0["min"], c0["max"]) == (7, 90)
           and c0["kind"] == "days" and c0["label"] and c0["note"] is not None, "store: a catalogue entry's fields", c0)
@@ -259,6 +260,7 @@ def section_store():
               ({"reminders_time": "9:00"}, "reminders_time"), ({"reminders_time": "21:15"}, "reminders_time"),
               ({"weekly_report_time": "00:45"}, "weekly_report_time"),
               ({"monthly_report_time": "23:15"}, "monthly_report_time"),
+              ({"chat_lookup_rounds": 7}, "chat_lookup_rounds"), ({"chat_lookup_rounds": -1}, "chat_lookup_rounds"),
               ({"nope": 1}, "nope"),
               ({"trial_days": 7, "ends_soon_days": 9}, "ends_soon_days")]
     for values, key in checks:
@@ -271,12 +273,14 @@ def section_store():
     check(_errors(tn, {"trial_days": 7, "ends_soon_days": 6, "unusual_week_multiple": 1.1, "reminders_time": "21:00",
                        "weekly_report_time": "01:00", "large_expense_min": {"mmk": 1, "usd": 0.5, "thb": 2000000}}) is None,
           "store: validate accepts the edges of the ranges")
+    check(_errors(tn, {"chat_lookup_rounds": 0}) is None and _errors(tn, {"chat_lookup_rounds": 6}) is None
+          and tn.get("chat_lookup_rounds") == 4, "store: the chat's rounds of look-ups go from 0 to 6, 4 unless changed")
     part = tn.validate({"large_expense_min": {"mmk": 200000}})["large_expense_min"]
     check(part == {"mmk": 200000, "usd": 100, "thb": 2000},
           "store: a partial amounts map is merged over the default per currency", part)
     check(tn.validate({"goal_reminder_days": [1, 14, 7]})["goal_reminder_days"] == [14, 7, 1],
           "store: goal reminder days are stored high to low")
-    check(tn.validate({})["trial_days"] == 30 and len(tn.validate({})) == 13,
+    check(tn.validate({})["trial_days"] == 30 and len(tn.validate({})) == 14,
           "store: validate returns the full effective set")
 
     fv, fc, fj, fs, fvv = res["first"][0], res["first"][1], res["first"][2], res["first"][3], res["first"][4]
@@ -360,8 +364,8 @@ def section_admin_api():
 
         r = c.get("/api/admin/tunables", headers=mh)
         body = r.json() if r.status_code == 200 else {}
-        check(r.status_code == 200 and len(body.get("settings", [])) == 13 and isinstance(body.get("version"), int),
-              "admin_api: a moderator reads 13 settings and the version", f"{r.status_code} {r.text[:200]}")
+        check(r.status_code == 200 and len(body.get("settings", [])) == 14 and isinstance(body.get("version"), int),
+              "admin_api: a moderator reads 14 settings and the version", f"{r.status_code} {r.text[:200]}")
         start_values = {k: s["value"] for k, s in _by_key(body).items()}
         v = body.get("version", 0)
         r = c.put("/api/admin/tunables", headers=mh, json={"values": {"trial_days": 45}, "version": v})
@@ -415,6 +419,12 @@ def section_admin_api():
         r = c.put("/api/admin/tunables", headers=ah, json={"values": {"ends_soon_days": 7}, "version": cur})
         check(r.status_code == 422 and "ends_soon_days" in r.json().get("detail", {}).get("errors", {}),
               "admin_api: the cross-field rule is a 422 under ends_soon_days", f"{r.status_code} {r.text[:200]}")
+        rounds = _by_key(c.get("/api/admin/tunables", headers=ah).json()).get("chat_lookup_rounds", {})
+        check((rounds.get("group"), rounds.get("min"), rounds.get("max"), rounds.get("value")) == ("Ko Toe Pwar", 0, 6, 4),
+              "admin_api: the chat's rounds of look-ups are listed, 0 to 6", rounds)
+        r = c.put("/api/admin/tunables", headers=ah, json={"values": {"chat_lookup_rounds": 7}, "version": cur})
+        check(r.status_code == 422 and "chat_lookup_rounds" in r.json().get("detail", {}).get("errors", {}),
+              "admin_api: 7 rounds of look-ups are refused", f"{r.status_code} {r.text[:200]}")
         for bad in (True, 1.5, "1", -1, None):
             r = c.put("/api/admin/tunables", headers=ah, json={"values": {}, "version": bad})
             d = r.json().get("detail", {}) if r.status_code == 422 else {}

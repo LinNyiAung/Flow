@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat.dart';
 import '../services/api_service.dart';
+import '../utils/safe_markdown.dart';
 import 'dart:async';
 
 /// Starts the streamed answer to one chat message ([ApiService.streamChatMessage]).
@@ -11,6 +12,7 @@ typedef ChatStreamer = Stream<String> Function({
   ResponseStyle? responseStyle,
   ChatMode mode,
   void Function(ChatStreamMeta meta)? onMeta,
+  void Function(ChatLookingUp lookingUp)? onLookingUp,
 });
 
 class ChatProvider with ChangeNotifier {
@@ -49,6 +51,10 @@ class ChatProvider with ChangeNotifier {
   bool _isStreaming = false;
   String _currentStreamingMessage = '';
   StreamSubscription<String>? _streamSubscription;
+
+  /// What he last said he is looking at, while the answer has nothing to read
+  /// yet ([nothingToReadYet]).
+  ChatLookingUp? _lookingUp;
 
   /// Index of the assistant placeholder being streamed into.
   int? _streamingIndex;
@@ -92,6 +98,7 @@ class ChatProvider with ChangeNotifier {
   String? get error => _error;
   bool get isStreaming => _isStreaming;
   String get currentStreamingMessage => _currentStreamingMessage;
+  ChatLookingUp? get lookingUp => _lookingUp;
   ResponseStyle get responseStyle => _responseStyle;
 
   /// Whether the Standard / Advanced switch is offered (Pro).
@@ -194,6 +201,7 @@ class ChatProvider with ChangeNotifier {
     _error = null;
     _isStreaming = false;
     _currentStreamingMessage = '';
+    _lookingUp = null;
     _streamingIndex = null;
     _planLimit = null;
     _rejectedQuestion = null;
@@ -208,6 +216,8 @@ class ChatProvider with ChangeNotifier {
   /// Appends a streamed chunk to the in-progress assistant message.
   void _updateStreamingMessage(String chunk) {
     _currentStreamingMessage += chunk;
+    // Kept as long as the screen shows him waiting.
+    if (_lookingUp != null && !nothingToReadYet(_currentStreamingMessage)) _lookingUp = null;
     final index = _streamingIndex;
     if (index != null && index < _messages.length) {
       final placeholder = _messages[index];
@@ -235,6 +245,7 @@ class ChatProvider with ChangeNotifier {
     _isStreaming = false;
     _isSendingMessage = false;
     _currentStreamingMessage = '';
+    _lookingUp = null;
     notifyListeners();
   }
 
@@ -287,6 +298,11 @@ class ChatProvider with ChangeNotifier {
         onMeta: (meta) {
           if (requestId != _requestId) return;
           _onStreamMeta(meta, requestedMode);
+        },
+        onLookingUp: (lookingUp) {
+          if (requestId != _requestId || !nothingToReadYet(_currentStreamingMessage)) return;
+          _lookingUp = lookingUp;
+          notifyListeners();
         },
       );
 
@@ -347,6 +363,7 @@ class ChatProvider with ChangeNotifier {
   /// Aborts the network request and detaches from the current stream.
   Future<void> _abortActiveStream() async {
     _requestId++;
+    _lookingUp = null;
     ApiService.cancelChatStream();
     final sub = _streamSubscription;
     _streamSubscription = null;

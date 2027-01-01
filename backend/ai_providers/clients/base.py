@@ -1,11 +1,12 @@
 """The interface every provider client implements, and one shared instance per provider."""
 from typing import AsyncIterator, Protocol
 
-from ..types import Completion, Prompt
+from ..types import Completion, LookupRound, Prompt
 
 
 class ProviderClient(Protocol):
     name: str
+    supports_lookups: bool = False  # True when stream() runs Prompt.lookups
 
     def configured(self) -> bool:
         """True when the provider's API key is present in the environment (checked at call time)."""
@@ -14,8 +15,13 @@ class ProviderClient(Protocol):
                        timeout: int | None = None) -> Completion:
         """One non-streamed answer. `timeout` (seconds) overrides DEFAULT_TIMEOUT for this request."""
 
-    def stream(self, model: str, prompt: Prompt, *, effort: str | None = None) -> AsyncIterator[str | Completion]:
-        """Yields text chunks, then exactly one Completion (text="", usage, finish)."""
+    def stream(self, model: str, prompt: Prompt, *,
+               effort: str | None = None) -> AsyncIterator[str | LookupRound | Completion]:
+        """Yields text chunks, then exactly one Completion (text="", usage, finish).
+
+        With `prompt.lookups` (clients with supports_lookups only) an answer can take several provider requests: each
+        one that asked for look-ups gives a LookupRound with its own usage, before they run; the Completion is the
+        last request's only. These clients also take `in_progress` (a RequestInProgress to keep up to date)."""
 
     async def transcribe(self, model: str, audio: bytes, filename: str, language: str | None) -> Completion:
         """Speech to text. Claude raises NotImplementedError."""

@@ -70,6 +70,12 @@ CATALOGUE: Tuple[Setting, ...] = (
             "Monday's local time for the weekly report. The app's \"Next insight\" follows it.", "01:00", "23:00"),
     Setting("monthly_report_time", "time", "06:00", "Job times", "Monthly report time",
             "Local time on the 1st for the monthly report. The app's \"Next insight\" follows it.", "01:00", "23:00"),
+    # Read with int(): a "number" can have decimals.
+    Setting("chat_lookup_rounds", "number", 4, "Ko Toe Pwar", "Times he may look things up for one question",
+            "How many times Ko Toe Pwar may go through a person's entries for one question before he has to answer. More "
+            "can answer harder questions, and costs more; one question still uses one chat. 0 switches it off: he answers "
+            "from the summary he is given. Use a whole number. Only some AI providers can do it; with the others he "
+            "answers as with 0. Applies from the next question.", 0, 6),
 )
 _BY_KEY: Dict[str, Setting] = {s.key: s for s in CATALOGUE}
 

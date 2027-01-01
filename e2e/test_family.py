@@ -2752,9 +2752,11 @@ def section_ai():
             orig = runner.run_stream
 
             async def fake_run_stream(feature, *, user_id, prompt):
-                seen.update(feature=feature, user_id=user_id, system=prompt.system, user=prompt.user)
+                target = Target("gemini", "gemini-2.5-flash")
+                sent = await prompt(target)  # the chat makes the prompt for the provider that is tried
+                seen.update(feature=feature, user_id=user_id, system=sent.system, user=sent.user)
                 yield "ok"
-                yield runner.RunResult("ok", Target("gemini", "gemini-2.5-flash"), None, Completion("ok", 1, 1, "stop"))
+                yield runner.RunResult("ok", target, None, Completion("ok", 1, 1, "stop"))
             runner.run_stream = fake_run_stream
             try:
                 bot = ai_chatbot.FinancialChatbot()

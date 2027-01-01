@@ -301,7 +301,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
                     final isStreamingMessage =
                         isLastMessage && message.role == MessageRole.assistant && chatProvider.isStreaming;
 
-                    return _buildMessageBubble(message, isStreamingMessage: isStreamingMessage);
+                    return _buildMessageBubble(
+                      message,
+                      isStreamingMessage: isStreamingMessage,
+                      lookingUp: chatProvider.lookingUp,
+                    );
                   },
                 ),
         ),
@@ -566,13 +570,26 @@ class _AiChatScreenState extends State<AiChatScreen> {
     );
   }
 
-  Widget _buildMessageBubble(ChatMessage message, {bool isStreamingMessage = false}) {
+  /// What he says while the answer has no text yet: what he is looking at,
+  /// once the server has said.
+  String _waitingLine(ChatLookingUp? lookingUp) {
+    final l = AppLocalizations.of(context);
+    if (lookingUp == null) return l.mascotChecking;
+    final from = lookingUp.from;
+    final to = lookingUp.to;
+    if (from == null || to == null || to.isBefore(from)) return l.mascotLookingThrough;
+    if (from == to) return l.mascotLookingAt(l.formatPlanDate(from));
+    final wholeMonth = from.day == 1 && to == DateTime(from.year, from.month + 1, 0);
+    return l.mascotLookingAt(wholeMonth ? l.formatMonthYear(from) : l.formatPlanRange(from, to));
+  }
+
+  Widget _buildMessageBubble(ChatMessage message, {bool isStreamingMessage = false, ChatLookingUp? lookingUp}) {
     final scheme = Theme.of(context).colorScheme;
     final isUser = message.role == MessageRole.user;
     // The answer as it is drawn; while only its first sign ("•", "#") is there,
     // there is nothing to read yet.
     final text = isUser ? message.content : readableMarkdown(message.content, streaming: isStreamingMessage);
-    if (isStreamingMessage && text.trim().isEmpty) {
+    if (isStreamingMessage && nothingToReadYet(message.content)) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: AfterAMoment(
@@ -582,7 +599,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
             motion: MascotMotion.thinking,
             loop: true,
             size: 100,
-            text: AppLocalizations.of(context).mascotChecking,
+            text: _waitingLine(lookingUp),
           ),
         ),
       );

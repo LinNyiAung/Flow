@@ -28,7 +28,7 @@ PlanLimitException _limit() => PlanLimitException(
 Future<ChatProvider> _openChat(WidgetTester tester, Completer<void> refuse) async {
   var calls = 0;
   final chat = ChatProvider(
-    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) {
+    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) {
       calls++;
       if (calls == 1) return Stream<String>.fromIterable(['Hello there']);
       Stream<String> gated() async* {

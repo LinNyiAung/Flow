@@ -46,6 +46,7 @@ class _Streamer {
     ResponseStyle? responseStyle,
     ChatMode mode = ChatMode.standard,
     void Function(ChatStreamMeta meta)? onMeta,
+    void Function(ChatLookingUp lookingUp)? onLookingUp,
   }) {
     sent.add(_Sent(List.of(chatHistory ?? const []), ApiService.bookMode));
     final c = StreamController<String>();
@@ -200,7 +201,7 @@ void main() {
       final stuck = StreamController<String>(onCancel: () => slowCancel.future);
       var calls = 0;
       final slowChat = ChatProvider(
-        streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) {
+        streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) {
           calls++;
           return calls == 1 ? stuck.stream : const Stream<String>.empty();
         },

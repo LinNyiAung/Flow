@@ -53,7 +53,7 @@ from sql import notifications as notifications_db
 from sql import chat as chat_db
 from sql import families as families_db
 from sql import insights as insights_db
-from ai_chatbot import financial_chatbot, ChatServiceError
+from ai_chatbot import financial_chatbot, ChatServiceError, LookingUp
 from config import settings
 from security_headers import SECURITY_HEADERS, SecurityHeaders
 
@@ -516,6 +516,11 @@ async def stream_chat_with_ai(
     Frames (each `data: <json>\\n\\n`):
       - meta (always first, once): {"chunk": "", "done": false, "mode_used": "standard"|"advanced",
                                     "advanced_exhausted": bool, "timestamp": ...}
+      - looking_up (before each round of look-ups while no chunk has gone out, so none, one or more, and never after a
+                                   chunk; older apps see an empty chunk):
+                                   {"chunk": "", "done": false, "looking_up": {"date_from": "2026-06-01"|null,
+                                    "date_to": "2026-06-30"|null}, "timestamp": ...}: the round's one period, never what
+                                    is searched for. Not a chunk of the answer: leaving after it gives the use back.
       - chunk: {"chunk": "...", "done": false, "timestamp": ...}
       - final: {"chunk": "", "done": true, "full_response": "...", "timestamp": ...}
       - error: {"error": "<user-friendly message>", "done": true, "timestamp": ...}
@@ -585,8 +590,14 @@ async def stream_chat_with_ai(
                     feature=feature,
                     person_id=user_id,  # the asker: profile, and the AI usage the runner records
                 )) as stream:
-                    async for chunk_text, _usage in stream:  # usage is already tracked by the provider runner
-                        if chunk_text:
+                    async for chunk_text, info in stream:  # usage is already tracked by the provider runner
+                        if isinstance(info, LookingUp):
+                            if not full_response:  # once the answer shows, the app has no place for it
+                                yield _sse({"chunk": "", "done": False, "looking_up": {
+                                    "date_from": info.date_from.isoformat() if info.date_from else None,
+                                    "date_to": info.date_to.isoformat() if info.date_to else None,
+                                }, "timestamp": datetime.now(UTC).isoformat()})
+                        elif chunk_text:
                             full_response += chunk_text
                             yield _sse({"chunk": chunk_text, "done": False, "timestamp": datetime.now(UTC).isoformat()})
                             progress["first_sent"] = True  # resumed only once that chunk was sent

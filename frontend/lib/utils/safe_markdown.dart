@@ -262,6 +262,10 @@ String readableMarkdown(String md, {bool streaming = false}) {
   return out.join('\n');
 }
 
+/// Whether an answer still being written has nothing to read yet: nothing,
+/// blank lines, or only the first sign of a line ("•", "#").
+bool nothingToReadYet(String md) => readableMarkdown(md, streaming: true).trim().isEmpty;
+
 /// [md] as readable plain text: heading `#`s, `**`/`__`/`*` emphasis, code
 /// fences, HTML tags, table pipes and separator rows are removed, the text and
 /// the line breaks stay. Table cells of a row are joined with " · ".

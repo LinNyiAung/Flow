@@ -16,7 +16,7 @@ Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 20))
 void main() {
   test('a message the plan refuses leaves the conversation and raises the limit', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(_limit()),
     );
 
@@ -38,7 +38,7 @@ void main() {
   test('earlier messages stay when a later one is refused', () async {
     var calls = 0;
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) {
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) {
         calls++;
         return calls == 1
             ? Stream<String>.fromIterable(['Hello ', 'there'])
@@ -59,7 +59,7 @@ void main() {
 
   test('any other failure still shows an error and keeps the question', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(ApiException('The AI is busy.', statusCode: 503)),
     );
 
@@ -74,7 +74,7 @@ void main() {
 
   test('the refused question comes back for the input field, once', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(_limit()),
     );
     var notified = 0;
@@ -92,7 +92,7 @@ void main() {
   test('the question is kept as typed, and only the refused one comes back', () async {
     var calls = 0;
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) {
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) {
         calls++;
         return calls == 1
             ? Stream<String>.fromIterable(['Hello'])
@@ -113,7 +113,7 @@ void main() {
 
   test('other failures keep the question in the conversation, nothing to give back', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(ApiException('The AI is busy.', statusCode: 503)),
     );
 
@@ -126,7 +126,7 @@ void main() {
 
   test('reset forgets a refused question', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(_limit()),
     );
     await provider.sendMessage('hello');
@@ -139,7 +139,7 @@ void main() {
 
   test('reset forgets a pending refusal', () async {
     final provider = ChatProvider(
-      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+      streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
           Stream<String>.error(_limit()),
     );
     await provider.sendMessage('hello');

@@ -463,6 +463,8 @@ class AppLocalizations {
       'upgrade': 'Upgrade',
       'helloAi': 'Mingalaba! I\'m Ko Toe Pwar, your money helper.',
       'mascotChecking': 'Let me check your entries…',
+      'mascotLookingThrough': 'Looking through your entries…',
+      'mascotLookingAt': 'Looking at {period}…',
       'mascotFindingChat': 'Let me find where we left off…',
       'mascotReadingPhoto': 'I\'m reading your photo…',
       'mascotCheckBeforeSaving': 'You can check everything before it\'s saved.',
@@ -2001,6 +2003,8 @@ class AppLocalizations {
       'upgrade': 'အဆင့်မြှင့်ရန်',
       'helloAi': 'မင်္ဂလာပါ! ကျွန်တော် ကိုတိုးပွားပါ၊ သင့်ငွေကြေး အကူအညီပေးသူပါ။',
       'mascotChecking': 'သင့်စာရင်းတွေကို ကြည့်နေပါတယ်…', // needs native review
+      'mascotLookingThrough': 'သင့်စာရင်းတွေထဲမှာ ရှာနေပါတယ်…', // needs native review
+      'mascotLookingAt': '{period} ကို ကြည့်နေပါတယ်…', // needs native review
       'mascotFindingChat': 'အရင်ပြောထားတာတွေကို ရှာနေပါတယ်…', // needs native review
       'mascotReadingPhoto': 'သင့်ပုံကို ဖတ်နေပါတယ်…', // needs native review
       'mascotCheckBeforeSaving': 'မသိမ်းခင် အားလုံးကို စစ်ကြည့်နိုင်ပါတယ်။', // needs native review
@@ -3640,6 +3644,8 @@ class AppLocalizations {
   String get upgrade => translate('upgrade');
   String get helloAi => translate('helloAi');
   String get mascotChecking => translate('mascotChecking');
+  String get mascotLookingThrough => translate('mascotLookingThrough');
+  String mascotLookingAt(String period) => translate('mascotLookingAt').replaceAll('{period}', period);
   String get mascotFindingChat => translate('mascotFindingChat');
   String get mascotReadingPhoto => translate('mascotReadingPhoto');
   String get mascotCheckBeforeSaving => translate('mascotCheckBeforeSaving');

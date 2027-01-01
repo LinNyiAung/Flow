@@ -88,7 +88,7 @@ Future<void> _open(
 /// A chat with one question answered.
 Future<ChatProvider> _answered(WidgetTester tester) async {
   final chat = ChatProvider(
-    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
+    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) =>
         Stream<String>.fromIterable(['You spent **Ks412,000** on food.']),
   );
   await chat.sendMessage('How much did I spend on food?');
@@ -101,7 +101,7 @@ const _question = 'How much did I spend on food?';
 /// A chat that was just asked [_question]; [answer] brings the reply.
 Future<ChatProvider> _asked(WidgetTester tester, StreamController<String> answer) async {
   final chat = ChatProvider(
-    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) => answer.stream,
+    streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta, onLookingUp}) => answer.stream,
   );
   await chat.sendMessage(_question);
   await tester.pump(const Duration(milliseconds: 20));

@@ -113,6 +113,7 @@ def _finish_of(response):
 
 class GeminiClient:
     name = "gemini"
+    supports_lookups = False
 
     def __init__(self):
         self._sdk = None  # (api key, genai.Client); created lazily, rebuilt if the key changes

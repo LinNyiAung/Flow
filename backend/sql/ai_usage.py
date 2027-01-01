@@ -74,7 +74,8 @@ async def book_cost_since(book_id: str, since: datetime) -> float:
 
 async def backup_answer_counts(since: datetime) -> Dict[str, int]:
     """fallback_from provider -> number of answers since `since` that a backup gave after that provider failed.
-    A backup's billed answer that was rejected (outcome 'rejected') is not an answer given; a cut-short one counts."""
+    A backup's billed answer that was rejected (outcome 'rejected') is not an answer given; a cut-short one counts. An
+    answer made of several requests counts once: only one of its rows has fallback_from (ai_providers.runner._track)."""
     rows = await fetch_all(
         select(c.fallback_from, func.count().label("n"))
         .where(c.fallback_from.is_not(None), c.created_at >= since,
