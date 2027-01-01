@@ -16,7 +16,7 @@ def slug(name: str) -> str:
 
 # The icon keys a main category can have: the app's category icons.
 ICON_KEYS = ("restaurant", "home", "bus", "shopping_bag", "movie", "favorite", "school", "flight", "account_balance",
-             "work", "trending_up", "card_giftcard", "replay", "category")
+             "work", "trending_up", "card_giftcard", "replay", "family", "category")
 DEFAULT_ICON = "category"
 
 # (main name, main Myanmar name, icon key, [(sub name, sub Myanmar name)]) in the list's order.
@@ -121,6 +121,11 @@ _OUTFLOW = [
         ("Workshops", "အလုပ်ရုံ ဆွေးနွေးပွဲ"),
         ("Learning Subscriptions", "သင်ယူမှု လစဉ်ကြေး"),
     ]),
+    ("Family & Pets", "မိသားစုနှင့် အိမ်မွေးတိရစ္ဆာန်", "family", [
+        ("Kids & Baby", "ကလေးအသုံးစရိတ်"),
+        ("Elderly Care", "သက်ကြီးရွယ်အို စောင့်ရှောက်စရိတ်"),
+        ("Pets", "အိမ်မွေးတိရစ္ဆာန်"),
+    ]),
     ("Travel & Vacation", "ခရီးသွားနှင့် အားလပ်ရက်", "flight", [
         ("Flights", "လေယာဉ်လက်မှတ်"),
         ("Accommodation", "တည်းခိုခ"),
@@ -145,7 +150,6 @@ _OUTFLOW = [
         ("Business Travel", "လုပ်ငန်းခရီး"),
         ("Contractor Payments", "ကန်ထရိုက်တာ ပေးငွေ"),
     ]),
-    # "Cash Withdrawal" is gone (a withdrawal is a move between accounts); existing databases keep it hidden.
     ("Other & Adjustments", "အခြားနှင့် ချိန်ညှိမှု", "category", [
         ("Currency Exchange Loss", "ငွေလဲ ဆုံးရှုံးမှု"),
         ("Correction / Adjustment", "ပြင်ဆင်မှု / ချိန်ညှိမှု"),

@@ -6,6 +6,9 @@ Sections:
     legs point at the built-in transfer category of their type, an unknown name becomes a hidden category with that name,
     the seeded categories keep today's order and get keys and icons; downgrade restores the name columns and the old
     list with the same values (Task 1).
+  family_pets -- the family-pets migration: Family & Pets added after Education with its three subs, Cash Withdrawal
+    deleted with everything on it moved to Other Expenses and the totals unchanged, down and up again, and a Family &
+    Pets an admin made by hand before the deploy is kept.
   seed -- seeding an empty categories table gives the default tree plus the transfer categories, and a restart never
     overwrites what is already there (Task 1).
   index -- CategoryIndex on rows in memory, no database: resolve, selectable, visible_tree, label (Task 2).
@@ -40,12 +43,14 @@ BEFORE_IDS = "a6c2e8f4b1d9"  # the revision the category-ids migration revises
 REV_IDS = "c3d9e1b7a5f2"  # the category-ids migration
 REV_FINISH = "d8a4f6c2b9e3"  # the migration that drops the copied names
 REV_NAMES_MY = "e7c1a9d3b5f8"  # the data migration that fills the draft Myanmar names (Task 7)
+REV_BEFORE_FAMILY = "e4b9c2d7a6f1"  # the revision the family-pets migration revises
 REV_ACCOUNTS = "f2b8d4a6c1e3"  # accounts: hides Cash Withdrawal, adds the own-move and inflow correction subs
 
 MAIN1, SUB1 = "Food & Daily Living", "Groceries"
 MAIN2, SUB2 = "Transportation", "Fuel"
 UNKNOWN_MAIN, UNKNOWN_SUB = "Old Main", "Old Sub"
 KNOWN_MAIN_UNKNOWN_SUB = "Mystery Sub"
+FAMILY_PETS = [("Family & Pets", "Kids & Baby"), ("Family & Pets", "Elderly Care"), ("Family & Pets", "Pets")]
 
 
 def check(ok, name, detail=""):
@@ -254,15 +259,17 @@ def section_migration():
             "SELECT s.type, m.name AS m, s.name AS s FROM categories s JOIN categories m ON m.id = s.parent_id "
             "WHERE NOT s.hidden AND NOT m.hidden AND s.key NOT LIKE %s ORDER BY s.type, m.position, s.position",
             "%:transfer/%")]
-        # at head the accounts migration has hidden Cash Withdrawal and added the inflow Correction / Adjustment just
-        # before the Other Income catch-all
+        # at head Cash Withdrawal is gone, the accounts migration has added the inflow Correction / Adjustment just
+        # before the Other Income catch-all, and the family-pets one its group just after Education
         want_list = [x for x in old_list if x != ("outflow", "Other & Adjustments", "Cash Withdrawal")]
         at = want_list.index(("inflow", "Other Income", "Other Income")) if (
             "inflow", "Other Income", "Other Income") in want_list else len(want_list)
         want_list.insert(at, ("inflow", "Other Income", "Correction / Adjustment"))
+        at = max(i for i, x in enumerate(want_list) if x[1] == "Education & Self-Improvement") + 1
+        want_list[at:at] = [("outflow", *x) for x in FAMILY_PETS]
         check(new_list == want_list and len(old_list) == 95,
               "migration: categories keep today's order (95 visible subs, mains and subs in the old order; at head "
-              "Cash Withdrawal hidden and the inflow correction added)", (len(new_list), len(old_list)))
+              "Cash Withdrawal gone, the inflow correction and Family & Pets added)", (len(new_list), len(old_list)))
         groceries = db.sql("SELECT s.key, m.key AS mkey, m.icon FROM categories s JOIN categories m ON m.id = s.parent_id "
                            "WHERE s.key = 'outflow:food_daily_living/groceries'")
         icons = {r["key"]: r["icon"] for r in db.sql("SELECT key, icon FROM categories WHERE parent_id IS NULL "
@@ -274,10 +281,10 @@ def section_migration():
                          "'inflow:other_income/other_income')")[0]["n"] == 2,
               "migration: categories get keys and icons (outflow:food_daily_living/groceries exists, "
               "outflow:food_daily_living has icon restaurant)", (groceries, icons))
-        check(db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NOT NULL AND key IS NOT NULL")[0]["n"] == 100
-              and db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NULL AND key IS NOT NULL")[0]["n"] == 19,
-              "migration: 95 seeded subs + 2 transfer subs (+ the accounts migration's 2 own-move subs and inflow "
-              "correction) and 17 seeded mains + 2 transfer mains have keys")
+        check(db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NOT NULL AND key IS NOT NULL")[0]["n"] == 102
+              and db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NULL AND key IS NOT NULL")[0]["n"] == 20,
+              "migration: 94 seeded subs + 2 transfer subs (+ the accounts migration's 2 own-move subs and inflow "
+              "correction, and 3 of Family & Pets) and 18 seeded mains + 2 transfer mains have keys")
 
         # ---- finish: category_id is required, the copied names are gone
         nullable = {(r["table_name"], r["column_name"]): r["is_nullable"] for r in db.sql(
@@ -350,6 +357,129 @@ def _drop_new_keyless_categories(before):
     return sorted(_keyless_categories() - before, key=str)
 
 
+# ----------------------------------------------------------------------------------------------------- family_pets
+def section_family_pets():
+    import test_plans as t  # noqa: E402  (alembic helper)
+
+    cash, other = "outflow:other_adjustments/cash_withdrawal", "outflow:other_adjustments/other_expenses"
+    main_key = "outflow:family_pets"
+    uids = []
+
+    def cat(key):
+        rows = db.sql("SELECT * FROM categories WHERE key = %s", key)
+        return rows[0] if rows else None
+
+    def shown():
+        """The visible spending list: [(main, sub)] in order."""
+        return [(r["m"], r["s"]) for r in db.sql(
+            "SELECT m.name AS m, s.name AS s FROM categories s JOIN categories m ON m.id = s.parent_id "
+            "WHERE s.type = 'outflow' AND NOT s.hidden AND NOT m.hidden AND m.key IS DISTINCT FROM 'outflow:transfer' "
+            "ORDER BY m.position, s.position")]
+
+    def family_rows():
+        return [(r["key"], r["name_my"], r["hidden"]) for r in db.sql(
+            "SELECT key, name_my, hidden FROM categories WHERE key LIKE 'outflow:family_pets/%%' ORDER BY position")]
+
+    def make_budget(book, lines):
+        bid = str(uuid.uuid4())
+        db.sql("INSERT INTO budgets (id, book_id, name, period, currency, start_date, end_date, total_budget) VALUES "
+               "(%s, %s, 'FP', 'monthly', 'usd', '2026-11-01', '2026-11-30', %s)", bid, book, sum(x[1] for x in lines))
+        for pos, (key, amount) in enumerate(lines):
+            db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) VALUES "
+                   "(%s, %s, %s, %s)", bid, pos, cat(key)["id"], amount)
+        return bid
+
+    def lines(bid):
+        return [(r["key"], r["allocated_amount"]) for r in db.sql(
+            "SELECT c.key, a.allocated_amount FROM budget_allocations a JOIN categories c ON c.id = a.category_id "
+            "WHERE a.budget_id = %s ORDER BY a.position", bid)]
+
+    def alerts(bid):
+        names = {cat(other)["id"]: "other"}
+        return sorted((names.get(r["line"], r["line"]), r["level"]) for r in db.sql(
+            "SELECT line, level FROM budget_alerts WHERE budget_id = %s", bid))
+
+    at_head = shown()
+    want_rows = [("outflow:family_pets/kids_baby", "ကလေးအသုံးစရိတ်", False),
+                 ("outflow:family_pets/elderly_care", "သက်ကြီးရွယ်အို စောင့်ရှောက်စရိတ်", False),
+                 ("outflow:family_pets/pets", "အိမ်မွေးတိရစ္ဆာန်", False)]
+    try:
+        ok, out = t.alembic("downgrade", REV_BEFORE_FAMILY)
+        check(ok, f"family_pets: downgrade to {REV_BEFORE_FAMILY} runs", out)
+        if not ok:
+            return
+        check(cat(main_key) is None and not family_rows() and cat(cash) and cat(cash)["hidden"]
+              and shown() == [x for x in at_head if x not in FAMILY_PETS],
+              "family_pets: before the migration the list has no Family & Pets and a hidden Cash Withdrawal")
+
+        # what was left on the hidden Cash Withdrawal
+        uid, book = _seed_person(uuid.uuid4().hex[:8])
+        uids.append(uid)
+        for key, amount in ((cash, 30), (cash, 12), (other, 5)):
+            _entry(book, "outflow", None, None, amount, category_id=cat(key)["id"])
+        both, only = make_budget(book, [(cash, 40), (other, 60)]), make_budget(book, [(cash, 25)])
+        for line, level in ((cat(cash)["id"], 80), (cat(cash)["id"], 100), (cat(other)["id"], 80), ("", 80)):
+            db.sql("INSERT INTO budget_alerts (budget_id, line, level) VALUES (%s, %s, %s)", both, line, level)
+        rep, notice = str(uuid.uuid4()), str(uuid.uuid4())
+        db.sql("INSERT INTO repeats (id, book_id, type, category_id, amount, currency, frequency, starts_at, "
+               "last_created_date, status) VALUES (%s, %s, 'outflow', %s, 9, 'usd', 'daily', '2026-11-01', "
+               "'2026-11-01', 'stopped')", rep, book, cat(cash)["id"])
+        db.sql("INSERT INTO notifications (id, user_id, type, category_id) VALUES (%s, %s, 'unusual_spending', %s)",
+               notice, uid, cat(cash)["id"])
+
+        ok, out = t.alembic("upgrade", "head")
+        check(ok, "family_pets: the upgrade runs", out)
+        if not ok:
+            return
+        main = cat(main_key)
+        order = [m for m, _ in shown()]
+        check(shown() == at_head and family_rows() == want_rows and main["name"] == "Family & Pets"
+              and main["name_my"] == "မိသားစုနှင့် အိမ်မွေးတိရစ္ဆာန်" and main["icon"] == "family"
+              and order[order.index("Family & Pets") - 1] == "Education & Self-Improvement",
+              "family_pets: the group and its three subs are added after Education, with their Myanmar names", family_rows())
+        sums = {r["key"]: (r["n"], r["total"]) for r in db.sql(
+            "SELECT c.key, COUNT(*) AS n, SUM(x.amount) AS total FROM transactions x JOIN categories c "
+            "ON c.id = x.category_id WHERE x.book_id = %s GROUP BY c.key", book)}
+        on = [db.sql(f"SELECT c.key FROM {table} x JOIN categories c ON c.id = x.category_id WHERE x.id = %s",
+                     i)[0]["key"] for table, i in (("repeats", rep), ("notifications", notice))]
+        check(cat(cash) is None and sums == {other: (3, 47)} and on == [other, other],
+              "family_pets: Cash Withdrawal is gone and its entries, repeat and notice are on Other Expenses", (sums, on))
+        check(lines(both) == [(other, 100)] and lines(only) == [(other, 25)],
+              "family_pets: its budget lines go to Other Expenses, joined when the budget has that line already",
+              (lines(both), lines(only)))
+        check(alerts(both) == [("", 80), ("other", 80), ("other", 100)],
+              "family_pets: its sent budget alerts stay sent, none twice", alerts(both))
+
+        # ---- down with entries on the new categories, and up again over one an admin made by hand
+        _entry(book, "outflow", None, None, 8, category_id=cat("outflow:family_pets/pets")["id"])
+        whole = make_budget(book, [(main_key, 70)])
+        ok, out = t.alembic("downgrade", REV_BEFORE_FAMILY)
+        total = db.sql("SELECT SUM(amount) AS s FROM transactions WHERE book_id = %s AND category_id = %s", book,
+                       cat(other)["id"])[0]["s"]
+        check(ok and cat(main_key) is None and total == 55 and lines(whole) == [("outflow:other_adjustments", 70)],
+              "family_pets: the downgrade keeps the entries and the budget line of the new categories",
+              (out[-300:], total, lines(whole)))
+        mine, pets = str(uuid.uuid4()), str(uuid.uuid4())
+        db.sql("INSERT INTO categories (id, type, parent_id, name, name_my, position, hidden, icon) VALUES "
+               "(%s, 'outflow', NULL, 'family & pets', 'ကိုယ်ပိုင်', 90, false, 'favorite')", mine)
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, 'Pets', 0, false)", pets, mine)
+        ok, out = t.alembic("upgrade", "head")
+        main = cat(main_key)
+        check(ok and main and (main["id"], main["name_my"], main["icon"]) == (mine, "ကိုယ်ပိုင်", "favorite")
+              and cat("outflow:family_pets/pets")["id"] == pets
+              and sorted(family_rows()) == sorted(want_rows)
+              and len(db.sql("SELECT 1 FROM categories WHERE lower(name) = 'family & pets'")) == 1,
+              "family_pets: a Family & Pets made by hand is kept and only gets what is missing", (out[-300:], family_rows()))
+    finally:
+        # the group made by hand goes with the downgrade; the upgrade makes the usual one
+        t.alembic("downgrade", REV_BEFORE_FAMILY)
+        for uid in uids:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+        ok, out = t.alembic("upgrade", "head")
+        check(ok and shown() == at_head, "family_pets: the list is left as it was", out[-300:])
+
+
 # ------------------------------------------------------------------------------------------------------------ seed
 def section_seed():
     import test_plans as t  # noqa: E402  (alembic helper)
@@ -372,8 +502,8 @@ def section_seed():
         keys = {r["key"] for r in db.sql("SELECT key FROM categories")}
         want_subs = sum(len(m["subs"]) for mains in DEFAULT_TREE.values() for m in mains)
         want_mains = sum(len(mains) for mains in DEFAULT_TREE.values())
-        check(seeded is True and subs == want_subs + 4 and total == want_mains + 2 + want_subs + 4 and want_subs == 95,
-              "seed: an empty table gets the default tree (95 subs: Cash Withdrawal gone, the inflow correction added) "
+        check(seeded is True and subs == want_subs + 4 and total == want_mains + 2 + want_subs + 4 and want_subs == 98,
+              "seed: an empty table gets the default tree (98 subs: Cash Withdrawal gone) "
               "plus the transfer categories (two Transfer mains, each with Family wallet and Between my accounts)",
               (seeded, total, subs))
         check(set(ALL_TRANSFER_KEYS) <= keys and "outflow:food_daily_living/groceries" in keys
@@ -1351,7 +1481,7 @@ def section_readers():
             db.sql("DELETE FROM categories WHERE id = %s", cid)
 
 
-SECTIONS = {"migration": section_migration, "seed": section_seed, "index": section_index,
+SECTIONS = {"migration": section_migration, "family_pets": section_family_pets, "seed": section_seed, "index": section_index,
             "entries": section_entries, "extraction": section_extraction, "budgets": section_budgets,
             "readers": section_readers}
 

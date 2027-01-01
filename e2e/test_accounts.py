@@ -5,7 +5,7 @@ Sections:
   migration -- the accounts migration on a database in the old shape (entries with no account, family transfers as
     transfer_id pairs): every personal book gets a "Cash" account per currency used plus its default currency, every
     family book a wallet per currency used, every entry its account, every old transfer a money_moves row with the same
-    id; the balance per book and currency is unchanged; the new categories exist and Cash Withdrawal is hidden;
+    id; the balance per book and currency is unchanged; the new categories exist and Cash Withdrawal is gone;
     downgrade restores the old shape and upgrade again passes every check (Task 1).
   default_account -- an entry created without an account goes on the book's default account: a new "Cash" account
     for a person with none in that currency, the same one again next time, the family wallet in a family book; a family
@@ -176,9 +176,9 @@ def _migrated_checks(label, f, expected, transfers):
               and own[t]["parent_id"] == mains[t]["id"] and not own[t]["hidden"] for t in own)
           and corr and corr["name"] == "Correction / Adjustment" and corr["name_my"] == "ပြင်ဆင်မှု / ချိန်ညှိမှု"
           and corr["parent_id"] == other_income["id"] and not corr["hidden"]
-          and cw and cw["hidden"],
+          and cw is None,
           f"mig_categories ({label}): the own-move subs exist with their keys under Transfer, the inflow correction sub "
-          "exists under Other Income, Cash Withdrawal is hidden", (own, corr, cw))
+          "exists under Other Income, Cash Withdrawal is gone", (own, corr, cw))
     subs = db.sql("SELECT key FROM categories WHERE parent_id = %s ORDER BY position", other_income["id"])
     check([s["key"] for s in subs][-2:] == [CORRECTION_IN, OTHER_INCOME],
           f"mig_categories ({label}): the inflow correction sits just before the Other Income catch-all", subs)

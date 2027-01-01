@@ -296,8 +296,8 @@ NOTIFICATION_TRANSLATIONS = {
         "large_transaction_msg": "{category} အတွက် {merchant} တွင် {amount} ပမာဏရှိသော အသုံးစရိတ်တစ်ခု ရှိခဲ့ပါသည်။",
         "unusual_spending_title": "ပုံမှန်မဟုတ်သော အသုံးစရိတ် တွေ့ရှိရသည် 📊",
         "unusual_spending_msg": "ယခုအပတ်တွင် '{category}' အတွက် အသုံးစရိတ်သည် ပုံမှန်ထက် ပိုများနေပါသည် (ပုံမှန် {avg} ဖြစ်သော်လည်း ယခုအပတ်တွင် {this_week} ဖြစ်နေသည်)။ ဤအသုံးစရိတ်များကို ပြန်လည်စစ်ဆေးလိုပါသလား?",
-        "daily_reminder_title": "ယနေ့ ငွေသုံးဖြစ်ခဲ့ပါသလား?",  # needs native review
-        "daily_reminder_msg": "မမေ့မီ ယခုပင် စာရင်းထည့်လိုက်ပါ။",  # needs native review
+        "daily_reminder_title": "ယနေ့ ငွေသုံးဖြစ်ခဲ့ပါသလား?",
+        "daily_reminder_msg": "မမေ့မီ ယခုပင် စာရင်းထည့်လိုက်ပါ။",
         "payment_reminder_title": "ပေးချေရန်ရှိသည်များကို သတိပေးခြင်း 📅",
         "payment_reminder_msg": "'{description}' အတွက် ပေးချေရန် {amount} ရှိပြီး နောက်ထပ် {days} ရက်အတွင်း ပေးချေရပါမည်။",
         "weekly_insights_title": "အပတ်စဉ်သုံးသပ်ချက် အဆင်သင့်ဖြစ်ပါပြီ! 📊",
@@ -371,7 +371,6 @@ NOTIFICATION_TRANSLATIONS = {
         "family_removed_msg": "သင့်ကို '{family_name}' မိသားစုမှ ဖယ်ရှားလိုက်ပါပြီ။ သင်၏ ကိုယ်ပိုင်စာရင်းကို မထိခိုက်ပါ။",
         "family_owner_title": "သင် မိသားစုပိုင်ရှင် ဖြစ်လာပါပြီ",
         "family_owner_msg": "'{family_name}' မိသားစု၏ ပိုင်ရှင်က ၎င်း၏အကောင့်ကို ဖျက်လိုက်သဖြင့် ယခု သင်သည် ပိုင်ရှင် ဖြစ်လာပါပြီ။",
-        # The next five need native review.
         "family_owner_given_msg": "{name} က '{family_name}' မိသားစုကို သင့်ထံ လွှဲပေးလိုက်သဖြင့် ယခု သင်သည် ပိုင်ရှင် ဖြစ်လာပါပြီ။",
         "family_admin_title": "သင် မိသားစုစီမံသူ ဖြစ်လာပါပြီ",
         "family_admin_msg": "ယခု သင်သည် '{family_name}' မိသားစု၏ ဘတ်ဂျက်များ၊ ရည်မှန်းချက်များနှင့် အဖွဲ့ဝင်များကို စီမံနိုင်ပါပြီ။",
@@ -404,13 +403,13 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_archived_msg": "ထိုအကောင့်ကို သိမ်းထားပါသည်။ အခြားအကောင့်ရွေးပါ သို့မဟုတ် အရင်ပြန်ဖွင့်ပါ။",
         "account_account_currency_mismatch_msg": "အကောင့်၏ ငွေကြေးသည် မှတ်တမ်း၏ ငွေကြေးနှင့် ကိုက်ညီရပါမည်။",
         "currency_not_available_msg": "ဤငွေကြေးကို အသစ်ထည့်ရန် မရနိုင်တော့ပါ။",
-        "already_saved_msg": "ဤအချက်အလက်ကို သိမ်းပြီးသားဖြစ်ပါသည်။ ထပ်မထည့်မီ စာရင်းတွင် စစ်ကြည့်ပါ။",  # needs native review
+        "already_saved_msg": "ဤအချက်အလက်ကို သိမ်းပြီးသားဖြစ်ပါသည်။ ထပ်မထည့်မီ စာရင်းတွင် စစ်ကြည့်ပါ။",
         "repeat_not_found_msg": "ထိုထပ်တလဲလဲ စာရင်းကို မတွေ့ပါ။",
         "repeat_stopped_msg": "ဤထပ်တလဲလဲ စာရင်းကို ရပ်ထားပြီးဖြစ်သဖြင့် ပြင်၍မရပါ။ အသစ်တစ်ခု ပြုလုပ်ပါ။",
         "repeat_payer_only_msg": "ဤထပ်တလဲလဲ စာရင်းကို ကိုယ်ပိုင်အကောင့်မှ ပေးချေသူကိုယ်တိုင်သာ ပြင်နိုင်ပါသည်။ ရပ်ရန်မူ လုပ်နိုင်ပါသည်။",
-        "repeat_still_active_msg": "ဤထပ်တလဲလဲသည် စာရင်းများ ထည့်နေဆဲဖြစ်ပါသည်။ အရင်ရပ်ပြီးမှ ဖျက်နိုင်ပါမည်။",  # needs native review
-        "budget_no_category_msg": "ဘတ်ဂျက်တစ်ခုတွင် အနည်းဆုံး အမျိုးအစားတစ်ခု ပါရပါမည်။",  # needs native review
-        "budget_category_repeated_msg": "{category} သည် ဤဘတ်ဂျက်တွင် နှစ်ကြိမ်ပါနေပါသည်။ တစ်ခုသာ ထားပါ။",  # needs native review
+        "repeat_still_active_msg": "ဤထပ်တလဲလဲသည် စာရင်းများ ထည့်နေဆဲဖြစ်ပါသည်။ အရင်ရပ်ပြီးမှ ဖျက်နိုင်ပါမည်။",
+        "budget_no_category_msg": "ဘတ်ဂျက်တစ်ခုတွင် အနည်းဆုံး အမျိုးအစားတစ်ခု ပါရပါမည်။",
+        "budget_category_repeated_msg": "{category} သည် ဤဘတ်ဂျက်တွင် နှစ်ကြိမ်ပါနေပါသည်။ တစ်ခုသာ ထားပါ။",
         "repeat_schedule_incomplete_msg": "ထပ်တလဲလဲ ကျရောက်မည့်နေ့ (ရက်သတ္တပတ်နေ့၊ လ၏နေ့ သို့မဟုတ် နှစ်၏နေ့စွဲ) ကို ရွေးပါ။",
         "family_move_not_editable_msg": "ငွေရွှေ့မှုကို ပြင်၍မရပါ။ ပြန်ရုပ်သိမ်းပြီး အသစ်ပြုလုပ်ပါ။",
         "family_use_move_undo_msg": "ဤစာရင်းသည် ငွေရွှေ့မှုဖြစ်ပါသည်။ နှစ်ဘက်လုံးကို အတူဖယ်ရှားရန် ငွေရွှေ့မှုကို ပြန်ရုပ်သိမ်းပါ။",
@@ -419,10 +418,10 @@ NOTIFICATION_TRANSLATIONS = {
         "family_move_is_payment_msg": "ဤစာရင်းသည် မိသားစုဘေလ်ပေးချေမှုဖြစ်ပါသည်။ ပြန်ယူရန် ဘေလ်စာရင်းကို ဖျက်ပါ။",
         "family_move_invalid_msg": "မတူသောအကောင့်နှစ်ခုကို ရွေးပါ။ အနည်းဆုံးတစ်ခုသည် သင့်ကိုယ်ပိုင်ဖြစ်ရပါမည်။",
         "family_move_currency_mismatch_msg": "အကောင့်နှစ်ခုလုံး ငွေကြေးတူရပါမည်။",
-        "family_entry_changed_msg": "ဤစာရင်းကို ဤအတောအတွင်း ပြောင်းလဲထားပါသည်။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။",  # needs native review
-        "family_split_total_msg": "ခွဲထားသော ပမာဏများ၏ စုစုပေါင်းသည် စာရင်း၏ ပမာဏနှင့် ညီရပါမည်။",  # needs native review
-        "family_split_not_possible_msg": "ငွေရွှေ့မှုကို သို့မဟုတ် အဖွဲ့ဝင်တစ်ဦး၏ ကိုယ်ပိုင်အကောင့်မှ ပေးထားသော စာရင်းကို ခွဲ၍ မရပါ။",  # needs native review
-        # needs native review: export_* (the app's own words where it has them)
+        "family_entry_changed_msg": "ဤစာရင်းကို ဤအတောအတွင်း ပြောင်းလဲထားပါသည်။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။",
+        "family_split_total_msg": "ခွဲထားသော ပမာဏများ၏ စုစုပေါင်းသည် စာရင်း၏ ပမာဏနှင့် ညီရပါမည်။",
+        "family_split_not_possible_msg": "ငွေရွှေ့မှုကို သို့မဟုတ် အဖွဲ့ဝင်တစ်ဦး၏ ကိုယ်ပိုင်အကောင့်မှ ပေးထားသော စာရင်းကို ခွဲ၍ မရပါ။",
+        # export_*: the app's own words where it has them
         "export_sheet": "စာရင်းများ",
         "export_date": "ရက်စွဲ",
         "export_type": "အမျိုးအစား",
@@ -440,7 +439,6 @@ NOTIFICATION_TRANSLATIONS = {
         "export_move_out": "ငွေရွှေ့မှု (ထွက်)",
         "export_whole_family": "မိသားစုတစ်ခုလုံး",
         "export_too_long_msg": "ဤကာလအတွင်း စာရင်း {limit} ခုထက် ပိုများနေပါသည်။ ပိုတိုသော ကာလကို ရွေးပါ။",
-        # needs native review
         "sign_in_reminder_title": "Toe Pwar သို့ ဝင်ရောက်ပါ",
         "sign_in_reminder_msg": "သင် ထွက်သွားပါပြီ။ ဘတ်ဂျက်နှင့် ရည်မှန်းချက် သတိပေးချက်များ ဆက်လက်ရရှိရန် ပြန်လည်ဝင်ရောက်ပါ။",
         # App control (admin switches and maintenance): the standard texts when the owner wrote none.
@@ -453,13 +451,13 @@ NOTIFICATION_TRANSLATIONS = {
         "app_switch_budget_ideas": "ဘတ်ဂျက် အကြံပြုချက်များ",
         "app_switch_reports": "အပတ်စဉ်နှင့် လစဉ် အစီရင်ခံစာများ",
         "app_switch_custom_reports": "စိတ်ကြိုက် အစီရင်ခံစာများ",
-        "app_switch_translation": "မြန်မာဘာသာ ပြန်ဆိုခြင်း",
+        "app_switch_translation": "မြန်မာဘာသာ ပြန်ခြင်း",
         "app_switch_signups": "အကောင့်သစ် ဖွင့်ခြင်း",
         "app_switch_free_trial": "အခမဲ့ စမ်းသုံးခြင်း",
         "app_switch_family_new": "မိသားစုအသစ်နှင့် ဖိတ်ခေါ်ခြင်း",
         "email_verify_subject": "သင့် တိုးပွား အကောင့်ကို အတည်ပြုပါ",
         "email_verify_heading": "တိုးပွား မှ ကြိုဆိုပါတယ်!",
-        "email_verify_code_intro": "သင့်အီးမေးလ်လိပ်စာကို အတည်ပြုရန် ဤကုဒ်ကို အက်ပ်တွင် ထည့်ပါ။ ကုဒ်သည် မိနစ် ၃၀ အတွင်း သက်တမ်းကုန်ပါမည်။",  # needs native review
+        "email_verify_code_intro": "သင့်အီးမေးလ်လိပ်စာကို အတည်ပြုရန် ဤကုဒ်ကို အက်ပ်တွင် ထည့်ပါ။ ကုဒ်သည် မိနစ် ၃၀ အတွင်း သက်တမ်းကုန်ပါမည်။",
         "email_verify_footer": "တိုးပွား အကောင့် မဖွင့်ခဲ့ပါက ဤအီးမေးလ်ကို လျစ်လျူရှုနိုင်ပါတယ်။",
         "email_reset_subject": "တိုးပွား စကားဝှက် ပြန်လည်သတ်မှတ်ရန် ကုဒ်",
         "email_reset_heading": "စကားဝှက် ပြန်လည်သတ်မှတ်ခြင်း",
@@ -470,12 +468,12 @@ NOTIFICATION_TRANSLATIONS = {
         "email_changed_heading": "အကောင့်ဝင်သည့် အီးမေးလ် ပြောင်းလဲပြီး",
         "email_changed_intro": "တိုးပွား အကူအညီအဖွဲ့က သင် အကောင့်ဝင်ရာတွင် သုံးသော အီးမေးလ်ကို ပြောင်းလဲပေးထားပါသည်။ သင်ကိုယ်တိုင် တောင်းဆိုခဲ့ပါက ဘာမှ လုပ်ရန် မလိုပါ။ မတောင်းဆိုခဲ့ပါက ကျွန်ုပ်တို့ထံ ချက်ချင်း ဆက်သွယ်ပါ။",
         "email_changed_footer": "ဤလိပ်စာသည် တိုးပွား အကောင့်တစ်ခု၏ အကောင့်ဝင်သည့် အီးမေးလ် ဖြစ်ခဲ့သောကြောင့် ဤအီးမေးလ်ကို ရရှိခြင်း ဖြစ်ပါသည်။",
-        "verify_page_verified_heading": "သင့်အီးမေးလ်ကို အတည်ပြုပြီးပါပြီ",  # needs native review
-        "verify_page_already_heading": "ဤအီးမေးလ်ကို အတည်ပြုပြီးသား ဖြစ်ပါတယ်",  # needs native review
-        "verify_page_signin": "တိုးပွား အက်ပ်သို့ ပြန်သွားပြီး အကောင့်ဝင်ပါ။",  # needs native review
-        "verify_page_invalid": "အတည်ပြုလင့်ခ် မမှန်ကန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။ လင့်ခ်အသစ် ထပ်မံတောင်းဆိုပါ။",  # needs native review
-        "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး အကောင့်ဝင်ကာ ကုဒ်ကို ရယူပါ။",  # needs native review
-        "feedback_reply_title": "သင့်အကြံပြုချက်အတွက် ပြန်ကြားချက်",  # needs native review
+        "verify_page_verified_heading": "သင့်အီးမေးလ်ကို အတည်ပြုပြီးပါပြီ",
+        "verify_page_already_heading": "ဤအီးမေးလ်ကို အတည်ပြုပြီးသား ဖြစ်ပါတယ်",
+        "verify_page_signin": "တိုးပွား အက်ပ်သို့ ပြန်သွားပြီး အကောင့်ဝင်ပါ။",
+        "verify_page_invalid": "အတည်ပြုလင့်ခ် မမှန်ကန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။ လင့်ခ်အသစ် ထပ်မံတောင်းဆိုပါ။",
+        "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး အကောင့်ဝင်ကာ ကုဒ်ကို ရယူပါ။",
+        "feedback_reply_title": "သင့်အကြံပြုချက်အတွက် ပြန်ကြားချက်",
     }
 }
 
