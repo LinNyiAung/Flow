@@ -1213,8 +1213,12 @@ def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict])
 async def _next_budget_name(budget: Dict, old_start: date, new_start: date) -> str:
     """The next budget's name: the finished one's, with its month and year moved on when it is named after them
     (budget_names)."""
-    starts = {old_start, *await budgets_db.starts_of_name(budget["book_id"], budget["name"])}
-    return next_name(budget["name"], starts, new_start) or budget["name"]
+    book_id, parent_id = budget["book_id"], budget.get("parent_budget_id")
+    starts = {old_start, *await budgets_db.starts_of_name(book_id, budget["name"])}
+    parent = await budgets_db.get_budget(parent_id, book_id) if parent_id else None
+    before = (parent["name"], as_calendar_date(parent["start_date"])) if parent else None
+    yearly = budget["period"] == BudgetPeriod.YEARLY.value
+    return next_name(budget["name"], starts, new_start, yearly=yearly, before=before) or budget["name"]
 
 
 async def auto_create_next_budget(budget: Dict) -> Optional[str]:
@@ -1248,6 +1252,7 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
 
     try:
         new_start, new_end = _period_after(next_start_date)
+        following_start = new_start
         # If the user was away for several periods, jump straight to the period containing
         # today instead of creating (and paying AI for) every missed period one by one.
         today = local_today(tz)
@@ -1259,15 +1264,16 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         logger.error(f"Auto-create: cannot compute next period for budget {budget_id}: {e}")
         return None
 
-    name = await _next_budget_name(budget, old_start, new_start)
-
     # Duplicate check BEFORE calling OpenAI: any child of this parent, or a budget with the finished one's name or the
-    # next one's and the same period/currency starting on the same day, means it was already created.
-    existing = await budgets_db.find_existing_next(
-        book_id, budget_id, {budget["name"], name}, budget["period"], currency, new_start
-    )
-    if existing:
-        return None
+    # next one's and the same period/currency starting on the same day, means it was already created. Looked for in the
+    # period right after the finished one too: a budget there (made by hand) carries the series on, and this one must
+    # not come back a period later to take it over.
+    name = budget["name"]
+    for start in sorted({following_start, new_start}):
+        name = await _next_budget_name(budget, old_start, start)
+        if await budgets_db.find_existing_next(
+                book_id, budget_id, {budget["name"], name}, budget["period"], currency, start):
+            return None
 
     # Claim the parent so two runs at once (a retried job tick) can't both generate (and both
     # pay for an OpenAI call). Stale claims expire.

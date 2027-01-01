@@ -566,6 +566,9 @@ def section_names():
             ("Sept bills", date(2027, 9, 1), date(2027, 10, 1), "Oct bills"),
             ("ဒီဇင်ဘာလ အသုံးစရိတ်", D, J, "ဇန်နဝါရီလ အသုံးစရိတ်"), ("၂၀၂၆ ဒီဇင်ဘာ", D, J, "၂၀၂၇ ဇန်နဝါရီ"),
             ("မေလ စရိတ်", MAY, JUNE, "ဇွန်လ စရိတ်"), ("ဩဂုတ်လ", date(2027, 8, 1), date(2027, 9, 1), "စက်တင်ဘာလ"),
+            ("December trip to Bagan", D, J, "January trip to Bagan"), ("may food", MAY, JUNE, "june food"),
+            ("Monthly Budget - May 2027", MAY, JUNE, "Monthly Budget - Jun 2027"), ("မေစရိတ်", MAY, JUNE, "ဇွန်စရိတ်"),
+            ("ဖေဖော်၀ါရီ", date(2027, 2, 1), date(2027, 3, 1), "မတ်"),
             ("December week", date(2026, 12, 7), date(2026, 12, 14), None)):
         got = next_name(name, {start}, new)
         check(got == want, f"names: {name!r} is followed by {want or 'the same name'!r}", got)
@@ -573,11 +576,35 @@ def section_names():
             ("Groceries", D, J), ("Decor", D, J), ("December spending", J, date(2027, 2, 1)), ("December 2025", D, J),
             ("2026-2027", D, J), ("Dec-Jan trip", D, J), ("Save 2,026 Ks", D, J), ("things we may need", MAY, JUNE),
             ("May's allowance", MAY, JUNE), ("မေမေ့စရိတ်", MAY, JUNE), ("မေမေလစာ", MAY, JUNE),
-            ("ဇွန်းဝယ်ရန်", JUNE, date(2027, 7, 1))):
+            ("ဇွန်းဝယ်ရန်", JUNE, date(2027, 7, 1)),
+            # another number: a day, a short year, a month as a number, a week
+            ("Budget 12/2026", D, J), ("2026-12 budget", D, J), ("၁၂/၂၀၂၆", D, J), ("၂၀၂၆ ၁၂ လပိုင်း", D, J),
+            ("Q4 2026", D, J), ("Week 52 2026", D, J), ("Dec 26", D, J), ("Dec '26", D, J), ("Dec 25 party", D, J),
+            ("Christmas 2026", D, J),
+            # people
+            ("May Thu allowance", MAY, JUNE), ("Daw May", MAY, JUNE), ("Mar Mar food", date(2027, 3, 1), date(2027, 4, 1)),
+            ("မေလင်း စရိတ်", MAY, JUNE), ("မေလမင်း", MAY, JUNE), ("မေ သူ", MAY, JUNE), ("မေမေစရိတ်", MAY, JUNE),
+            ("မဧပြီ စရိတ်", date(2027, 4, 1), MAY)):
         got = next_name(name, {start}, new)
         check(got is None, f"names: {name!r} is kept", got)
-    long = "May " + "x" * 396
-    check(next_name(long, {MAY}, JUNE) is None, "names: a name that would grow past 400 letters is kept")
+    long = "December " + "x" * 391
+    check(next_name(long, {D}, date(2027, 9, 1)) is None, "names: a name that would grow past 400 letters is kept")
+    check(next_name("Christmas 2026", {D}, date(2027, 12, 1), yearly=True) == "Christmas 2027",
+          "names: a yearly budget's year moves on whatever its other words")
+    # A whole year and more, one renewal after the other, with words the rule doesn't know: no name gets stuck.
+    for first in ("December clinic", "December's bills", "dec clinic", "Clinic - Dec 2026", "ဆေးခန်း ဒီဇင်ဘာလ",
+                  "ဒီဇင်ဘာဆေးခန်း"):
+        name, start, before, wrong = first, D, None, []
+        for _ in range(18):
+            new = (start + timedelta(days=32)).replace(day=1)
+            after = next_name(name, {start}, new, before=before)
+            if after is None:
+                wrong.append((name, str(new)))
+                break
+            before, name, start = (name, start), after, new
+        if first == "Clinic - Dec 2026" and name != "Clinic - Jun 2028":
+            wrong.append(name)
+        check(not wrong, f"names: {first!r} moves on every month for a year and a half", wrong)
     check(next_name("May", {MAY, date(2027, 4, 1)}, JUNE) is None,
           "names: a name used in several months isn't the month's (May may be a person)")
     check(next_name("Food 2026", {D, date(2026, 11, 1)}, J) == "Food 2027",
@@ -619,6 +646,13 @@ def section_names():
         check(got == f"Fund {last:%B}", "names: a name used the month before too is kept", got)
         got = renewed(finished("Groceries", last))
         check(got == "Groceries", "names: a name without a month is kept", got)
+        # One budget finished two months ago, the next month's made by hand: that one carries the series on.
+        old = finished(f"{before:%B} food", before)
+        finished(f"{last:%B} food", last)
+        check(renewed(old) is None,
+              "names: a budget whose next one was made by hand doesn't come back a month later to take the series over")
+        check(not db.sql("SELECT 1 FROM budgets WHERE book_id = %s AND name = %s", P["book"], f"{now:%B} food"),
+              "names: ... and makes nothing")
     finally:
         if made:
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
