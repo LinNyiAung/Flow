@@ -586,7 +586,8 @@ def section_names():
             ("May Thu allowance", MAY, JUNE), ("Daw May", MAY, JUNE), ("Mar Mar food", date(2027, 3, 1), date(2027, 4, 1)),
             ("မေလင်း စရိတ်", MAY, JUNE), ("မေလမင်း", MAY, JUNE), ("မေ သူ", MAY, JUNE), ("မေမေစရိတ်", MAY, JUNE),
             ("မဧပြီ စရိတ်", date(2027, 4, 1), MAY), ("မေ အတွက်", MAY, JUNE), ("မေ ကျောင်းစရိတ်", MAY, JUNE),
-            ("For May", MAY, JUNE), ("May school", MAY, JUNE)):
+            ("For May", MAY, JUNE), ("May school", MAY, JUNE), ("ဇန်နဝါရီမှမတ်လ", date(2027, 3, 1), date(2027, 4, 1)),
+            ("ဇန်နဝါရီမှမတ်လ", J, date(2027, 2, 1))):
         got = next_name(name, {start}, new)
         check(got is None, f"names: {name!r} is kept", got)
     long = "December " + "x" * 391

@@ -71,10 +71,10 @@ def _number(month: str) -> int:
 
 
 def _in_a_word(m: "re.Match[str]") -> bool:
-    """Whether a Myanmar month is only part of another word: မေ in အမေ and မေမေ "mum"."""
+    """Whether a Myanmar month is only part of another word: မေ in အမေ and မေမေ "mum". Not with လ "month" after it."""
     after = m.string[m.end():m.end() + 1]
-    return (m.group() in _ALSO_OTHER and not m.group().isascii()
-            and bool(_MY_LETTER.match(m.string[m.start() - 1:m.start()]) or (after != "လ" and _MY_LETTER.match(after))))
+    return (m.group() in _ALSO_OTHER and not m.group().isascii() and after != "လ"
+            and bool(_MY_LETTER.match(m.string[m.start() - 1:m.start()]) or _MY_LETTER.match(after)))
 
 
 def _read(name: str) -> Optional[_Read]:
