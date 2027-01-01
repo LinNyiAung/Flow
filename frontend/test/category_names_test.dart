@@ -73,6 +73,7 @@ void main() {
     expect(iconForCategory('bus', 'Food'), Icons.directions_bus_rounded);
     expect(iconForCategory('account_balance', 'Food'), Icons.account_balance_rounded);
     expect(iconForCategory('replay', 'Food'), Icons.replay_rounded);
+    expect(iconForCategory('family', 'Food'), Icons.family_restroom_rounded);
     expect(iconForCategory('category', 'Food'), Icons.category_rounded);
     // Unknown or missing key: guessed from the English name, as before.
     expect(iconForCategory('no_such_icon', 'Food & Daily Living'), Icons.restaurant_rounded);

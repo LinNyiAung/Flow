@@ -731,15 +731,16 @@ def drafts():
         want[cd.OWN_MOVE_KEYS[type_]] = cd.OWN_MOVE_SUB_NAME_MY
     n_subs = sum(1 for k in want if "/" in k)
     # The drafts migration predates the accounts one, which added the own-move subs and the inflow correction (with
-    # their Myanmar names) and dropped Cash Withdrawal from the defaults (an existing database keeps it, hidden).
-    added_later = set(cd.OWN_MOVE_KEYS.values()) | {cd.CORRECTION_KEYS["inflow"]}
+    # their Myanmar names) and dropped Cash Withdrawal from the defaults.
+    # Family & Pets came later still, and the same migration deleted Cash Withdrawal.
+    added_later = (set(cd.OWN_MOVE_KEYS.values()) | {cd.CORRECTION_KEYS["inflow"]}
+                   | {k for k in want if k.startswith("outflow:family_pets")})
     cash_withdrawal = {CASH_WITHDRAWAL: "ငွေသား ထုတ်ယူမှု"}
     want_frozen = {**{k: v for k, v in want.items() if k not in added_later}, **cash_withdrawal}
     check(mod is not None and getattr(mod, "down_revision", None) == REV_FINISH and frozen == want_frozen
-          and n_subs == 99 and all(want.values()),
-          "drafts: the migration's frozen copy equals the defaults of its day (99 subs now: 95 seeded and the 4 "
+          and n_subs == 102 and all(want.values()),
+          "drafts: the migration's frozen copy equals the defaults of its day (102 subs now: 98 seeded and the 4 "
           "transfer ones, and every main)", (mod and mod.down_revision, n_subs, frozen and set(frozen) ^ set(want_frozen)))
-    want = {**want, **cash_withdrawal}  # at head the database has every default, and Cash Withdrawal hidden
     with_transfer = {k: [dict(m) for m in v] for k, v in DEFAULT_TREE.items()}
     for type_ in with_transfer:
         with_transfer[type_].append({"name_my": TRANSFER_MAIN_NAME_MY, "subs": [{"name_my": TRANSFER_SUB_NAME_MY},

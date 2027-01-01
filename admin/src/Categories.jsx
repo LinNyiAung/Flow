@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowUp, ArrowDown, Pencil, Plus, Search, Tag, Utensils, House, Bus, ShoppingBag, Film, Heart, GraduationCap,
-  Plane, Landmark, Briefcase, TrendingUp, Gift, RotateCcw,
+  Plane, Landmark, Briefcase, TrendingUp, Gift, RotateCcw, Users,
 } from 'lucide-react';
 import {
   errorMessage, canWrite, getCategories, addCategory, updateCategory, reorderCategories,
@@ -13,7 +13,7 @@ import { draftChanged, filterMains, iconChoices, subCountLabel } from './categor
 const ICON_COMPONENT = {
   restaurant: Utensils, home: House, bus: Bus, shopping_bag: ShoppingBag, movie: Film, favorite: Heart,
   school: GraduationCap, flight: Plane, account_balance: Landmark, work: Briefcase, trending_up: TrendingUp,
-  card_giftcard: Gift, replay: RotateCcw, category: Tag,
+  card_giftcard: Gift, replay: RotateCcw, family: Users, category: Tag,
 };
 const GlyphFor = ({ name, size = 18 }) => {
   const Glyph = ICON_COMPONENT[name] || Tag;

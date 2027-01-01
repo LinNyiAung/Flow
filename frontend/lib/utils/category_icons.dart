@@ -30,6 +30,8 @@ IconData iconForCategory(String? iconKey, String fallbackName) {
       return Icons.card_giftcard_rounded;
     case 'replay':
       return Icons.replay_rounded;
+    case 'family':
+      return Icons.family_restroom_rounded;
     case 'category':
       return Icons.category_rounded;
   }

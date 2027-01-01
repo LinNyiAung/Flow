@@ -159,6 +159,14 @@ How to review:
 | Workshops | အလုပ်ရုံ ဆွေးနွေးပွဲ | |
 | Learning Subscriptions | သင်ယူမှု လစဉ်ကြေး | |
 
+### Family & Pets — မိသားစုနှင့် အိမ်မွေးတိရစ္ဆာန်
+
+| English | Myanmar (draft) | Your suggestion |
+|---|---|---|
+| Kids & Baby | ကလေးအသုံးစရိတ် | |
+| Elderly Care | သက်ကြီးရွယ်အို စောင့်ရှောက်စရိတ် | |
+| Pets | အိမ်မွေးတိရစ္ဆာန် | |
+
 ### Travel & Vacation — ခရီးသွားနှင့် အားလပ်ရက်
 
 | English | Myanmar (draft) | Your suggestion |
@@ -196,7 +204,6 @@ How to review:
 
 | English | Myanmar (draft) | Your suggestion |
 |---|---|---|
-| Cash Withdrawal (hidden since accounts: a withdrawal is a move) | ငွေသား ထုတ်ယူမှု | |
 | Currency Exchange Loss | ငွေလဲ ဆုံးရှုံးမှု | |
 | Correction / Adjustment | ပြင်ဆင်မှု / ချိန်ညှိမှု | |
 | Miscellaneous | အထွေထွေ | |

@@ -3,7 +3,7 @@
 // The icon keys the app understands (the same list the old select offered).
 export const CATEGORY_ICON_KEYS = [
   'restaurant', 'home', 'bus', 'shopping_bag', 'movie', 'favorite', 'school', 'flight',
-  'account_balance', 'work', 'trending_up', 'card_giftcard', 'replay', 'category',
+  'account_balance', 'work', 'trending_up', 'card_giftcard', 'replay', 'family', 'category',
 ];
 
 /** "No subcategories", "1 subcategory", "4 subcategories". */
