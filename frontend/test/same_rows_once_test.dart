@@ -303,7 +303,8 @@ void main() {
     Future<void> pickDay(WidgetTester tester, [String? day]) async {
       await _tap(tester, find.text(en.dateLabel));
       await _tap(tester, find.text(en.pickDateLabel));
-      if (day != null) await _tap(tester, find.text(day));
+      // Only in the calendar: the number pad behind it has the keys 1 to 9.
+      if (day != null) await _tap(tester, find.descendant(of: find.byType(DatePickerDialog), matching: find.text(day)));
       await _tap(tester, find.text('OK'));
     }
 
