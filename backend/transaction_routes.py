@@ -444,7 +444,10 @@ def _several_rule() -> str:
      themselves) is neither spending nor income: give it as an item with a confidence of 0.4, and say so in "reasoning".
      Phone credit bought ("MPT Top up") is spending.
    - Keep "reasoning" to one short sentence for each item.
-   - When the whole photo has nothing to record, answer one item with "amount": 0, "confidence": 0 and why in "reasoning"."""
+   - When the whole photo has nothing to record (no receipt or payment in it, or only what failed, is pending, was
+     cancelled, is only requested or isn't paid yet, or a balance screen), answer with an empty "transactions" list and say
+     why in "analysis". A receipt or a finished payment whose amount can't be read is not that: it is an item with the
+     amount 0."""
 
 
 def _receipt_prompt(categories_text: str, today: date, default_currency: str,
@@ -455,7 +458,9 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
         intro = ("Extract the transactions from a photo of a receipt, from a screenshot of\n"
                  "a finished payment or transfer in a payment app, or from a screenshot of a list of past payments.")
         readable = "a receipt, a finished payment or a list of past payments"
-        no_amount, how_many = "or a balance screen", f"\n13. {_several_rule()}"
+        no_payment = ("or a balance screen, give no item; when that is all the photo shows, it has nothing to\n"
+                      "     record (rule 13).")
+        how_many = f"\n13. {_several_rule()}"
         answer = """{
     "transactions": [
         {
@@ -481,7 +486,9 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
         intro = ("Extract the transaction from a photo of a receipt, or from a screenshot of\n"
                  "a finished payment or transfer in a payment app.")
         readable = "a receipt or a finished payment"
-        no_amount, how_many = "a balance screen or a list of past payments", ""
+        no_payment = ("a balance screen or a list of past payments, set \"amount\": 0 and\n"
+                      "     \"confidence\": 0, and say which it is in \"reasoning\".")
+        how_many = ""
         answer = """{
     "kind": "entry",
     "type": "inflow" or "outflow",
@@ -496,6 +503,10 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
     "confidence": 0.95,
     "reasoning": "what you saw on the receipt"
 }"""
+    no_total = (f"If the photo\n   isn't {readable}, or the total can't be read, set \"amount\": 0 and \"confidence\": 0, "
+                "and say why in\n   \"reasoning\".") if not several else (
+        f"If the total\n   can't be read, set \"amount\": 0 and \"confidence\": 0, and say why in \"reasoning\". If the photo\n"
+        f"   isn't {readable}, it has nothing to record (rule 13).")
     return f"""You are a financial receipt analyzer. {intro}
 
 {categories_text}{_accounts_text(accounts)}
@@ -504,9 +515,7 @@ RULES:
 1. {_type_rule()} A receipt is almost always "outflow".
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
-   handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't {readable}, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
-   "reasoning".
+   handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. {no_total}
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
 6. Put the merchant name and a brief description in "description".
@@ -528,8 +537,7 @@ RULES:
    - Choose the category from the note and the shop; when they don't say what it was for, the closest "Other" one, with
      a lower confidence.
    - Only a finished payment has an amount. For one that failed ("မအောင်မြင်ပါ"), is pending, was cancelled or is only
-     requested, for the screen before paying, {no_amount}, set "amount": 0 and
-     "confidence": 0, and say which it is in "reasoning".{how_many}
+     requested, for the screen before paying, {no_payment}{how_many}
 
 Respond in JSON format:
 {answer}"""
@@ -1742,7 +1750,7 @@ async def extract_multiple_transactions_from_image(
 ):
     """As extract-from-image (one "entry" use for the photo, however many it holds), but a screenshot of a list of past
     payments gives an entry for each of them. There is always at least one: with amount 0 and the reason when there is
-    nothing to record."""
+    nothing to record, and `nothing_found` is then true. That reading counts as a use too."""
     app_control.require_on("receipts", user_language(current_user))
     async with _entry_use(current_user):
         return await _extract_transaction_from_image(image, current_user, await book_currency(book),
@@ -1767,7 +1775,8 @@ async def _photo_entries(answer: dict, default_currency: str, today: date,
         items = [answer] if "amount" in answer else []
     items = [_plain_item(item) for item in items if isinstance(item, dict)][:MAX_PHOTO_ITEMS]
     analysis = answer.get("analysis") if isinstance(answer.get("analysis"), str) else None
-    if not items:
+    nothing_found = not items
+    if nothing_found:  # one item all the same, for older apps
         items = [{"type": "outflow", "amount": 0, "reasoning": analysis}]
     index = await load_index()
     found = [await _build_extraction(item, default_currency, keep_invalid_amount=True, today=today, index=index,
@@ -1779,6 +1788,7 @@ async def _photo_entries(answer: dict, default_currency: str, today: date,
         transactions=found, total_count=len(found),
         overall_confidence=_safe_confidence(answer.get("overall_confidence")),
         analysis=analysis,
+        nothing_found=nothing_found,
     )
 
 

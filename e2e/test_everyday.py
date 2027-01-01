@@ -1235,6 +1235,13 @@ def section_screens():
             check(len(x.transactions) == 1 and x.transactions[0].amount == 0 and x.transactions[0].confidence == 0
                   and x.transactions[0].reasoning == "A photo of a cat.",
                   f"history: nothing read ({answer.get('transactions', 'no list')!r}): one entry without an amount that says why", x)
+            check(x.nothing_found, "history: ... and the answer says that there was nothing to record", x)
+        for what, answer in (("a receipt whose total can't be read", {"transactions": [{**base, "amount": 0, "reasoning": "blurred"}]}),
+                             ("one in a currency the app doesn't have", {"transactions": [{**base, "currency": "sgd"}]}),
+                             ("a payment that was read", {"transactions": [base]})):
+            x = several(answer)
+            check(len(x.transactions) == 1 and x.nothing_found is False,
+                  f"history: {what} is there to be recorded, so it is not nothing", x)
         x = several({"transactions": []})
         check(asks in x.transactions[0].reasoning, "history: nothing read and no reason: the person is asked for the amount", x)
         for shape, answer in (("an object for the list", {"transactions": {**base, "amount": 4500}}),
@@ -1259,10 +1266,14 @@ def section_screens():
                 ("what is left out", ("what failed, is pending or was cancelled", "the totals of a day or a month")),
                 ("own money is unsure", ("between the user's own accounts", "confidence of 0.4", "is spending")),
                 ("the rules for one payment hold", ("Only a finished payment has an amount", "the total with the fee")),
-                ("a list is not refused", ("or a balance screen, set \"amount\": 0",
-                                           "isn't a receipt, a finished payment or a list of past payments")),
-                ("a failed row is left out, not a zero", ("such rows are not given with the amount 0",
-                                                          "When the whole photo has nothing to record"))):
+                ("a list is not refused", ("isn't a receipt, a finished payment or a list of past payments, it has nothing "
+                                           "to record",)),
+                ("a failed row is left out, not a zero", ("such rows are not given with the amount 0",)),
+                ("nothing to record is an empty list", ("When the whole photo has nothing to record",
+                                                        "answer with an empty \"transactions\" list",
+                                                        "or a balance screen, give no item")),
+                ("a total that can't be read is still an item", ("If the total can't be read, set \"amount\": 0",
+                                                                 "whose amount can't be read is not that"))):
             check(all(x in prompt for x in words), f"history: the prompt has the words for: {why}",
                   [x for x in words if x not in prompt])
         check("or a list of past payments, set" not in prompt, "history: the prompt doesn't also refuse a list")

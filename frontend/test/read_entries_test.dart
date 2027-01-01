@@ -64,6 +64,10 @@ void _willHear(String said, List<Map<String, dynamic>> items) {
   (_readings[_fromText] ??= []).add(() => jsonAnswer(_heard(items)));
 }
 
+/// What the server answers for a photo with no payment in it: the one entry is
+/// for older apps.
+final _noPayment = {..._heard([_item(0, confidence: 0)]), 'nothing_found': true};
+
 void _willRead(FutureOr<http.Response> Function() answer) => (_readings[_fromPhoto] ??= []).add(answer);
 
 http.Response _limit() => jsonAnswer({
@@ -455,6 +459,67 @@ void main() {
       await _save(tester);
       expect(bodyOf(_singles.single), containsPair('amount', 100.0));
     });
+
+    testWidgets('another photo with no payment in it: it says so, and nothing goes; a different one can be given',
+        (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer(_noPayment));
+      await _addPhoto(tester);
+      expect(find.text(en.noPaymentInPhoto), findsOneWidget);
+      expect(find.text('Ks100'), findsOneWidget);
+      expect(_card(1), findsNothing, reason: 'no entry of 0');
+      expect(find.byKey(const ValueKey('receipt-retry')), findsNothing, reason: 'the same photo holds nothing again');
+      expect(_canSave(tester), isTrue);
+      _willRead(() => jsonAnswer(_heard([_item(300)])));
+      await tapOn(tester, find.byKey(ImageInputScreen.insteadPhotoKey));
+      await _pickPhoto(tester);
+      expect(find.text(en.noPaymentInPhoto), findsNothing);
+      expect(_on(0, find.text('Ks100')), findsOneWidget);
+      expect(_on(1, find.text('Ks300')), findsOneWidget);
+      expect(_card(2), findsNothing);
+    });
+
+    testWidgets('a different photo with no payment in it replaces nothing, and can be left', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer(_heard([_item(300)])));
+      await _addPhoto(tester);
+      _willRead(() => jsonAnswer(_noPayment));
+      await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+      await _pickPhoto(tester);
+      expect(find.text(en.noPaymentInPhoto), findsOneWidget);
+      expect(_on(1, find.text('Ks300')), findsOneWidget);
+      await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
+      expect(find.text(en.noPaymentInPhoto), findsNothing);
+      expect(_on(1, find.text('Ks300')), findsOneWidget);
+      expect(_addButton, findsOneWidget);
+      // A different one, from the note, still takes the place of the same entry.
+      _willRead(() => jsonAnswer(_noPayment));
+      await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+      await _pickPhoto(tester);
+      _willRead(() => jsonAnswer(_heard([_item(500)])));
+      await tapOn(tester, find.byKey(ImageInputScreen.insteadPhotoKey));
+      await _pickPhoto(tester);
+      expect(_on(0, find.text('Ks100')), findsOneWidget);
+      expect(_on(1, find.text('Ks500')), findsOneWidget);
+      expect(_card(2), findsNothing);
+    });
+
+    for (final (language, size, text) in [
+      ('en', const Size(320, 568), 2.0),
+      ('my', const Size(320, 568), 2.0),
+      ('my', const Size(360, 640), 1.0),
+    ]) {
+      testWidgets('the note of a photo with no payment fits: $language ${size.width}, text x$text', (tester) async {
+        final l = language == 'my' ? my : en;
+        await openScreen(tester, _scan(), locale: Locale(language), size: size, text: text);
+        _willRead(() => jsonAnswer(_noPayment));
+        await tapOn(tester, _addButton);
+        await tapOn(tester, find.text(l.galleryListTileTitle));
+        await _load(tester);
+        expect(find.text(l.noPaymentInPhoto), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('a used up plan: a sheet says so, and nothing goes', (tester) async {
       await openScreen(tester, _scan());

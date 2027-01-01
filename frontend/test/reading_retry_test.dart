@@ -12,6 +12,7 @@ import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -219,6 +220,34 @@ void main() {
         tester.widget<OutlinedButton>(find.ancestor(
             of: find.text(_en.chooseDifferentImageButton), matching: find.byWidgetPredicate((w) => w is OutlinedButton))).enabled,
         isTrue);
+  });
+
+  testWidgets('a photo with no payment in it: it says so, without an entry or Try again', (tester) async {
+    final zero = {..._entry, 'amount': 0, 'confidence': 0};
+    _answers['/extract-multiple-from-image'] = [
+      _json({..._read, 'transactions': [zero], 'nothing_found': true}),
+    ];
+    await _pump(tester, _receipt());
+    expect(find.text(_en.noPaymentInPhoto), findsOneWidget);
+    expect(_tryAgain, findsNothing);
+    expect(find.byKey(ImageInputScreen.editKey), findsNothing);
+    expect(find.byKey(saveTickedKey), findsNothing);
+    expect(find.text(_en.mascotReadingPhoto), findsNothing);
+    expect(
+        tester.widget<OutlinedButton>(find.ancestor(
+            of: find.text(_en.chooseDifferentImageButton), matching: find.byWidgetPredicate((w) => w is OutlinedButton))).enabled,
+        isTrue);
+  });
+
+  testWidgets('a receipt whose amount could not be read is an entry to fill in', (tester) async {
+    final zero = {..._entry, 'amount': 0, 'confidence': 0};
+    for (final more in [const {'nothing_found': false}, const <String, Object>{}]) {
+      _answers['/extract-multiple-from-image'] = [_json({..._read, 'transactions': [zero], ...more})];
+      await tester.pumpWidget(const SizedBox());
+      await _pump(tester, _receipt());
+      expect(find.text(_en.noPaymentInPhoto), findsNothing);
+      expect(find.byKey(ImageInputScreen.editKey), findsOneWidget);
+    }
   });
 
   testWidgets('a receipt the plan refused has no Try again', (tester) async {

@@ -25,7 +25,7 @@ import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import 'read_entries.dart';
 
-/// A photo that is being read, or could not be: for the entries it [replaces],
+/// A photo that is being read, could not be, or has no payment in it: for the entries it [replaces],
 /// or for more of them (none).
 class _Reading {
   _Reading(this.image, this.bytes, {this.replaces = const []});
@@ -37,6 +37,9 @@ class _Reading {
   /// Why it could not be read; null while it is being read, and after a plan
   /// limit (a sheet explained that).
   String? error;
+
+  /// It was read, and there is no payment in it.
+  bool isNothing = false;
 }
 
 /// The most payments the server reads from one photo (its MAX_PHOTO_ITEMS).
@@ -66,6 +69,9 @@ class ImageInputScreen extends StatefulWidget {
   /// being read or could not be.
   static Key otherPhotoKey(int index) => ValueKey('receipt-other-photo-$index');
   static const Key dropPhotoKey = ValueKey('receipt-drop-photo');
+
+  /// Another photo in place of one that has no payment in it.
+  static const Key insteadPhotoKey = ValueKey('receipt-instead-photo');
 
   @override
   _ImageInputScreenState createState() => _ImageInputScreenState();
@@ -184,6 +190,14 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
         filename: reading.image.name,
       );
       if (!mounted || !identical(_reading, reading)) return;
+      if (read.isEmpty) {
+        // What it was to replace stays.
+        setState(() {
+          reading.isNothing = true;
+          _isProcessing = false;
+        });
+        return;
+      }
       setState(() {
         final added = [
           // One of several that the AI is unsure of starts unticked, as a spoken one does.
@@ -316,6 +330,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
 
               if (entries.isEmpty && !_isProcessing && _reading?.error != null)
                 _buildReadingError(localizations, _reading!.error!),
+              // "Choose different image" is above it, under the photo.
+              if (entries.isEmpty && (_reading?.isNothing ?? false)) _NoPaymentNote(),
               if (_error != null) ReadErrorBox(_error!),
               if (saveError != null && entries.isNotEmpty) ReadErrorBox(saveError!),
             ],
@@ -359,7 +375,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     return Padding(padding: const EdgeInsets.only(top: 10), child: _buildReading(localizations, reading));
   }
 
-  /// A photo that is being read, or could not be, beside what was read before.
+  /// A photo that is being read, could not be, or has no payment in it, beside
+  /// what was read before.
   Widget _buildReading(AppLocalizations localizations, _Reading reading) {
     final error = _isProcessing ? null : reading.error;
     return Container(
@@ -372,6 +389,16 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           _thumbnail(reading.bytes, width: double.infinity, height: 96),
           if (_isProcessing) _buildScanningPlaceholder(localizations, isSmall: true),
           if (error != null) _buildReadingError(localizations, error),
+          if (reading.isNothing) ...[
+            _NoPaymentNote(),
+            SizedBox(height: 8),
+            FilledButton(
+              key: ImageInputScreen.insteadPhotoKey,
+              onPressed:
+                  isSaving || _isProcessing ? null : () => _showImageSourceDialog(replaces: reading.replaces),
+              child: Text(localizations.useDifferentPhotoButton),
+            ),
+          ],
           TextButton(
             key: ImageInputScreen.dropPhotoKey,
             onPressed: isSaving || _isOpening ? null : _dropPhoto,
@@ -791,6 +818,33 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says that there is no payment in a photo that was read. Not an error: trying
+/// the same photo again would find nothing again.
+class _NoPaymentNote extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 20),
+      decoration: BoxDecoration(color: scheme.tertiaryContainer, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        children: [
+          Icon(Icons.image_search_rounded, color: scheme.onTertiaryContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              AppLocalizations.of(context).noPaymentInPhoto,
+              style: TextStyle(color: scheme.onTertiaryContainer),
             ),
           ),
         ],
