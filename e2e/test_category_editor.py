@@ -791,7 +791,10 @@ def drafts():
         with t.connect() as conn:
             check(ok and t.current_revision(conn) == head, "drafts: the e2e database is left at head", out)
         for key, old_id in later_ids.items():  # give the re-made rows their old ids back so _restore keeps them
-            db.sql("UPDATE categories SET id = %s WHERE key = %s AND id <> %s", old_id, key, old_id)
+            for r in db.sql("SELECT id FROM categories WHERE key = %s AND id <> %s", key, old_id):
+                # in one statement: the foreign key is checked at its end, so a main takes its subs along
+                db.sql("WITH renamed AS (UPDATE categories SET id = %s WHERE id = %s) "
+                       "UPDATE categories SET parent_id = %s WHERE parent_id = %s", old_id, r["id"], old_id, r["id"])
         _restore(snap)
         check(_snapshot() == snap, "drafts: the categories table is left as it was")
 
