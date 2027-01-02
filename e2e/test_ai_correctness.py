@@ -1064,6 +1064,11 @@ def section_chat_prompts():
         check(got == shown, f"chat name: {written!r} shows the name as typed, however the answer is cut up", (size, got))
     check(chat_name.hide("Hi Su, on Sunday Su paid", "Su") == "Hi [NAME], on Sunday [NAME] paid"
           and chat_name.hide("Hi", None) == "Hi", "chat name: earlier answers show the AI the marker, not the name")
+    for asked, want in (("Hello! Who am I?", "not in Myanmar letters"), ("မင်္ဂလာပါ", "answer in Myanmar.)"),
+                        ("KBZPay ထဲမှာ ဘယ်လောက်ရှိလဲ", "answer in Myanmar.)")):
+        sent = ac.financial_chatbot._build_user_prompt({"name": "X", "language": "my"}, {}, None, None, "", "", asked, "today")
+        check(want in sent.split("USER QUESTION")[1] and sent.endswith(ac.financial_chatbot._CLOSING),
+              f"chat prompt: {asked!r} says which language to answer in, after the question", sent[-500:])
     unnamed = ac.financial_chatbot._build_user_prompt({"name": "  "}, {}, None, None, "", "", "hi", "today")
     check("Name: not known" in unnamed and "[NAME]" not in unnamed, "chat name: no marker for someone without a name")
     check("Ks30,000" in system and "(MMK)" not in system and "50,000 K MMK" not in system and "50,000 Ks MMK" not in system

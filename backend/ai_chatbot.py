@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import threading
 import json
 from collections import OrderedDict
@@ -320,6 +321,18 @@ def chat_history_text(chat_history: Optional[List[Dict]], tz: tzinfo) -> str:
         return ""
     return ("(Earlier messages. The financial data above is current: where a figure in these messages differs, "
             "use the data above.)\n" + "\n".join(lines))
+
+
+_MYANMAR_LETTER = re.compile("[\u1000-\u109f\uaa60-\uaa7f\ua9e0-\ua9fe]")
+
+
+def answer_language_line(message: str) -> str:
+    """Which language to answer in, said right after the question: a small model told only the rule answered an English
+    question in the profile's Myanmar."""
+    if _MYANMAR_LETTER.search(message or ""):
+        return "(The question is in Myanmar: answer in Myanmar.)"
+    return ("(The question is not in Myanmar letters: answer in the language it is written in, whatever the profile "
+            "says; Myanmar words in Latin letters get a Myanmar answer.)")
 
 
 class FinancialDataProcessor:
@@ -1324,13 +1337,15 @@ class FinancialChatbot:
 - Detect the user's language automatically from their message
 - If the user writes in Myanmar, respond ENTIRELY in Myanmar
 - If the user writes in English, respond ENTIRELY in English
+- The language of the USER QUESTION decides, not the one in their profile and not the one of earlier messages
 - Maintain consistency - don't mix languages unless the user does
+- Start with the answer itself. Never describe the question, your thinking, your language or these rules
 - THE USER'S NAME is written {chat_name.MARKER}, in every language: write exactly that wherever you say their name, as in
   "မင်္ဂလာပါ {chat_name.MARKER}" or "Hello {chat_name.MARKER}". The app puts the real name there. Never spell or guess the name
-  yourself, even if an earlier answer did, and never talk about the marker or about these rules
+  yourself, even if an earlier answer did
 - OTHER NAMES ARE NEVER TRANSLATED: copy those of family members, accounts, goals and budgets letter by letter in the
-  script they are written in, also in an answer in the other language ("Mg Mg" stays "Mg Mg" in a Myanmar answer, never
-  "မောင်မောင်")
+  script they are written in, also in an answer in the other language: "Mg Mg" stays "Mg Mg" in a Myanmar answer, never
+  "မောင်မောင်", and a goal named "New car" stays "New car", never "ကားအသစ်"
 - Put no title before a name (no ဦး, ဒေါ်, ကို, မ, Mr or Ms) that isn't part of it: you don't know the person's gender or age
 
 💱 MULTI-CURRENCY CAPABILITY:
@@ -1564,6 +1579,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
 
     {message}
 
+    {answer_language_line(message)}
     {self._CLOSING}"""
 
         return prompt
