@@ -1,18 +1,21 @@
-"""OpenAI: chat completions (text, images, JSON mode, streaming) and Whisper transcription.
+"""OpenAI: chat completions (text, images, JSON mode, streaming) and speech to text.
 
 SDK errors are deliberately not caught here: the runner classifies them.
 """
 import base64
 import io
+import logging
 import os
 import wave
 from typing import AsyncIterator
 
 import openai
 
-from ..features import is_openai_audio_model
+from ..features import current_audio_model, is_openai_audio_model
 from ..types import Completion, Prompt
 from .base import DEFAULT_TIMEOUT
+
+logger = logging.getLogger(__name__)
 
 _FINISH = {"length": "length", "content_filter": "filtered"}
 
@@ -121,6 +124,13 @@ def wav_seconds(audio: bytes) -> float | None:
         return None
 
 
+def refuses_language(error: Exception) -> bool:
+    """True when OpenAI turned a transcription down because of the language it was told: "The API rejects unsupported
+    or incorrectly formatted language codes" (its speech-to-text guide), which doesn't list the codes."""
+    return (getattr(error, "status_code", None) == 400
+            and "language" in f"{getattr(error, 'param', None) or ''} {error}".lower())
+
+
 def _silent_wav() -> bytes:
     """Half a second of silence: the smallest thing Whisper accepts for a ping."""
     buf = io.BytesIO()
@@ -194,21 +204,34 @@ class OpenAIClient:
         yield done
 
     async def transcribe(self, model: str, audio: bytes, filename: str, language: str | None) -> Completion:
+        asked, model = model, current_audio_model(model)
         kwargs = {"model": model, "file": (filename, audio)}
-        if language:
+        name = model.strip().lower()
+        if language and name.startswith("gpt-transcribe"):
+            kwargs["languages"] = [language]  # this model takes a list, and refuses both fields together
+        elif language:
             kwargs["language"] = language  # omitted -> auto-detect
-        if model.strip().lower().startswith("whisper"):
+        if name.startswith("whisper"):
             # verbose_json: each segment's no_speech_prob, so a silent recording can be told from speech (whisper is
             # known to "hear" words in silence). The gpt-4o*-transcribe models don't offer it.
             kwargs["response_format"] = "verbose_json"
-        r = await self._client().audio.transcriptions.create(**kwargs)
+        try:
+            r = await self._client().audio.transcriptions.create(**kwargs)
+        except Exception as e:  # noqa: BLE001 - anything else goes on to the runner
+            if "languages" not in kwargs or not refuses_language(e):
+                raise
+            # Better heard without the hint than not at all.
+            logger.warning("OpenAI %s refuses the language %r: asked again without it", model, language)
+            del kwargs["languages"]
+            r = await self._client().audio.transcriptions.create(**kwargs)
         text = "" if is_silence(r) else (r.text or "")
-        served = getattr(r, "model", None)
+        # Priced by the model that answered, also when a retired one was asked for.
+        served = getattr(r, "model", None) or (model if model != asked else None)
         tokens = transcription_tokens_of(r)
         if tokens is not None:  # gpt-4o*-transcribe: billed by tokens, reported exactly
             tokens_in, tokens_out, audio_tokens = tokens
             return Completion(text, tokens_in, tokens_out, "stop", served_model=served, audio_input_tokens=audio_tokens)
-        # whisper-1: billed per minute of audio. The token columns stay an estimate.
+        # whisper-1 and gpt-transcribe: billed per minute of audio. The token columns stay an estimate.
         seconds = audio_seconds_of(r)
         if seconds is None:
             seconds = wav_seconds(audio)

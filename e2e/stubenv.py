@@ -481,7 +481,9 @@ FAKE_AUDIO_SECONDS = 4.5  # the length a fake transcription reports
 
 def _transcription_usage(model):
     """Like openai.types.audio.Transcription.usage: whisper-1 reports the duration, the gpt-4o*-transcribe models
-    report token usage (no duration)."""
+    report token usage (no duration). OpenAI's guide shows no usage at all for gpt-transcribe."""
+    if str(model or "").lower().startswith("gpt-transcribe"):
+        return None
     if "transcribe" in str(model or "").lower():
         return _ns(type="tokens", input_tokens=60, output_tokens=4, total_tokens=64,
                    input_token_details=_ns(audio_tokens=60, text_tokens=0))
@@ -1047,3 +1049,17 @@ async def run_local_job(job_id, subject_id):
     job = next(j for j in local_jobs.LOCAL_JOBS if j.id == job_id)
     tz = await (person_zone(subject_id) if job.subject == "person" else book_zone(subject_id))
     return await job.handler(subject_id, local_today(tz), tz)
+
+
+# ---- the calendar ----
+# From AUDIO_RETIRED_FROM the OpenAI client asks gpt-transcribe where a setting still names whisper-1. The tests of the
+# older models must mean the same on any day, so here that day never comes; test_ai_providers checks the switch itself.
+def _keep_older_audio_models():
+    from ai_providers import features
+    global AUDIO_RETIRED_FROM
+    AUDIO_RETIRED_FROM = features.OPENAI_AUDIO_RETIRED_FROM
+    features.OPENAI_AUDIO_RETIRED_FROM = AUDIO_RETIRED_FROM.replace(year=9999)
+
+
+AUDIO_RETIRED_FROM = None
+_keep_older_audio_models()

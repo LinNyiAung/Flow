@@ -2,6 +2,7 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 
 from ai_usage_models import AIFeatureType
 
@@ -63,8 +64,20 @@ KNOWN_MODELS: dict[str, list[str]] = {
     "claude": ["claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5"],
 }
 AUDIO_FEATURE = "transaction_audio"
-# The OpenAI client's transcribe() sends model, file and language, which all three accept.
-OPENAI_AUDIO_MODELS: list[str] = ["whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]
+OPENAI_AUDIO_MODELS: list[str] = ["gpt-transcribe", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]
+# OpenAI shuts these down on 2027-02-26 (its deprecations page, read 2027-01-02) and names gpt-transcribe in their
+# place. From the day before, a setting that still names one gets the new one, so voice input never stops. After that
+# date, take them out of the list above and make gpt-transcribe the built-in default.
+OPENAI_AUDIO_RETIRED = frozenset({"whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"})
+OPENAI_AUDIO_RETIRED_FROM = date(2027, 2, 25)
+OPENAI_AUDIO_REPLACEMENT = "gpt-transcribe"
+
+
+def current_audio_model(model: str, today: date | None = None) -> str:
+    """The OpenAI speech-to-text model to ask: `model`, or its replacement once OpenAI has shut it down."""
+    today = today or datetime.now(timezone.utc).date()
+    retired = (model or "").strip().lower() in OPENAI_AUDIO_RETIRED and today >= OPENAI_AUDIO_RETIRED_FROM
+    return OPENAI_AUDIO_REPLACEMENT if retired else model
 
 
 def known_models(feature: str) -> dict[str, list[str]]:
