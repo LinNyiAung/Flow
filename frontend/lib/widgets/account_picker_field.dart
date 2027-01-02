@@ -163,7 +163,8 @@ class AccountPickerField extends StatefulWidget {
         isIncome: isIncome,
         walletOnly: walletOnly);
     if (id == null && context.mounted) {
-      await AccountEditSheet.show(context, currency: currency);
+      await AccountEditSheet.show(context,
+          currency: currency, reason: AppLocalizations.of(context).accountNeededToSave);
       id = resolve(provider,
           currency: currency,
           isFamilyBook: isFamilyBook,

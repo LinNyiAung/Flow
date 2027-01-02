@@ -1,15 +1,29 @@
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 
-/// Tiles of an entry form while the person has few entries: English names of
-/// sub categories, the likely ones first.
-const Map<TransactionType, List<String>> defaultTiles = {
+/// Tiles of an entry form while the person has few entries, the likely ones
+/// first: the permanent key of a sub category, which stays when an admin
+/// renames it, and its first English name, for a server that sends no keys.
+const Map<TransactionType, List<(String, String)>> defaultTiles = {
   TransactionType.outflow: [
-    'Groceries', 'Restaurants', 'Taxi', 'Mobile Phone', 'Coffee & Snacks', 'Electricity', 'Fuel', 'Rent', //
+    ('outflow:food_daily_living/groceries', 'Groceries'),
+    ('outflow:food_daily_living/restaurants', 'Restaurants'),
+    ('outflow:transportation/taxi', 'Taxi'),
+    ('outflow:housing_utilities/mobile_phone', 'Mobile Phone'),
+    ('outflow:food_daily_living/coffee_snacks', 'Coffee & Snacks'),
+    ('outflow:housing_utilities/electricity', 'Electricity'),
+    ('outflow:transportation/fuel', 'Fuel'),
+    ('outflow:housing_utilities/rent', 'Rent'),
   ],
   TransactionType.inflow: [
-    'Salary', 'Bonus', 'Freelance Income', 'Business Income', 'Gifts Received', 'Family Support', //
-    'Interest Income', 'Other Income',
+    ('inflow:employment_income/salary', 'Salary'),
+    ('inflow:employment_income/bonus', 'Bonus'),
+    ('inflow:self_employment_business/freelance_income', 'Freelance Income'),
+    ('inflow:self_employment_business/business_income', 'Business Income'),
+    ('inflow:gifts_support/gifts_received', 'Gifts Received'),
+    ('inflow:gifts_support/family_support', 'Family Support'),
+    ('inflow:investment_income/interest_income', 'Interest Income'),
+    ('inflow:other_income/other_income', 'Other Income'),
   ],
 };
 
@@ -57,8 +71,14 @@ List<CategoryPick> usualCategories({
   }
 
   mostUsed.forEach(add);
-  for (final name in defaultTiles[type]!) {
-    add(all.where((pick) => pick.sub == name).firstOrNull);
+  final idOfKey = {
+    for (final main in categories)
+      for (final sub in main.subs)
+        if (sub.key != null) sub.key!: sub.id,
+  };
+  for (final (key, name) in defaultTiles[type]!) {
+    final id = idOfKey[key];
+    add(all.where((pick) => id != null ? pick.id == id : pick.sub == name).firstOrNull);
   }
   for (final main in categories) {
     add(all.where((pick) => pick.main == main.mainCategory).firstOrNull);

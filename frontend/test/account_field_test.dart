@@ -295,7 +295,16 @@ void main() {
       expect(find.text(_en.accountAdd), findsOneWidget, reason: 'the field says so');
       await _fillAndSave(tester);
       expect(find.text(_en.accountName), findsOneWidget, reason: 'the Add an account sheet');
+      expect(find.text(_en.accountNeededToSave), findsOneWidget, reason: 'it says why it opened');
       expect(_sent('POST', '/api/transactions'), isEmpty);
+    });
+
+    testWidgets('Add account that the person opened themselves gives no reason', (tester) async {
+      await _pump(tester, _add());
+      await _pick(tester, Currency.thb);
+      await _tap(tester, find.byKey(AccountPickerField.fieldKey));
+      expect(find.text(_en.accountName), findsOneWidget);
+      expect(find.text(_en.accountNeededToSave), findsNothing);
     });
 
     testWidgets('Family book: Family wallet is the default, and my own accounts are offered', (tester) async {

@@ -1056,8 +1056,8 @@ MAX_TRANSLATION_NAME_LENGTH = 100  # a longer one is left out: cut short it woul
 
 
 async def own_names(book_id: str) -> List[str]:
-    """The names people gave things in the book: its budgets, goals and accounts, and a family's members. [] when they
-    can't be read: that is logged, and it never stops a translation."""
+    """The names in the book: of its person (a personal book), its budgets, goals and accounts, and a family's members.
+    [] when they can't be read: that is logged, and it never stops a translation."""
     try:
         names = await budgets_db.budget_names(book_id)
         names += [g["name"] for g in await goals_db.list_goals(book_id)]
@@ -1065,7 +1065,9 @@ async def own_names(book_id: str) -> List[str]:
         family = await families_db.family_for_book(book_id)
         if family:
             names += [m["display_name"] for m in await families_db.list_members(family["id"])]
-        return names
+        else:
+            names += [(await books_db.book_profile(book_id) or {}).get("name") or ""]
+        return [name for name in names if name]
     except Exception:  # noqa: BLE001
         logger.exception(f"Could not read the names in book {book_id}; its insight is translated without them")
         return []

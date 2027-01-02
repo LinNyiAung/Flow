@@ -2773,8 +2773,8 @@ def section_ai():
         user_p, sys_p = seen.get("user", ""), seen.get("system", "")
         check(seen.get("user_id") == D["id"], "ai: a family chat's AI usage is recorded under the asker (Dad), not the book",
               {k: v for k, v in seen.items() if k in ("user_id", "error")})
-        check("Name: Dad" in user_p and "Default Currency: THB" in user_p and "Language: Myanmar" in user_p,
-              "ai: the family chat prompt carries the asker's name, language and default currency", user_p[:300])
+        check("Name: [NAME]" in user_p and 'may be called "Dad"' in user_p and "Default Currency: THB" in user_p and "Language: Myanmar" in user_p,
+              "ai: the family chat prompt says which member is asking, their language and default currency", user_p[:400])
         check("family book (shared household money), not their personal money" in sys_p + user_p
               and "FAMILY" in user_p and grandma in user_p,
               "ai: the family chat prompt says it is about the family book and carries the FAMILY section", sys_p[-400:])

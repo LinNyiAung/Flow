@@ -4207,7 +4207,7 @@ async def _chat_inprocess_checks(uid):
         user_msg = stubenv.LAST_KWARGS["gemini"]["contents"]
         check(sysmsg.startswith("You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app")
               and "Flow Finance AI" not in sysmsg and "Toe Pwar AI" not in sysmsg
-              and "How much did I spend?" in user_msg and "Name: T8 Chat" in user_msg,
+              and "How much did I spend?" in user_msg and "Name: [NAME]" in user_msg and "T8 Chat" not in user_msg,
               "chat prompt: persona Ko Toe Pwar; the user prompt carries the profile and the question", sysmsg[:80])
         check("asks who you are" in sysmsg and "I'm Ko Toe Pwar" in sysmsg and "ကျွန်တော် ကိုတိုးပွားပါ" in sysmsg
               and "LANGUAGE CAPABILITY" in sysmsg and "CRITICAL RULES FOR ACCURACY" in sysmsg,
