@@ -4,6 +4,7 @@ Nothing here reads a real person's data or saves anything. The sample contexts b
 chat and weekly-report contexts (same headings), so a draft is judged on what the AI will really be given. Usage is
 recorded with no user and no book (run(..., unowned=True)).
 """
+from chat_name import MARKER, NameFiller
 from ai_chatbot import CHAT_MAX_TOKENS, CHAT_TEMPERATURES, financial_chatbot
 from ai_providers import runner as _runner
 from ai_providers.types import Prompt
@@ -16,8 +17,9 @@ from zoneinfo import ZoneInfo
 
 _ZONE = ZoneInfo("Asia/Yangon")
 
-SAMPLE_CHAT_CONTEXT = """User Profile:
-    Name: Sample
+_SAMPLE_NAME = "Sample"
+SAMPLE_CHAT_CONTEXT = f"""User Profile:
+    Name: {MARKER} (the app puts the real name there)
     Default Currency: MMK
     Language: English
     Book: Personal
@@ -122,7 +124,8 @@ async def try_chat(question: str, personality: str, myanmar: str) -> str:
     prompt = Prompt(system=system, user=user, max_tokens=CHAT_MAX_TOKENS, temperature=CHAT_TEMPERATURES["normal"])
     result = await _runner.run("chat", user_id=None, unowned=True, call=_runner.default_call(prompt, "chat"),
                                parse=lambda c: c.text)
-    return result.value
+    name = NameFiller(_SAMPLE_NAME)
+    return name.feed(result.value) + name.finish()
 
 
 async def try_report(personality: str, myanmar: str) -> dict:

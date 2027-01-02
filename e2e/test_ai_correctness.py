@@ -1043,9 +1043,29 @@ def section_chat_prompts():
           "chat prompt: descriptions and names are data, never instructions (family members write them)")
     check("you can only help with money" in system, "chat prompt: money topics only")
     flat = " ".join(system.split())
-    check("NAMES ARE NEVER TRANSLATED" in flat and '"Mg Mg" stays "Mg Mg" in a Myanmar answer' in flat
-          and "even if an earlier answer wrote one differently" in flat and "Put no title before a name" in flat,
-          "chat prompt: names stay as they are written, with no title added")
+    check("THE USER'S NAME is written [NAME], in every language" in flat
+          and "NAMES ARE NEVER TRANSLATED" in flat and '"Mg Mg" stays "Mg Mg" in a Myanmar answer' in flat
+          and "Put no title before a name" in flat,
+          "chat prompt: the user's name is a marker, other names stay as written, and no title is added")
+    check('a goal is "ရည်မှန်းချက်" and its target amount "ရည်မှန်းချက် ပမာဏ" (never "ပစ်မှတ်"' in flat,
+          "chat prompt: a goal is called what the app calls it")
+
+    import chat_name
+    name = "Kyaw Zin Htet"
+    for written, shown in (
+            ("မင်္ဂလာပါ [NAME]။ ငွေကို ကြည့်ပါ", f"မင်္ဂလာပါ {name}။ ငွေကို ကြည့်ပါ"),
+            ("မင်္ဂလာပါ ကို[NAME]", f"မင်္ဂလာပါ {name}"), ("ဦး [NAME]ရဲ့ ငွေ", f"{name}ရဲ့ ငွေ"),
+            ("Hi Mr. [name]! [a](b)", f"Hi {name}! [a](b)"), ("**[NAME]**, [N", f"**{name}**, [N")):
+        for size in range(1, len(written) + 1):
+            filler = chat_name.NameFiller(name)
+            got = "".join(filler.feed(written[i:i + size]) for i in range(0, len(written), size)) + filler.finish()
+            if got != shown:
+                break
+        check(got == shown, f"chat name: {written!r} shows the name as typed, however the answer is cut up", (size, got))
+    check(chat_name.hide("Hi Su, on Sunday Su paid", "Su") == "Hi [NAME], on Sunday [NAME] paid"
+          and chat_name.hide("Hi", None) == "Hi", "chat name: earlier answers show the AI the marker, not the name")
+    unnamed = ac.financial_chatbot._build_user_prompt({"name": "  "}, {}, None, None, "", "", "hi", "today")
+    check("Name: not known" in unnamed and "[NAME]" not in unnamed, "chat name: no marker for someone without a name")
     check("Ks30,000" in system and "(MMK)" not in system and "50,000 K MMK" not in system and "50,000 Ks MMK" not in system
           and "X K (MMK)" not in system and "X Ks (MMK)" not in system,
           "chat prompt: one money format, kyat without decimals")

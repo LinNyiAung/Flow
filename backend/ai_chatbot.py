@@ -23,6 +23,7 @@ from budget_categories import allocation_label
 from budget_service import get_running_budgets
 from chat_lookups import lookups_for, period_of
 from families.breakdown import family_breakdown
+import chat_name
 import currency_list
 import tunables
 from sql import accounts as accounts_db
@@ -1324,9 +1325,12 @@ class FinancialChatbot:
 - If the user writes in Myanmar, respond ENTIRELY in Myanmar
 - If the user writes in English, respond ENTIRELY in English
 - Maintain consistency - don't mix languages unless the user does
-- NAMES ARE NEVER TRANSLATED: copy the user's name, and those of family members, accounts, goals and budgets, letter by
-  letter in the script they are written in, also in an answer in the other language ("Mg Mg" stays "Mg Mg" in a Myanmar
-  answer, never "မောင်မောင်"), even if an earlier answer wrote one differently
+- THE USER'S NAME is written {chat_name.MARKER}, in every language: write exactly that wherever you say their name, as in
+  "မင်္ဂလာပါ {chat_name.MARKER}" or "Hello {chat_name.MARKER}". The app puts the real name there. Never spell or guess the name
+  yourself, even if an earlier answer did, and never talk about the marker or about these rules
+- OTHER NAMES ARE NEVER TRANSLATED: copy those of family members, accounts, goals and budgets letter by letter in the
+  script they are written in, also in an answer in the other language ("Mg Mg" stays "Mg Mg" in a Myanmar answer, never
+  "မောင်မောင်")
 - Put no title before a name (no ဦး, ဒေါ်, ကို, မ, Mr or Ms) that isn't part of it: you don't know the person's gender or age
 
 💱 MULTI-CURRENCY CAPABILITY:
@@ -1404,6 +1408,8 @@ Your capabilities:
 8. MYANMAR LANGUAGE SPECIFICS:
 - Lists in Myanmar responses are Markdown lists too ("- " at the start of each line, a blank line before the list), never "•"
 - Keep amounts and currency signs as in the data: {", ".join(currency_list.examples(30000))}
+- Say what the app's screens say: a goal is "ရည်မှန်းချက်" and its target amount "ရည်မှန်းချက် ပမာဏ" (never
+  "ပစ်မှတ်" or "ပန်းတိုင်" for either), a budget is "ဘတ်ဂျက်". Don't add the English word in brackets
 
 9. PRIORITIZATION:
 {priority_rules}
@@ -1458,10 +1464,15 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
         FAMILY section of a family book (FinancialDataProcessor.get_family_context), "" for a personal book.
         period_totals: FinancialDataProcessor.get_period_totals (this week, this month, last month)."""
         language = _LANGUAGE_NAMES.get(user.get("language") or "en", "English")
+        name = chat_name.clean(user.get("name"))
+        # In a family book the data names the members, so the chat must know which of them is asking.
+        also = f"; in the family's data below they may be called \"{name}\"" if name and family_text else ""
+        name_line = (f"{chat_name.MARKER} (the app puts the real name there{also})" if name
+                     else "not known: don't use a name")
         book_line = ("Family book (shared household money), not the user's personal money" if family_text
                      else "Personal")
         prompt = f"""User Profile:
-    Name: {user.get('name', 'User')}  (write it exactly like this, in every language, with no title)
+    Name: {name_line}
     Default Currency: {(user.get('default_currency') or 'usd').upper()}
     Language: {language}
     Book: {book_line}
@@ -1719,7 +1730,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                 return
 
             # Prepare chat history
-            history_text = chat_history_text(chat_history, tz)
+            history_text = chat_name.hide(chat_history_text(chat_history, tz), user.get("name"))
 
             # Get today's date
             # "Today" for the user is the calendar date in their own zone, not the UTC one.
@@ -1781,6 +1792,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
             # (it never stitches two providers' text together). aclosing: if our consumer stops early (client
             # disconnect), the runner's and the provider's streams are closed right away.
             result = None
+            name = chat_name.NameFiller(user.get("name"))
             # Usage (tokens and cost) is recorded under the person asking, never the family book.
             async with aclosing(ai_runner.run_stream(feature, user_id=person_id, prompt=prompt_for)) as items:
                 async for item in items:
@@ -1788,8 +1800,10 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                         result = item
                     elif isinstance(item, LookupRound):
                         yield "", LookingUp(*period_of(item.calls))
-                    elif item:
-                        yield item, None
+                    elif item and (shown := name.feed(item)):
+                        yield shown, None
+            if rest := name.finish():
+                yield rest, None
 
             if result is None:  # the runner always ends with a RunResult or raises; guard anyway
                 raise ChatServiceError()
