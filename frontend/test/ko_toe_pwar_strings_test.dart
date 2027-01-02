@@ -90,8 +90,8 @@ void main() {
     expect(my.privacyPolicyBody, contains('သင့်မိသားစုစာရင်းအတွက်'));
     expect(en.privacyPolicyBody, isNot(contains('third parties')));
     expect(my.privacyPolicyBody, isNot(contains('တတိယပါတီ')));
-    expect(en.privacyPolicySubtitle, contains('Dec 2026'));
-    expect(my.privacyPolicySubtitle, contains('ဒီဇင်ဘာ ၂၀၂၆'));
+    expect(en.privacyPolicySubtitle, contains('Jan 2027'));
+    expect(my.privacyPolicySubtitle, contains('ဇန်နဝါရီ ၂၀၂၇'));
   });
 
   test('no text says records are used to improve AI: there is no AI model of our own', () {
