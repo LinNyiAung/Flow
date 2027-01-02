@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:426088871228:android:ac3843cfc945c717131a39",
+        "android_client_info": {
+          "package_name": "app.toepwar"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDIKS2yZ-GRIPd1LtNi7ACNJo57tC86Gc8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:426088871228:android:4437a6acebfd74bd131a39",
         "android_client_info": {
           "package_name": "com.example.frontend"
