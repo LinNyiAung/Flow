@@ -28,7 +28,14 @@ The app's permanent ID is `app.toepwar`. The earlier test files had another ID (
    powershell -ExecutionPolicy Bypass -File android\check-release.ps1 build\app\outputs\flutter-apk\app-release.apk
    ```
 
-4. Put the file online and add the version with its address on the admin **App versions** page. The website's and the web app's "Download for Android" links appear by themselves.
+4. Put it online. It is checked once more, sent to the server and downloaded again to compare; it asks for your key's passphrase a few times:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\publish-android.ps1 <file.apk>
+   ```
+
+   The first time it also sets up the address `https://toepwar.app/download/` on the server (`deploy/server/add-download.sh`). Nobody is offered the app yet.
+5. Try the file from that address on a phone. Then add the version with the address on the admin **App versions** page: the website's and the web app's "Download for Android" links appear by themselves.
 
 ## Google Play, later
 
