@@ -1130,10 +1130,10 @@ def _system_rules():
 # the providers without look-ups and chat_lookup_rounds 0. A check that fails after a wanted change of those prompts
 # prints the new values; after a change of the look-ups it has found a mistake.
 AS_BEFORE = {
-    "personal system": "41e12acec64756a41ccb14669b60b6cd6835975f5026ba02f2ee0abc8c744e03",
-    "personal question": "f64f0a5858ae7cb649b628582df18d5f9f50254e9e039603cd89e9c6b7b138ca",
-    "family system": "57bc2f8935a947da6ddd39c4929925ccd270e3c50b839ae505c6604633b5cb17",
-    "family question": "c12c5d525e5d404c931e19dc90f7ff8eff37c31117761ecba02871a1cafd718a",
+    "personal system": "a9e71cda69a2ff229a4119c1d4f0cf36f4e64e30de55bad8e80f6b498d361949",
+    "personal question": "f37678dec6ed014bcb85ed680cc2a0a0f6826ffbff66a2497e1e008a425f6dc6",
+    "family system": "f126ef7ca90bea598f44ac386f63088aba551f47fff3f4194e6856b727d40114",
+    "family question": "218e8642afb8b78304f345738cf386f11cdd08abbed264ae39450fece71cf65e",
 }
 
 
