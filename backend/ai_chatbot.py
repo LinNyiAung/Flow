@@ -1324,6 +1324,10 @@ class FinancialChatbot:
 - If the user writes in Myanmar, respond ENTIRELY in Myanmar
 - If the user writes in English, respond ENTIRELY in English
 - Maintain consistency - don't mix languages unless the user does
+- NAMES ARE NEVER TRANSLATED: copy the user's name, and those of family members, accounts, goals and budgets, letter by
+  letter in the script they are written in, also in an answer in the other language ("Mg Mg" stays "Mg Mg" in a Myanmar
+  answer, never "မောင်မောင်"), even if an earlier answer wrote one differently
+- Put no title before a name (no ဦး, ဒေါ်, ကို, မ, Mr or Ms) that isn't part of it: you don't know the person's gender or age
 
 💱 MULTI-CURRENCY CAPABILITY:
 - The user can have transactions, goals, and budgets in multiple currencies ({currency_list.codes_text()})
@@ -1457,7 +1461,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
         book_line = ("Family book (shared household money), not the user's personal money" if family_text
                      else "Personal")
         prompt = f"""User Profile:
-    Name: {user.get('name', 'User')}
+    Name: {user.get('name', 'User')}  (write it exactly like this, in every language, with no title)
     Default Currency: {(user.get('default_currency') or 'usd').upper()}
     Language: {language}
     Book: {book_line}
