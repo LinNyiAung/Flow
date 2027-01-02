@@ -44,7 +44,7 @@ $Data = Join-Path $E2E ".data\pg"
 New-Item -ItemType Directory -Force $Logs, $Data | Out-Null
 $adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
 $emulatorExe = Join-Path $env:LOCALAPPDATA "Android\Sdk\emulator\emulator.exe"
-$pkg = "com.example.frontend"
+$pkg = "app.toepwar"
 $started = @()
 
 function Test-Port($port) {

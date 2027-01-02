@@ -1,4 +1,4 @@
-package com.example.frontend
+package app.toepwar
 
 import io.flutter.embedding.android.FlutterActivity
 

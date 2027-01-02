@@ -107,6 +107,7 @@ window.TP_COPY = {
     navFeatures: "Features",
     navHow: "How it works",
     navPlans: "Plans",
+    privacyLink: "Privacy policy",
     copyright: "© 2026 Toe Pwar. All rights reserved."
   },
   my: {
@@ -214,6 +215,7 @@ window.TP_COPY = {
     navFeatures: "လုပ်ဆောင်ချက်များ",
     navHow: "အသုံးပြုပုံ",
     navPlans: "အစီအစဉ်များ",
+    privacyLink: "ကိုယ်ရေးအချက်အလက်မူဝါဒ",
     copyright: "© ၂၀၂၆ တိုးပွား။ မူပိုင်ခွင့်များ ရယူထားသည်။"
   }
 };

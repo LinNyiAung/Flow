@@ -1,0 +1,19 @@
+/* The privacy policy and "delete your account" pages: the landing page's colours, plain reading text. */
+body{margin:0;background:#F6FAF8;color:#101815;font-family:Manrope,'Noto Sans Myanmar',system-ui,sans-serif;font-size:16px;line-height:1.65}
+:lang(my){line-height:1.95}
+[hidden]{display:none !important}
+a{color:#0B6B54}a:hover{color:#095A47}
+a:focus-visible,button:focus-visible{outline:3px solid #0B6B54;outline-offset:3px}
+header{position:sticky;top:0;background:#E7EDEA;border-bottom:1px solid #C6D0CB;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px max(16px,calc((100% - 720px)/2))}
+.home{display:flex;align-items:center;gap:10px;min-height:44px;color:#101815;font-weight:700;font-size:18px;text-decoration:none}
+.langs{display:flex;gap:2px;padding:3px;background:#F6FAF8;border:1px solid #C6D0CB;border-radius:14px}
+.langs button{min-height:38px;padding:0 12px;border:0;border-radius:11px;background:transparent;color:#3F4A45;font:inherit;font-size:14px;font-weight:700;line-height:1;cursor:pointer}
+.langs button[aria-pressed="true"]{background:#0B6B54;color:#FFFFFF}
+main{max-width:720px;margin:0 auto;padding:24px 16px 72px}
+h1{font-size:clamp(26px,4vw + 12px,36px);line-height:1.3;margin:16px 0 4px}
+:lang(my) h1{line-height:1.6}
+h2{font-size:19px;line-height:1.5;margin:32px 0 4px}
+p,ul,ol{margin:8px 0}
+ul,ol{padding-left:24px}
+.sub{color:#3F4A45;font-size:14px}
+main{overflow-wrap:anywhere}
