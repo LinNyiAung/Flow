@@ -120,8 +120,9 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   Future<void> _requestPermissions() async {
     // The browser handles camera/file access itself.
     if (PlatformInfo.isWeb) return;
+    // Only the camera: a photo from the gallery comes through the phone's own
+    // photo picker, which needs no permission.
     await Permission.camera.request();
-    await Permission.photos.request();
   }
 
   /// Reads [image] for the entries it [replaces], or for more of them.
