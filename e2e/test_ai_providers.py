@@ -375,7 +375,7 @@ def _resolution_checks():
           "catalogue: built-in gemini defaults are 3.5 flash-lite / 3.8 flash")
     # F1: known models per feature: voice input on OpenAI offers only the speech-to-text models, nothing else does
     km = {k: features.known_models(k) for k in features.FEATURES}
-    audio_models = ["whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]
+    audio_models = ["gpt-transcribe", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]
     check(km["transaction_audio"] == {"openai": audio_models,
                                       "gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash",
                                                  "gemini-2.5-pro"]},
@@ -596,7 +596,7 @@ def _resolution_checks():
 
     # F1: OpenAI speech-to-text models only for voice input, and voice input on OpenAI only with one of them
     V = lambda f, main, *backups: settings.validate(f, FeatureSetting(T(*main), tuple(T(*b) for b in backups), "panel"))  # noqa: E731
-    for model in ("whisper-1", "Whisper-2", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"):
+    for model in ("gpt-transcribe", "whisper-1", "Whisper-2", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"):
         e = V("chat", ("openai", model))
         check(len(e) == 1 and "voice input" in e[0], f"validate_audio_model_elsewhere: chat main openai {model} rejected", e)
     e = V("budget_suggestion", ("gemini", "gemini-2.5-flash"), ("openai", "whisper-1"))
@@ -1488,6 +1488,62 @@ async def client_checks():
           and (r.input_tokens, r.output_tokens, r.audio_input_tokens) == (60, 4, 60),
           "openai_transcribe: gpt-4o-mini-transcribe reports token usage -> real tokens (audio 60 in, 4 out), "
           "not estimated", r)
+    # gpt-transcribe takes `languages`, a list, and never `language` beside it; billed by the length of the recording
+    half = openai_client._silent_wav()
+    r = await get_client("openai").transcribe("gpt-transcribe", half, "a.wav", "my")
+    k = stubenv.LAST_KWARGS["openai"]
+    check(k["model"] == "gpt-transcribe" and k.get("languages") == ["my"] and "language" not in k
+          and "response_format" not in k and r.text == "fake transcript" and r.audio_seconds == 0.5 and not r.estimated,
+          "openai_transcribe: gpt-transcribe gets the language as a list, and the length from the recording", (r, k))
+    await get_client("openai").transcribe("gpt-transcribe", half, "a.wav", None)
+    k = stubenv.LAST_KWARGS["openai"]
+    check("languages" not in k and "language" not in k, "openai_transcribe: gpt-transcribe, no language: none is sent", k)
+
+    # a language it refuses: asked once more without it; any other refusal, and every other model's, goes on
+    async def refusing(model, error):
+        asked, real = [], stubenv._FakeTranscriptions.create
+
+        async def create(self, *a, **k):
+            asked.append(k.get("languages") or k.get("language"))
+            if len(asked) == 1:
+                raise error
+            return await real(self, *a, **k)
+        stubenv._FakeTranscriptions.create = create
+        try:
+            return (await get_client("openai").transcribe(model, half, "a.wav", "my")).text, asked
+        except Exception as e:  # noqa: BLE001
+            return e, asked
+        finally:
+            stubenv._FakeTranscriptions.create = real
+    bad_language = stubenv.FakeAPIError(400, "invalid_value", "Unsupported language code: 'my'.", param="languages")
+    got = await refusing("gpt-transcribe", bad_language)
+    check(got == ("fake transcript", [["my"], None]),
+          "openai_transcribe: gpt-transcribe refuses the language -> heard without it", got)
+    for model, error, why in (("gpt-transcribe", stubenv.FakeAPIError(400, None, "Audio file is too short"), "another refusal"),
+                              ("gpt-transcribe", stubenv.FakeAPIError(503, None, "language service down"), "an outage"),
+                              ("whisper-1", bad_language, "another model")):
+        got = await refusing(model, error)
+        check(got[0] is error and len(got[1]) == 1, f"openai_transcribe: {why} is not asked again here", got)
+
+    # OpenAI shuts the older three down on 2027-02-26
+    from datetime import date
+    from ai_providers import features as feats
+    before, after = date(2027, 2, 24), date(2027, 2, 25)
+    olds = ("whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe")
+    saved_from, feats.OPENAI_AUDIO_RETIRED_FROM = feats.OPENAI_AUDIO_RETIRED_FROM, stubenv.AUDIO_RETIRED_FROM
+    try:
+        check(all(feats.current_audio_model(m, before) == m for m in olds)
+              and all(feats.current_audio_model(m, after) == "gpt-transcribe" for m in olds)
+              and feats.current_audio_model("whisper-2", after) == "whisper-2",
+              "openai_transcribe: a retired model is asked until the day before the shutdown, then its replacement")
+        feats.OPENAI_AUDIO_RETIRED_FROM = date(2020, 1, 1)
+        r = await get_client("openai").transcribe("whisper-1", half, "a.wav", "en")
+        k = stubenv.LAST_KWARGS["openai"]
+    finally:
+        feats.OPENAI_AUDIO_RETIRED_FROM = saved_from
+    check(k["model"] == "gpt-transcribe" and k.get("languages") == ["en"] and "response_format" not in k
+          and r.served_model == "gpt-transcribe",
+          "openai_transcribe: a setting still on whisper-1 then gets gpt-transcribe, and its price", (r, k))
     # the SDK shape (openai.types.audio.Transcription.usage: UsageTokens.input_token_details.audio_tokens/text_tokens)
     try:
         from openai.types.audio import Transcription
@@ -3299,6 +3355,7 @@ def pricing_checks():
           "pricing: provider and model matched case-insensitively after trimming")
     check(near(cc("openai", "whisper-1", 0, 0, audio_seconds=90), 0.009)
           and near(cc("openai", "gpt-4o-mini-transcribe", 0, 0, audio_seconds=60), 0.003)
+          and near(cc("openai", "gpt-transcribe", 0, 0, audio_seconds=60), 0.0045)
           and near(cc("openai", "gpt-4o-transcribe", 0, 0, audio_seconds=60), 0.006),
           "pricing: speech-to-text per minute (whisper-1 90 s = $0.009, gpt-4o-mini-transcribe 60 s = $0.003)")
     # unknown seconds: tokens are characters // 4; 5.5 characters per word, 2.5 words per second
@@ -3737,7 +3794,7 @@ async def admin_api_checks():
         # F1: each feature row lists the models its picker offers, per allowed provider
         audio = feats["transaction_audio"]
         gemini_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"]
-        check(audio.get("known_models") == {"openai": ["whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"],
+        check(audio.get("known_models") == {"openai": ["gpt-transcribe", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"],
                                             "gemini": gemini_models},
               "settings_get_known_models_per_feature: audio offers only the speech-to-text models on openai",
               audio.get("known_models"))

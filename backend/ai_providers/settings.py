@@ -72,7 +72,7 @@ def validate(feature: str, s: FeatureSetting) -> list[str]:
             audio_model = is_openai_audio_model(model)
             if feature == AUDIO_FEATURE and not audio_model:
                 errors.append(f"{role}: OpenAI model '{model}' is not a speech-to-text model; voice input on OpenAI "
-                              "needs one such as whisper-1")
+                              "needs one such as gpt-transcribe")
             elif feature != AUDIO_FEATURE and audio_model:
                 errors.append(f"{role}: OpenAI model '{model}' is a speech-to-text model; it can only be used for "
                               "voice input")

@@ -35,6 +35,7 @@ PRICING = {
         # speech-to-text. whisper-1 is billed per minute of audio. The gpt-4o*-transcribe models are billed by
         # tokens (audio input / text input / text output per 1M) when the response reports token usage; their
         # per-minute price is the fallback when it does not.
+        "gpt-transcribe": {"per_minute": 0.0045},
         "whisper-1": {"per_minute": 0.006},
         "gpt-4o-transcribe": {"per_minute": 0.006, "audio_input": 6.00, "input": 2.50, "output": 10.00},
         "gpt-4o-mini-transcribe": {"per_minute": 0.003, "audio_input": 3.00, "input": 1.25, "output": 5.00},
