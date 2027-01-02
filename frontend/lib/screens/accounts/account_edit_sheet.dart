@@ -34,14 +34,18 @@ class AccountEditSheet extends StatefulWidget {
   /// account yet); ignored when editing.
   final Currency? currency;
 
-  const AccountEditSheet({super.key, this.account, this.currency});
+  /// Why the sheet opened, said under its title when the person did not ask for
+  /// it (saving an entry with no account to put it on).
+  final String? reason;
 
-  static Future<void> show(BuildContext context, {Account? account, Currency? currency}) =>
+  const AccountEditSheet({super.key, this.account, this.currency, this.reason});
+
+  static Future<void> show(BuildContext context, {Account? account, Currency? currency, String? reason}) =>
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (_) => AccountEditSheet(account: account, currency: currency),
+        builder: (_) => AccountEditSheet(account: account, currency: currency, reason: reason),
       );
 
   @override
@@ -129,6 +133,10 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
           children: [
             Text(editing ? l.accountEdit : l.accountAdd,
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+            if (widget.reason != null) ...[
+              const SizedBox(height: 6),
+              Text(widget.reason!, style: TextStyle(fontSize: 13, height: 1.5, color: scheme.onSurfaceVariant)),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _name,

@@ -365,6 +365,22 @@ void main() {
           ['Groceries', 'Restaurants', 'Taxi', 'Mobile Phone', 'Coffee & Snacks', 'Electricity', 'Fuel']);
     });
 
+    test('are found by their key when an admin has renamed them', () {
+      SubCategory keyed(String id, String name, String? key) => SubCategory(id: id, name: name, key: key);
+      final renamed = [
+        _main('Food & Drinks', [
+          keyed('a', 'Snacks', 'outflow:food_daily_living/fast_food'),
+          keyed('r', 'Dining Out', 'outflow:food_daily_living/restaurants'),
+          keyed('c', 'Tea Shop & Coffee', 'outflow:food_daily_living/coffee_snacks'),
+          // An added one has no key.
+          keyed('x', 'Taxi', null),
+        ]),
+        _main('Transportation', [keyed('t', 'Rides', 'outflow:transportation/taxi')]),
+      ];
+      expect(_names(usualCategories(categories: renamed, type: TransactionType.outflow, count: 3)),
+          ['Dining Out', 'Rides', 'Tea Shop & Coffee']);
+    });
+
     test('are the most used first, then the newest, then the likely ones', () {
       final usual = usualCategories(categories: _categories, type: TransactionType.outflow, recent: [
         _entry('Health', 'Pharmacy', 'p', 3),

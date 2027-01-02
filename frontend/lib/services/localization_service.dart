@@ -1464,6 +1464,8 @@ class AppLocalizations {
       'accountsEmpty': 'No accounts yet. Add your cash, wallets or bank accounts to see what each holds.',
       'accountsReloadFailed': 'Could not refresh your accounts. The figures shown may be out of date.',
       'accountAdd': 'Add account',
+      'accountNeededToSave':
+          'Every entry needs an account in its currency, such as Cash. Add one here and your entry is saved too.',
       'accountEdit': 'Edit account',
       'accountName': 'Account name',
       'accountKind': 'Type',
@@ -1746,7 +1748,7 @@ class AppLocalizations {
 
       // Additions for Image Input Screen
       'imageInputTitle': 'ပုံ ထည့်သွင်းခြင်း',
-      'planFeatureLockedTitle': 'သင့်အစီအစဉ်တွင် မပါဝင်ပါ',
+      'planFeatureLockedTitle': 'သင့် plan တွင် မပါဝင်ပါ',
       'planUpgradeDescImg': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ကို စကင်ဖတ်ရန် သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ',
       'upgradeNowButton': 'အဆင့်မြှင့်ပါ',
       'tapToAddImagePlaceholder': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန် နှိပ်ပါ',
@@ -2560,10 +2562,10 @@ class AppLocalizations {
       'moneyOutLabel': 'ထွက်ငွေ ·',
       'avgPerEntry': 'ပျမ်းမျှ / ခု',
       'spentLabel': 'သုံးစွဲပြီး',
-      'biggestOutflowCategoryMiddle': 'သည် သင်၏ အကြီးဆုံး ထွက်ငွေအမျိုးအစား ဖြစ်ပါသည် —',
-      'biggestOutflowCategorySuffix': 'ဤကာလအတွင်း အသုံးစရိတ်၏။',
-      'biggestIncomeSourceMiddle': 'သည် သင်၏ အကြီးဆုံး ဝင်ငွေအရင်းအမြစ် ဖြစ်ပါသည် —',
-      'biggestIncomeSourceSuffix': 'ဤကာလအတွင်း ဝင်ငွေ၏။',
+      'biggestOutflowCategoryMiddle': 'သည် ဤကာလအတွင်း သင်၏ အကြီးဆုံး ထွက်ငွေအမျိုးအစား ဖြစ်ပြီး အသုံးစရိတ်၏',
+      'biggestOutflowCategorySuffix': 'ရှိပါသည်။',
+      'biggestIncomeSourceMiddle': 'သည် ဤကာလအတွင်း သင်၏ အကြီးဆုံး ဝင်ငွေအရင်းအမြစ် ဖြစ်ပြီး ဝင်ငွေ၏',
+      'biggestIncomeSourceSuffix': 'ရှိပါသည်။',
       'regenerate': 'ပြန်လည်ထုတ်လုပ်ရန်',
       'weeklyInsightsWithPlans': 'Plus နှင့် Pro သည် သင့်ငွေစာရင်းများကို အပတ်စဉ် ဖတ်ပေးပါသည် — ကိုယ်တိုင်လုပ်ဆောင်စရာ မလိုပါ။',
       'swipeNotificationToDelete': 'အကြောင်းကြားစာကို ဖျက်ရန် ဘေးသို့ ပွတ်ဆွဲပါ',
@@ -2999,6 +3001,8 @@ class AppLocalizations {
       'accountsEmpty': 'အကောင့် မရှိသေးပါ။ ကိုယ့်ငွေသား၊ ပိုက်ဆံအိတ်၊ ဘဏ်အကောင့်တွေကို ထည့်ပြီး တစ်ခုချင်း ဘယ်လောက်ရှိလဲ ကြည့်နိုင်ပါတယ်။',
       'accountsReloadFailed': 'အကောင့်တွေကို refresh လုပ်မရပါ။ ပြထားတဲ့ ပမာဏတွေ အဟောင်း ဖြစ်နေနိုင်ပါတယ်။',
       'accountAdd': 'အကောင့်ထည့်ရန်',
+      'accountNeededToSave':
+          'ငွေစာရင်းတိုင်းအတွက် ငွေကြေးတူသော အကောင့်တစ်ခု လိုအပ်ပါသည် (ဥပမာ - ငွေသား)။ ဤနေရာတွင် ထည့်လိုက်ပါက သင့်ငွေစာရင်းကိုပါ သိမ်းပေးပါမည်။',
       'accountEdit': 'အကောင့်ပြင်ရန်',
       'accountName': 'အကောင့်အမည်',
       'accountKind': 'အမျိုးအစား',
@@ -3555,6 +3559,7 @@ class AppLocalizations {
   String get accountsEmpty => translate('accountsEmpty');
   String get accountsReloadFailed => translate('accountsReloadFailed');
   String get accountAdd => translate('accountAdd');
+  String get accountNeededToSave => translate('accountNeededToSave');
   String get accountEdit => translate('accountEdit');
   String get accountName => translate('accountName');
   String get accountKind => translate('accountKind');

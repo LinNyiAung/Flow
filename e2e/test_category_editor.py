@@ -260,6 +260,7 @@ def rename(c, admins, users, tag):
           and sub.get("name") == f"Supermarket {tag}" and sub.get("name_my") == f"ဈေး {tag}"
           and f"Supermarket {tag}" in main.get("sub_categories", []) and groc["name"] not in main["sub_categories"],
           f"{name}: the app's category list shows the new names at once", main)
+    check(sub.get("key") == GROC, f"{name}: and the app still gets its permanent key", sub)
     listed = c.get("/api/transactions", headers=u["h"], params={"limit": 50}).json()
     entry = next((t for t in listed if t.get("id") == tid), {})
     check(entry.get("category_id") == groc["id"] and entry.get("sub_category") == f"Supermarket {tag}"

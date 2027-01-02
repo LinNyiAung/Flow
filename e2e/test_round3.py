@@ -87,6 +87,10 @@ CASES = [
     ("outflow", "Food & Daily Living", "Steak", "Food & Daily Living", "Restaurants"),
     ("outflow", "Food & Drinks", "Lunch", "Food & Daily Living", "Restaurants"),
     ("outflow", "Transport", "Taxi Ride", "Transportation", "Taxi"),
+    ("outflow", "Expenses", "ဆီဖိုး", "Transportation", "Fuel"),
+    ("outflow", "Expenses", "စားသုံးဆီဖိုး", "Food & Daily Living", "Groceries"),
+    ("outflow", "Expenses", "Grab ride", "Transportation", "Taxi"),
+    ("outflow", "Expenses", "GrabFood order", "Food & Daily Living", "Restaurants"),
 ]
 for t, main, sub, want_main, want_sub in CASES:
     got = snap_category(t, main, sub, cat_index)[:2]

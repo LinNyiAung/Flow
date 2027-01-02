@@ -889,6 +889,9 @@ def section_extraction_prompts():
               f"extraction prompts ({name}): '5k' is 5,000, lakh is 100,000, K before a full amount is kyat")
         check('"SGD"' in p and "never relabel" in p and "ကျပ်" in p and "กျ" not in p,
               f"extraction prompts ({name}): another currency is returned as written; the kyat word is Myanmar")
+        check('"ဆီဖိုး" with nothing else said is fuel' in p and "ride app is a taxi, never public transport" in p
+              and "GrabFood" in p,
+              f"extraction prompts ({name}): ဆီဖိုး is fuel, a Grab ride is a taxi, a food order is eating out")
         check("Never make up an amount, a date, a merchant or an item" in p,
               f"extraction prompts ({name}): use only what the source says")
     check("two items" in prompts["voice"] and "don't add an item that wasn't said" in prompts["voice"],

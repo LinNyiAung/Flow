@@ -236,6 +236,7 @@ class CategorySubResponse(BaseModel):
     id: str
     name: str
     name_my: Optional[str] = None
+    key: Optional[str] = None  # a built-in category's permanent key, whatever it is called now; None for an added one
 
 
 class CategoryResponse(BaseModel):

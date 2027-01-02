@@ -294,6 +294,14 @@ def _type_rule() -> str:
             "gift received). If it is unclear, use \"outflow\" and lower the confidence.")
 
 
+def _category_words() -> str:
+    """Words the models put in the wrong category (live test of 2027-01-02). Kinds of spending, not category names: an
+    admin can rename those."""
+    return ("WORDS: \"ဆီဖိုး\" with nothing else said is fuel for a vehicle, like \"ကားဆီဖိုး\" and \"ဓာတ်ဆီဖိုး\", never "
+            "cooking gas; oil for cooking (\"စားသုံးဆီ\", \"ဟင်းချက်ဆီ\") is groceries. A ride with Grab or another "
+            "ride app is a taxi, never public transport; a food order (GrabFood, foodpanda) is eating out.")
+
+
 def _date_rules(today: date) -> str:
     yesterday = today - timedelta(days=1)
     # The past week spelled out: models miscount weekdays ("last Friday" read as a Tuesday in the 2026-11-25 live test).
@@ -353,7 +361,7 @@ def _text_prompt(categories_text: str, today: date, default_currency: str,
 
 RULES:
 1. {_type_rule()}
-2. Select the most appropriate main_category and sub_category from the list above.
+2. Select the most appropriate main_category and sub_category from the list above. {_category_words()}
 3. {_amount_rules()}
 4. {_date_rules(today)}
 5. Put any description or notes in "description".
@@ -392,7 +400,7 @@ RULES:
    one purchase into its parts, and don't add an item that wasn't said.
 2. For each item:
    - {_type_rule()}
-   - Select the most appropriate main_category and sub_category from the list above.
+   - Select the most appropriate main_category and sub_category from the list above. {_category_words()}
    - {_amount_rules()}
    - {_date_rules(today)}
    - Put any description or notes in "description".
@@ -513,7 +521,7 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
 
 RULES:
 1. {_type_rule()} A receipt is almost always "outflow".
-2. Select the most appropriate category from the list above, from the merchant and the items.
+2. Select the most appropriate category from the list above, from the merchant and the items. {_category_words()}
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. {no_total}
 4. {_amount_rules()}

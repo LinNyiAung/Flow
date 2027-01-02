@@ -148,7 +148,7 @@ def insight_row(doc: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------- categories
 def categories_docs(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     """Category rows -> {"inflow": {"_id": "inflow", "categories": [main, ...]}, ...}, a main being {"id", "main_category",
-    "name_my", "icon", "sub_categories": [str], "subs": [{"id", "name", "name_my"}]}.
+    "name_my", "icon", "sub_categories": [str], "subs": [{"id", "name", "name_my", "key"}]}.
     Only what a person can pick: hidden categories, the subs of a hidden main and the built-in transfer categories are
     left out, and so is a main left with no visible sub."""
     from category_index import CategoryIndex
@@ -162,7 +162,7 @@ def categories_docs(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]
             if subs:
                 mains.append({"id": m.id, "main_category": m.name, "name_my": m.name_my, "icon": m.icon,
                               "sub_categories": [s.name for s in subs],
-                              "subs": [{"id": s.id, "name": s.name, "name_my": s.name_my} for s in subs]})
+                              "subs": [{"id": s.id, "name": s.name, "name_my": s.name_my, "key": s.key} for s in subs]})
         if mains:
             docs[type_] = {"_id": type_, "categories": mains}
     return docs

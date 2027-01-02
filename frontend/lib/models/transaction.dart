@@ -210,12 +210,17 @@ class SubCategory {
   final String name;
   final String? nameMy;
 
-  const SubCategory({required this.id, required this.name, this.nameMy});
+  /// The permanent key of a built-in category ("outflow:transportation/taxi"),
+  /// whatever it is called now. Null for an added one and from an older server.
+  final String? key;
+
+  const SubCategory({required this.id, required this.name, this.nameMy, this.key});
 
   factory SubCategory.fromJson(Map<String, dynamic> json) => SubCategory(
         id: json['id'] as String,
         name: json['name'] as String,
         nameMy: json['name_my'] as String?,
+        key: json['key'] as String?,
       );
 }
 
